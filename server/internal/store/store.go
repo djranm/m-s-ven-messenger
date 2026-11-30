@@ -22,6 +22,13 @@ type DB struct {
 	*sql.DB
 }
 
+// Querier is satisfied by *DB and *sql.Tx.
+type Querier interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
 // Open opens (creating if necessary) the database at path and migrates it.
 // Write transactions use BEGIN IMMEDIATE so concurrent writers queue on
 // busy_timeout instead of failing on lock upgrade.

@@ -9,7 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/netip"
+	"strings"
 	"time"
 
 	"github.com/coder/websocket"
@@ -22,7 +25,11 @@ import (
 	"github.com/djranm/m-s-ven-messenger/server/internal/delivery"
 	"github.com/djranm/m-s-ven-messenger/server/internal/hub"
 	"github.com/djranm/m-s-ven-messenger/server/internal/linking"
+	"github.com/djranm/m-s-ven-messenger/server/internal/metrics"
 	"github.com/djranm/m-s-ven-messenger/server/internal/pq"
+	"github.com/djranm/m-s-ven-messenger/server/internal/presence"
+	"github.com/djranm/m-s-ven-messenger/server/internal/profiles"
+	"github.com/djranm/m-s-ven-messenger/server/internal/ratelimit"
 )
 
 // ProtocolVersion is the only wire protocol version this server speaks.
@@ -36,6 +43,16 @@ const (
 
 var errReplaced = errors.New("session replaced by a newer connection")
 
+var bodyOneof = (&wirepb.Frame{}).ProtoReflect().Descriptor().Oneofs().ByName("body")
+
+// RateLimits are token buckets per operation family. Nil limiters allow everything.
+type RateLimits struct {
+	Contact *ratelimit.Limiter // RequestContact, RedeemInvite; per account
+	Submit  *ratelimit.Limiter // per device
+	Anon    *ratelimit.Limiter // RegisterAccount, RegisterDevice, LinkOpen; per client IP
+	Email   *ratelimit.Limiter // ChangeEmail; per account
+}
+
 // Server is an http.Handler for the stream endpoint.
 type Server struct {
 	Log       *slog.Logger
@@ -45,12 +62,17 @@ type Server struct {
 	Contacts  *contacts.Service
 	Delivery  *delivery.Service
 	Linking   *linking.Service
+	Presence  *presence.Service
+	Profiles  *profiles.Service
 	Hub       *hub.Hub
+	Metrics   *metrics.Server
 	Limits    *wirepb.Limits
 	SourceURL string
 	// AllowUnbound accepts plaintext requests (TLS terminated by a reverse proxy)
 	// with CHANNEL_BINDING_UNBOUND. Never enable on a directly exposed listener.
+	// It also makes the first X-Forwarded-For entry the client IP.
 	AllowUnbound     bool
+	RateLimits       RateLimits
 	HandshakeTimeout time.Duration
 	WriteTimeout     time.Duration
 	PingInterval     time.Duration
@@ -80,7 +102,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return // Accept already wrote the HTTP error
 	}
 	ws.SetReadLimit(int64(s.Limits.GetMaxFrameBytes()))
-	c := &conn{s: s, ws: ws, log: s.Log.With("remote", r.RemoteAddr)}
+	s.Metrics.Connections.Add(1)
+	defer s.Metrics.Connections.Add(-1)
+	ip := clientIP(r, s.AllowUnbound)
+	c := &conn{s: s, ws: ws, ip: ip, log: s.Log.With("remote", ip)}
 	err = c.run(r.Context(), binding, mode)
 	switch {
 	case err == nil, errors.Is(err, context.Canceled):
@@ -98,8 +123,33 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 type conn struct {
 	s   *Server
 	ws  *websocket.Conn
+	ip  string // rate-limit key for unauthenticated operations
 	log *slog.Logger
 	dev *accounts.Device
+}
+
+// clientIP returns the address to rate-limit by. IPv6 clients are keyed by /64,
+// which a single host typically controls.
+func clientIP(r *http.Request, trustProxy bool) string {
+	addr := r.RemoteAddr
+	if host, _, err := net.SplitHostPort(addr); err == nil {
+		addr = host
+	}
+	if trustProxy {
+		if first, _, _ := strings.Cut(r.Header.Get("X-Forwarded-For"), ","); strings.TrimSpace(first) != "" {
+			addr = strings.TrimSpace(first)
+		}
+	}
+	ip, err := netip.ParseAddr(addr)
+	if err != nil {
+		return addr
+	}
+	ip = ip.Unmap()
+	if ip.Is6() {
+		p, _ := ip.Prefix(64)
+		return p.String()
+	}
+	return ip.String()
 }
 
 func (c *conn) run(parent context.Context, binding []byte, mode wirepb.ChannelBinding) error {
@@ -117,6 +167,18 @@ func (c *conn) run(parent context.Context, binding []byte, mode wirepb.ChannelBi
 	if err != nil {
 		return err
 	}
+	// Runs after ctx is cancelled: use a detached context for the cleanup.
+	var goOffline func(context.Context)
+	defer func() {
+		dctx, dcancel := context.WithTimeout(context.WithoutCancel(parent), 5*time.Second)
+		defer dcancel()
+		if goOffline != nil {
+			goOffline(dctx)
+		}
+		if err := c.s.Accounts.Seen(dctx, c.dev.ID); err != nil {
+			c.log.Error("last seen update failed", "err", err)
+		}
+	}()
 	// resume_after doubles as an ack: the device durably processed everything up to it.
 	if err := c.s.Delivery.Ack(ctx, c.dev.ID, auth.GetResumeAfter()); err != nil {
 		return err
@@ -129,6 +191,17 @@ func (c *conn) run(parent context.Context, binding []byte, mode wirepb.ChannelBi
 	if queueExpired {
 		if err := c.write(ctx, errorFrame(0, apierr.New(wirepb.ErrorCode_ERROR_CODE_QUEUE_EXPIRED,
 			"messages expired before this device reconnected"))); err != nil {
+			return err
+		}
+	}
+	// Presence snapshot goes straight to the socket: it can exceed the hub's
+	// event buffer. Later changes queue in sess.Events behind it.
+	snapshot, goOffline, err := c.s.Presence.Connect(ctx, c.dev.AccountID, c.dev.ID, c.dev.Kind)
+	if err != nil {
+		return err
+	}
+	for _, u := range snapshot {
+		if err := c.write(ctx, &wirepb.Frame{Body: &wirepb.Frame_PresenceUpdate{PresenceUpdate: u}}); err != nil {
 			return err
 		}
 	}
@@ -222,10 +295,20 @@ func (c *conn) handshake(parent context.Context, binding []byte, mode wirepb.Cha
 			c.log = c.log.With("device", fmt.Sprintf("%x", dev.ID))
 			return b.Authenticate, f.GetRequestId(), nil
 		case *wirepb.Frame_RegisterAccount:
-			reg, err := c.s.Accounts.Register(parent, b.RegisterAccount)
+			var reg *wirepb.Registered
+			err := limit(c.s.RateLimits.Anon, c.ip)
+			if err == nil {
+				if reg, err = c.s.Accounts.Register(parent, b.RegisterAccount); err == nil {
+					c.s.Metrics.Registrations.Inc()
+				}
+			}
 			resp = c.reply(f, &wirepb.Frame{Body: &wirepb.Frame_Registered{Registered: reg}}, "register", err)
 		case *wirepb.Frame_RegisterDevice:
-			reg, err := c.s.Accounts.RegisterDevice(parent, b.RegisterDevice)
+			var reg *wirepb.Registered
+			err := limit(c.s.RateLimits.Anon, c.ip)
+			if err == nil {
+				reg, err = c.s.Accounts.RegisterDevice(parent, b.RegisterDevice)
+			}
 			resp = c.reply(f, &wirepb.Frame{Body: &wirepb.Frame_Registered{Registered: reg}}, "register device", err)
 		default:
 			var handled bool
@@ -259,10 +342,19 @@ func (c *conn) dispatch(ctx context.Context, f *wirepb.Frame, out chan<- *wirepb
 		}
 		return c.reply(f, ok, "ack", err)
 	case *wirepb.Frame_Submit:
-		acc, err := c.s.Delivery.Submit(ctx, c.dev.ID, b.Submit)
+		var acc *wirepb.Accepted
+		err := limit(c.s.RateLimits.Submit, string(c.dev.ID[:]))
+		if err == nil {
+			if acc, err = c.s.Delivery.Submit(ctx, c.dev.ID, b.Submit); err == nil {
+				c.s.Metrics.Submits.Inc(enumLabel(b.Submit.GetKind().String(), "MESSAGE_KIND_"))
+			}
+		}
 		return c.reply(f, &wirepb.Frame{Body: &wirepb.Frame_Accepted{Accepted: acc}}, "submit", err)
 	case *wirepb.Frame_CreateGroup:
 		return c.reply(f, ok, "create group", c.s.Delivery.CreateGroup(ctx, c.dev.ID, b.CreateGroup.GetGroupId()))
+	case *wirepb.Frame_GetKeyPackageStatus:
+		st, err := c.s.Accounts.KeyPackageStatus(ctx, c.dev.ID)
+		return c.reply(f, &wirepb.Frame{Body: &wirepb.Frame_KeyPackagesHeld{KeyPackagesHeld: st}}, "key package status", err)
 	case *wirepb.Frame_UploadKeyPackages:
 		return c.reply(f, ok, "upload key packages", c.s.Accounts.UploadKeyPackages(ctx, c.dev.ID, b.UploadKeyPackages))
 	case *wirepb.Frame_ClaimKeyPackages:
@@ -280,7 +372,20 @@ func (c *conn) dispatch(ctx context.Context, f *wirepb.Frame, out chan<- *wirepb
 		return c.reply(f, &wirepb.Frame{Body: &wirepb.Frame_ClaimedKeyPackages{ClaimedKeyPackages: claimed}}, "claim", err)
 
 	case *wirepb.Frame_RequestContact:
-		return c.reply(f, ok, "request contact", c.s.Contacts.Request(ctx, me, b.RequestContact.GetEmail()))
+		err := limit(c.s.RateLimits.Contact, string(me[:]))
+		if err == nil {
+			err = c.s.Contacts.Request(ctx, me, b.RequestContact.GetEmail())
+		}
+		return c.reply(f, ok, "request contact", err)
+	case *wirepb.Frame_RedeemInvite:
+		err := limit(c.s.RateLimits.Contact, string(me[:]))
+		if err == nil {
+			err = c.s.Contacts.RedeemInvite(ctx, me, b.RedeemInvite.GetCode())
+		}
+		return c.reply(f, ok, "redeem invite", err)
+	case *wirepb.Frame_CreateInvite:
+		inv, err := c.s.Accounts.CreateUserInvite(ctx, me)
+		return c.reply(f, &wirepb.Frame{Body: &wirepb.Frame_Invite{Invite: inv}}, "create invite", err)
 	case *wirepb.Frame_RespondContact:
 		other, err := accountID(b.RespondContact.GetAccountId())
 		if err == nil {
@@ -319,6 +424,26 @@ func (c *conn) dispatch(ctx context.Context, f *wirepb.Frame, out chan<- *wirepb
 		}
 		return c.reply(f, ok, "revoke device", err)
 
+	case *wirepb.Frame_SetPresence:
+		return c.reply(f, ok, "set presence", c.s.Presence.Set(ctx, me, c.dev.ID, b.SetPresence.GetState(), b.SetPresence.Busy))
+	case *wirepb.Frame_PutProfile:
+		return c.reply(f, ok, "put profile", c.s.Profiles.Put(ctx, me, b.PutProfile.GetVersion(), b.PutProfile.GetBlob()))
+	case *wirepb.Frame_GetProfiles:
+		list, err := c.s.Profiles.Get(ctx, me, b.GetProfiles.GetAccountIds())
+		return c.reply(f, &wirepb.Frame{Body: &wirepb.Frame_ProfileList{ProfileList: &wirepb.Profiles{Profiles: list}}}, "get profiles", err)
+
+	case *wirepb.Frame_GetAccount:
+		info, err := c.s.Accounts.GetAccount(ctx, me)
+		return c.reply(f, &wirepb.Frame{Body: &wirepb.Frame_AccountInfo{AccountInfo: info}}, "get account", err)
+	case *wirepb.Frame_SetDiscoverable:
+		return c.reply(f, ok, "set discoverable", c.s.Accounts.SetDiscoverable(ctx, me, b.SetDiscoverable.GetDiscoverable()))
+	case *wirepb.Frame_ChangeEmail:
+		err := limit(c.s.RateLimits.Email, string(me[:]))
+		if err == nil {
+			err = c.s.Accounts.ChangeEmail(ctx, me, b.ChangeEmail.GetNewEmail(), b.ChangeEmail.GetPassword())
+		}
+		return c.reply(f, ok, "change email", err)
+
 	case *wirepb.Frame_LinkReceive:
 		// Long-poll: answer asynchronously so the connection keeps working meanwhile.
 		go func() {
@@ -342,6 +467,9 @@ func (c *conn) dispatch(ctx context.Context, f *wirepb.Frame, out chan<- *wirepb
 func (c *conn) linkOp(ctx context.Context, f *wirepb.Frame) (resp *wirepb.Frame, handled bool) {
 	switch b := f.GetBody().(type) {
 	case *wirepb.Frame_LinkOpen:
+		if err := limit(c.s.RateLimits.Anon, c.ip); err != nil {
+			return c.reply(f, nil, "link open", err), true
+		}
 		id, token, exp, err := c.s.Linking.Open(b.LinkOpen.GetPayload())
 		return c.reply(f, &wirepb.Frame{Body: &wirepb.Frame_LinkOpened{LinkOpened: &wirepb.LinkOpened{
 			LinkId: id[:], Token: token, ExpiresAtMs: exp.UnixMilli(),
@@ -377,6 +505,18 @@ func (c *conn) reply(f, resp *wirepb.Frame, op string, err error) *wirepb.Frame 
 	}
 	resp.RequestId = f.GetRequestId()
 	return resp
+}
+
+func limit(l *ratelimit.Limiter, key string) error {
+	if ok, wait := l.Allow(key); !ok {
+		return apierr.RateLimited(wait)
+	}
+	return nil
+}
+
+// enumLabel turns e.g. MESSAGE_KIND_APPLICATION into "application".
+func enumLabel(name, prefix string) string {
+	return strings.ToLower(strings.TrimPrefix(name, prefix))
 }
 
 func linkIDOf(req, resp *wirepb.Frame) linking.ID {
@@ -475,12 +615,20 @@ func (c *conn) read(ctx context.Context) (*wirepb.Frame, error) {
 	if err := proto.Unmarshal(data, f); err != nil {
 		return nil, fmt.Errorf("bad frame: %w", err)
 	}
+	name := "unknown"
+	if fd := f.ProtoReflect().WhichOneof(bodyOneof); fd != nil {
+		name = string(fd.Name())
+	}
+	c.s.Metrics.Frames.Inc(name)
 	return f, nil
 }
 
 // write sends one frame; a peer too slow to accept it within WriteTimeout is
 // disconnected and will resume from its cursor (backpressure).
 func (c *conn) write(ctx context.Context, f *wirepb.Frame) error {
+	if e := f.GetError(); e != nil {
+		c.s.Metrics.Errors.Inc(enumLabel(e.GetCode().String(), "ERROR_CODE_"))
+	}
 	data, err := proto.Marshal(f)
 	if err != nil {
 		return err

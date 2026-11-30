@@ -1,6 +1,11 @@
 // Application content. Serialized, padded and encrypted inside MLS PrivateMessages;
 // never visible to the server. Clients and msv-botd only.
 //
+// Padding (F170): the MLS application payload is a 4-byte big-endian length L, then
+// L bytes of serialized Content, then zero bytes up to the smallest bucket that
+// fits: 256 B, 1 KiB, 4 KiB, 16 KiB, 64 KiB, then multiples of 64 KiB. Receivers
+// keep the raw Content bytes so unknown fields survive (prost drops them).
+//
 // Rules: unknown fields preserved; an unknown `body` case renders a
 // "newer version needed" fallback (F235). Field numbers in `body` are grouped by
 // priority group so that later additions don't collide.

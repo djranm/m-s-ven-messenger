@@ -27,13 +27,17 @@ type env struct {
 	hc  *http.Client
 }
 
-func newEnv(t *testing.T) *env {
+func newEnv(t *testing.T, opts ...func(*app.Options)) *env {
 	t.Helper()
-	a, err := app.New(t.Context(), app.Options{
+	o := app.Options{
 		DataDir:      t.TempDir(),
 		Log:          slog.New(slog.DiscardHandler),
 		PingInterval: time.Hour,
-	})
+	}
+	for _, f := range opts {
+		f(&o)
+	}
+	a, err := app.New(t.Context(), o)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,6 +141,30 @@ func nextContact(t *testing.T, c *tc.Client) *wirepb.Contact {
 		t.Fatalf("expected contact update, got %v", f)
 	}
 	return f.GetContactUpdate().GetContact()
+}
+
+// nextPresence returns the next PresenceUpdate, checking its subject.
+func nextPresence(t *testing.T, c *tc.Client, who *tc.Identity) *wirepb.PresenceUpdate {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	p, err := c.NextPresence(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if [16]byte(p.GetAccountId()) != who.AccountID {
+		t.Fatalf("presence for %x, want %x: %v", p.GetAccountId(), who.AccountID[:], p)
+	}
+	return p
+}
+
+func expectNoPresence(t *testing.T, c *tc.Client) {
+	t.Helper()
+	select {
+	case p := <-c.Presence:
+		t.Fatalf("unexpected presence: %v", p)
+	case <-time.After(200 * time.Millisecond):
+	}
 }
 
 func checkContact(t *testing.T, got *wirepb.Contact, who *tc.Identity, state wirepb.ContactState) {
@@ -366,5 +394,22 @@ func TestClassicalTLSRefused(t *testing.T) {
 	_, err := tc.Dial(t.Context(), e.url, &http.Client{Transport: tr})
 	if err == nil {
 		t.Fatal("classical-only TLS handshake succeeded")
+	}
+}
+
+func TestKeyPackageStatusAndRotation(t *testing.T) {
+	e := newEnv(t)
+	_, alice := e.user("alice") // uploads 2 one-time + a last-resort package
+	status := func() *wirepb.KeyPackageStatus {
+		return must(t, alice, &wirepb.Frame{Body: &wirepb.Frame_GetKeyPackageStatus{GetKeyPackageStatus: &wirepb.GetKeyPackageStatus{}}}).GetKeyPackagesHeld()
+	}
+	if st := status(); st.GetOneTime() != 2 || !st.GetHasLastResort() {
+		t.Fatalf("initial status %v", st)
+	}
+	must(t, alice, &wirepb.Frame{Body: &wirepb.Frame_UploadKeyPackages{UploadKeyPackages: &wirepb.UploadKeyPackages{
+		KeyPackages: [][]byte{[]byte("fresh")}, ReplaceAll: true,
+	}}})
+	if st := status(); st.GetOneTime() != 1 || !st.GetHasLastResort() {
+		t.Fatalf("after rotation %v", st)
 	}
 }

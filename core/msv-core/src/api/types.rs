@@ -1,0 +1,410 @@
+//! Views, inputs and events of the CORE_API contract (docs/CORE_API.md).
+
+use std::time::Duration;
+
+use msv_proto::wire;
+
+use crate::transport::TlsSettings;
+
+pub type AccountId = [u8; 16];
+pub type DeviceId = [u8; 16];
+pub type ConversationId = [u8; 16];
+pub type MessageId = [u8; 16];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeviceKind {
+    Desktop,
+    Phone,
+    Bot,
+}
+
+impl DeviceKind {
+    pub(crate) fn to_wire(self) -> wire::DeviceKind {
+        match self {
+            DeviceKind::Desktop => wire::DeviceKind::Desktop,
+            DeviceKind::Phone => wire::DeviceKind::Phone,
+            DeviceKind::Bot => wire::DeviceKind::Bot,
+        }
+    }
+    pub(crate) fn from_wire(k: wire::DeviceKind) -> Option<Self> {
+        match k {
+            wire::DeviceKind::Desktop => Some(DeviceKind::Desktop),
+            wire::DeviceKind::Phone => Some(DeviceKind::Phone),
+            wire::DeviceKind::Bot => Some(DeviceKind::Bot),
+            wire::DeviceKind::Unspecified => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountSummary {
+    pub account_id: AccountId,
+    pub email: String,
+    pub device_id: DeviceId,
+    pub device_kind: DeviceKind,
+    pub display_name: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContactState {
+    Incoming,
+    Outgoing,
+    Accepted,
+    Blocked,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfileView {
+    pub display_name: String,
+    pub avatar: Option<Vec<u8>>,
+    pub personal_message: String,
+    pub away_message: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PresenceState {
+    Active,
+    Idle,
+    Offline,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PresenceView {
+    pub overall: PresenceState,
+    pub device: Option<DeviceKind>,
+    pub busy: bool,
+}
+
+impl Default for PresenceView {
+    fn default() -> Self {
+        Self {
+            overall: PresenceState::Offline,
+            device: None,
+            busy: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContactView {
+    pub account_id: AccountId,
+    pub email: String,
+    pub state: ContactState,
+    pub nickname: Option<String>,
+    pub profile: Option<ProfileView>,
+    pub presence: PresenceView,
+    pub verified: bool,
+    pub key_changed: bool,
+    pub active_alerts: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConversationKind {
+    Dm,
+    Group,
+    /// The account's self group ("Self" in CORE_API).
+    SelfGroup,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ChatState {
+    pub archived: bool,
+    pub pinned: bool,
+    pub marked_unread: bool,
+    pub muted: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    Admin,
+    Member,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConversationView {
+    pub id: ConversationId,
+    pub kind: ConversationKind,
+    pub title: String,
+    pub avatar: Option<Vec<u8>>,
+    pub unread: u32,
+    pub last_message: Option<MessageView>,
+    pub state: ChatState,
+    pub disappear_after_s: u32,
+    pub members: u32,
+    pub my_role: Role,
+}
+
+/// Outgoing: Queued → Sent (server Accepted) → Delivered → Read, or Failed.
+/// Incoming messages are reported as `Delivered`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MessageStatus {
+    Queued,
+    Sent,
+    Delivered,
+    Read,
+    Failed,
+}
+
+impl MessageStatus {
+    pub(crate) fn to_db(self) -> i64 {
+        match self {
+            MessageStatus::Queued => 0,
+            MessageStatus::Sent => 1,
+            MessageStatus::Delivered => 2,
+            MessageStatus::Read => 3,
+            MessageStatus::Failed => 4,
+        }
+    }
+    pub(crate) fn from_db(v: i64) -> Self {
+        match v {
+            0 => MessageStatus::Queued,
+            1 => MessageStatus::Sent,
+            2 => MessageStatus::Delivered,
+            3 => MessageStatus::Read,
+            _ => MessageStatus::Failed,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SystemEvent {
+    MemberAdded { by: AccountId, who: AccountId },
+    MemberRemoved { by: AccountId, who: AccountId },
+    MemberLeft { who: AccountId },
+    Renamed { by: AccountId, name: String },
+    DeviceAdded { who: AccountId, kind: DeviceKind },
+    KeyChanged { who: AccountId },
+    DisappearingChanged { by: AccountId, seconds: u32 },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MessageBody {
+    Text {
+        body: String,
+        markdown: bool,
+    },
+    Nudge,
+    System(SystemEvent),
+    /// Content from a newer client that this version can't show (F235).
+    Unsupported,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuotedView {
+    pub id: MessageId,
+    pub sender: AccountId,
+    pub preview: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReactionView {
+    pub emoji: String,
+    pub accounts: Vec<AccountId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mention {
+    pub account_id: AccountId,
+    pub start: u32,
+    pub length: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageView {
+    pub id: MessageId,
+    pub conv: ConversationId,
+    pub sender: AccountId,
+    pub sent_at: i64,
+    pub received_at: i64,
+    pub body: MessageBody,
+    pub status: MessageStatus,
+    pub edited: bool,
+    pub deleted: bool,
+    pub reply_to: Option<QuotedView>,
+    pub reactions: Vec<ReactionView>,
+    pub mentions: Vec<Mention>,
+    pub urgent: bool,
+    pub expires_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SendText {
+    pub body: String,
+    pub markdown: bool,
+    pub reply_to: Option<MessageId>,
+    pub mentions: Vec<Mention>,
+    pub urgent: bool,
+    pub silent: bool,
+}
+
+impl SendText {
+    pub fn plain(body: impl Into<String>) -> Self {
+        Self {
+            body: body.into(),
+            ..Default::default()
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnectionState {
+    Connecting,
+    Online,
+    Offline { retry_in_ms: u64 },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Event {
+    Connection(ConnectionState),
+    ContactsChanged,
+    PresenceChanged {
+        account_id: AccountId,
+        presence: PresenceView,
+    },
+    ActiveAlert {
+        account_id: AccountId,
+        device: DeviceKind,
+    },
+    ConversationsChanged,
+    MessageAdded {
+        conv: ConversationId,
+        message: MessageView,
+    },
+    MessageUpdated {
+        conv: ConversationId,
+        message: MessageView,
+    },
+    Typing {
+        conv: ConversationId,
+        account_id: AccountId,
+        typing: bool,
+    },
+    Nudge {
+        conv: ConversationId,
+        account_id: AccountId,
+    },
+    Notify {
+        conv: ConversationId,
+        message_id: MessageId,
+        title: String,
+        body: String,
+        urgent: bool,
+    },
+    KeyChanged {
+        account_id: AccountId,
+    },
+    LinkProgress {
+        stage: String,
+        done: bool,
+        error: Option<String>,
+    },
+}
+
+// ---------------------------------------------------------------------------
+// Types of later milestones (shapes from CORE_API; methods are stubs for now).
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InviteLink {
+    pub url: String,
+    pub expires_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuddyGroup {
+    pub id: [u8; 16],
+    pub name: String,
+    pub members: Vec<AccountId>,
+    pub position: i32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProfileInput {
+    pub display_name: String,
+    pub avatar: Option<Vec<u8>>,
+    pub personal_message: String,
+    pub away_message: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Settings {
+    pub read_receipts: bool,
+    pub typing_indicators: bool,
+    pub nudges: bool,
+    pub sounds: bool,
+    pub discoverable: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchHit {
+    pub conv: ConversationId,
+    pub message: MessageView,
+    pub snippet: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemberView {
+    pub account_id: AccountId,
+    pub role: Role,
+    pub devices: Vec<DeviceKind>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceView {
+    pub device_id: DeviceId,
+    pub kind: DeviceKind,
+    pub created_at: i64,
+    pub last_seen: i64,
+    pub this_device: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkSession {
+    pub qr: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SafetyNumber {
+    pub digits: String,
+    pub qr: Vec<u8>,
+}
+
+/// Where to jump in `messages_around`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Anchor {
+    Message(MessageId),
+    Time(i64),
+}
+
+/// Tunables; `Default` is what the apps use.
+#[derive(Debug, Clone)]
+pub struct CoreOptions {
+    pub tls: TlsSettings,
+    /// Periodic MLS self-update per conversation (F160).
+    pub self_update_interval: Duration,
+    /// How often the engine runs housekeeping (self-updates, KeyPackages, retries).
+    pub maintenance_interval: Duration,
+    /// One-time KeyPackages to keep on the server.
+    pub key_package_target: usize,
+    /// Replenish when fewer than this many are believed to remain.
+    pub key_package_low_water: usize,
+    /// Reconnect backoff (F223): base and cap of the jittered exponential delay.
+    pub reconnect_base: Duration,
+    pub reconnect_max: Duration,
+}
+
+impl Default for CoreOptions {
+    fn default() -> Self {
+        Self {
+            tls: TlsSettings {
+                extra_roots_der: vec![],
+                webpki_roots: true,
+            },
+            self_update_interval: Duration::from_secs(7 * 24 * 3600),
+            maintenance_interval: Duration::from_secs(60),
+            key_package_target: 100,
+            key_package_low_water: 50,
+            reconnect_base: Duration::from_millis(500),
+            reconnect_max: Duration::from_secs(60),
+        }
+    }
+}

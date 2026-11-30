@@ -1,0 +1,97 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  server:
+    name: Server (Go)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.x"
+          cache-dependency-path: server/go.sum
+      - name: gofmt
+        run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+      - name: vet
+        run: go vet ./...
+      - name: Generated code is up to date
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq protobuf-compiler
+          go install google.golang.org/protobuf/cmd/protoc-gen-go@latest
+          PATH="$PATH:$(go env GOPATH)/bin" go generate ./gen
+          git diff --exit-code -- gen
+      - name: Test (race, goroutine-leak gate)
+        run: go test -race -count=1 ./...
+
+  core:
+    name: Core (Rust)
+    runs-on: ubuntu-latest
+    if: hashFiles('core/Cargo.toml') != ''
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.x"
+          cache-dependency-path: server/go.sum
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+      - name: Tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq protobuf-compiler
+      - name: Build msvd for end-to-end tests
+        run: cd server && go build -o "$RUNNER_TEMP/msvd" ./cmd/msvd
+      - name: fmt
+        run: cd core && cargo fmt --all --check
+      - name: clippy
+        run: cd core && cargo clippy --all-targets -- -D warnings
+      - name: Test
+        env:
+          MSVD_BIN: ${{ runner.temp }}/msvd
+        run: cd core && cargo test --all
+
+  app:
+    name: App (Flutter)
+    runs-on: ubuntu-latest
+    if: hashFiles('app/pubspec.yaml') != ''
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+
+  proto:
+    name: Protocol compatibility
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: bufbuild/buf-action@v1
+        with:
+          input: proto
+          lint: false
+          format: false
+          breaking: true
+          breaking_against: "${{ github.event.repository.clone_url }}#branch=main,subdir=proto"

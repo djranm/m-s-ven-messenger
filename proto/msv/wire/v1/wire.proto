@@ -72,7 +72,7 @@ message Frame {
     // Encrypted profiles (M1).
     PutProfile put_profile = 101;
     GetProfiles get_profiles = 102;
-    Profiles profiles = 103;
+    Profiles profile_list = 103;
 
     // Invite links (M1): register + befriend, or befriend an existing account.
     CreateInvite create_invite = 104;
@@ -84,6 +84,10 @@ message Frame {
     AccountInfo account_info = 108;
     SetDiscoverable set_discoverable = 109;
     ChangeEmail change_email = 110;
+
+    // KeyPackage housekeeping (M1).
+    GetKeyPackageStatus get_key_package_status = 111;
+    KeyPackageStatus key_packages_held = 112;
 
     // Generic responses.
     Ok ok = 90;
@@ -310,6 +314,14 @@ message LinkMessage {
 message UploadKeyPackages {
   repeated bytes key_packages = 1;  // one-time
   bytes last_resort = 2;            // optional; replaces the previous one
+  bool replace_all = 3;             // drop this device's unclaimed one-time packages first (rotation)
+}
+
+message GetKeyPackageStatus {}
+
+message KeyPackageStatus {
+  uint32 one_time = 1;              // unclaimed one-time packages held for this device
+  bool has_last_resort = 2;
 }
 
 message ClaimKeyPackages {

@@ -84,3 +84,62 @@ func TestQueueExpiry(t *testing.T) {
 		}
 	})
 }
+
+func addDevice(t *testing.T, a *app.App, id *tc.Identity) *tc.Identity {
+	t.Helper()
+	d, err := id.LinkedDevice(wirepb.DeviceKind_DEVICE_KIND_DESKTOP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Accounts.RegisterDevice(context.Background(), &wirepb.RegisterDevice{DeviceCert: d.Cert}); err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func deviceCount(t *testing.T, a *app.App, acct [16]byte) int {
+	t.Helper()
+	devs, err := a.Accounts.ListDevices(context.Background(), acct)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(devs.GetDevices())
+}
+
+// F179: devices unseen for 90 days go, unless the account has nothing newer.
+func TestDormantDeviceRemoval(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		a, err := app.New(ctx, app.Options{DataDir: t.TempDir(), Log: slog.New(slog.DiscardHandler)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer a.Close()
+		alice := register(t, a)
+		alicePC := addDevice(t, a, alice)
+		bob := register(t, a) // one device only
+		carol := register(t, a)
+		addDevice(t, a, carol) // two devices, both dormant
+
+		time.Sleep(60 * 24 * time.Hour)
+		if err := a.Accounts.Seen(ctx, alicePC.DeviceID); err != nil { // e.g. a disconnect
+			t.Fatal(err)
+		}
+		time.Sleep(31 * 24 * time.Hour)
+		if err := a.Delivery.Sweep(ctx); err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range []struct {
+			name string
+			acct [16]byte
+			want int
+		}{{"alice", alice.AccountID, 1}, {"bob", bob.AccountID, 1}, {"carol", carol.AccountID, 2}} {
+			if got := deviceCount(t, a, c.acct); got != c.want {
+				t.Errorf("%s: %d devices, want %d", c.name, got, c.want)
+			}
+		}
+		if _, err := a.Accounts.LookupDevice(ctx, alice.DeviceID[:]); err == nil {
+			t.Error("alice's dormant phone survived")
+		}
+	})
+}

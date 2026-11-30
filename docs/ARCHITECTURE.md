@@ -405,7 +405,8 @@ C→S  Authenticate{device_id, sig = Sign_device(ctx "msv/auth/v1", tls_exporter
 
 ### 8.2 Limits (defaults)
 
-64 KiB message · 100 MiB blob · 100 members · 5 devices · 1000 contacts ·
+9 MiB frame · 256 KiB application message · 8 MiB commit+Welcome (PQ ratchet trees
+are ~5 KB per leaf) · 96 KiB profile · 100 MiB blob · 100 members · 5 devices · 1000 contacts ·
 100 KeyPackages/device (+1 last resort) · 30-day queue TTL.
 
 ## 9. Server (Go 1.27)
@@ -421,14 +422,21 @@ server/                      (module github.com/djranm/m-s-ven-messenger/server)
     store/             SQLite (modernc.org/sqlite, pure Go), migrations     [built]
     gateway/           WebSocket, PQ handshake, dispatch, single writer     [built]
     hub/               device → session registry, wakes, ephemeral          [built]
-    accounts/          registration, invites, devices, KeyPackages          [built]
-    delivery/          groups, epochs, fan-out, inbox, acks, TTL sweep      [built]
+    accounts/          registration, invites, devices, KeyPackages,
+                       settings, email change                               [built]
+    delivery/          groups, epochs, fan-out, inbox, acks, TTL sweep,
+                       Delivered events, dormant-device sweep               [built]
     apierr/            service errors → wire Error frames                   [built]
     testclient/        Go reference client for integration tests            [built]
     leakcheck/         goroutineleak-profile gate for test binaries         [built]
-    contacts/          requests, silent decline, block (+ delivery filter)  [built]
+    contacts/          requests, silent decline, block (+ delivery filter),
+                       invite redemption, roster cap                        [built]
     linking/           in-memory two-party link mailbox, long-poll          [built]
-    presence/ blobs/ backups/ bots/ turn/ push/ metrics/                    [todo]
+    presence/          per-device state in memory, busy flag, fan-out       [built]
+    profiles/          encrypted profile blobs, versioned, contacts only    [built]
+    ratelimit/         token buckets per account/device/IP                  [built]
+    metrics/           Prometheus text format on metrics_listen             [built]
+    blobs/ backups/ bots/ turn/ push/                                       [todo]
 proto/msv/wire/v1      server-visible protocol
 proto/msv/content/v1   E2EE application content (clients only)
 ```

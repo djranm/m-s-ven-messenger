@@ -90,10 +90,12 @@ type Client struct {
 	nextID  atomic.Uint64
 	mu      sync.Mutex
 	pending map[uint64]chan *wirepb.Frame
-	// Events receives server-pushed frames (request_id 0).
-	Events chan *wirepb.Frame
-	done   chan struct{}
-	err    error
+	// Events receives server-pushed frames (request_id 0) except PresenceUpdates,
+	// which go to Presence so presence chatter doesn't interleave with the rest.
+	Events   chan *wirepb.Frame
+	Presence chan *wirepb.PresenceUpdate
+	done     chan struct{}
+	err      error
 }
 
 // Dial connects, exchanges hellos and verifies the server's ML-DSA signature over
@@ -103,8 +105,9 @@ func Dial(ctx context.Context, url string, hc *http.Client) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	ws.SetReadLimit(1 << 20)
-	c := &Client{ws: ws, pending: map[uint64]chan *wirepb.Frame{}, Events: make(chan *wirepb.Frame, 1024), done: make(chan struct{})}
+	ws.SetReadLimit(16 << 20) // above any server max_frame_bytes
+	c := &Client{ws: ws, pending: map[uint64]chan *wirepb.Frame{}, Events: make(chan *wirepb.Frame, 1024),
+		Presence: make(chan *wirepb.PresenceUpdate, 1024), done: make(chan struct{})}
 	if resp.TLS != nil {
 		if c.binding, err = pq.BindingMaterial(resp.TLS); err != nil {
 			ws.CloseNow()
@@ -154,6 +157,10 @@ func (c *Client) readLoop() {
 		if err := proto.Unmarshal(data, f); err != nil {
 			c.err = err
 			return
+		}
+		if p := f.GetPresenceUpdate(); p != nil {
+			c.Presence <- p
+			continue
 		}
 		if f.GetRequestId() == 0 {
 			c.Events <- f
@@ -251,6 +258,23 @@ func (c *Client) Next(ctx context.Context) (*wirepb.Frame, error) {
 		select {
 		case f := <-c.Events:
 			return f, nil
+		default:
+		}
+		return nil, fmt.Errorf("connection closed: %w", c.err)
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// NextPresence returns the next PresenceUpdate.
+func (c *Client) NextPresence(ctx context.Context) (*wirepb.PresenceUpdate, error) {
+	select {
+	case p := <-c.Presence:
+		return p, nil
+	case <-c.done:
+		select {
+		case p := <-c.Presence:
+			return p, nil
 		default:
 		}
 		return nil, fmt.Errorf("connection closed: %w", c.err)

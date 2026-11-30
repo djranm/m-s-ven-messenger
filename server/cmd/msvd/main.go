@@ -41,6 +41,9 @@ type Config struct {
 	SourceURL    string `json:"source_url"`
 	QueueTTLDays int    `json:"queue_ttl_days"`
 	Debug        bool   `json:"debug"`
+	// MetricsListen serves Prometheus metrics at /metrics over plain HTTP, e.g.
+	// "127.0.0.1:9090". Empty disables it. Don't expose it publicly.
+	MetricsListen string `json:"metrics_listen"`
 }
 
 func main() {
@@ -126,6 +129,19 @@ func serve(ctx context.Context, cfg *Config, a *app.App, log *slog.Logger) error
 		defer cancel()
 		srv.Shutdown(sctx)
 	}()
+	if cfg.MetricsListen != "" {
+		msrv := &http.Server{Addr: cfg.MetricsListen, Handler: a.MetricsHandler(), ReadHeaderTimeout: 10 * time.Second}
+		go func() {
+			<-ctx.Done()
+			msrv.Close()
+		}()
+		go func() {
+			log.Info("metrics listening", "addr", cfg.MetricsListen)
+			if err := msrv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+				log.Error("metrics listener failed", "err", err)
+			}
+		}()
+	}
 	log.Info("msvd listening", "addr", cfg.Listen)
 	var err error
 	if srv.TLSConfig != nil {

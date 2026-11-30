@@ -7,6 +7,8 @@ import (
 	"database/sql"
 	"encoding/base32"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/mail"
 	"strings"
 	"time"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/djranm/m-s-ven-messenger/server/gen/wirepb"
 	"github.com/djranm/m-s-ven-messenger/server/internal/apierr"
+	"github.com/djranm/m-s-ven-messenger/server/internal/contacts"
 	"github.com/djranm/m-s-ven-messenger/server/internal/pq"
 	"github.com/djranm/m-s-ven-messenger/server/internal/store"
 )
@@ -25,12 +28,18 @@ const (
 
 	minPasswordLen = 10
 	maxKeyPackage  = 16 << 10
+
+	// User-created invites (F012).
+	UserInviteTTL     = 7 * 24 * time.Hour
+	maxOpenUserInvite = 10
 )
 
 // Service implements account operations.
 type Service struct {
 	DB                   *store.DB
 	Now                  func() time.Time
+	Log                  *slog.Logger
+	Contacts             *contacts.Service // befriends inviter and invitee; email-change fan-out
 	MaxDevicesPerAccount int
 	MaxKeyPackages       int
 }
@@ -39,20 +48,60 @@ type Service struct {
 type Device struct {
 	ID        [16]byte
 	AccountID [16]byte
+	Kind      wirepb.DeviceKind
 	PublicKey []byte
 }
 
-// CreateInvite creates a single-use registration invite code.
+// CreateInvite creates a single-use admin registration invite code.
 func (s *Service) CreateInvite(ctx context.Context, ttl time.Duration) (string, error) {
+	code, err := newInviteCode()
+	if err != nil {
+		return "", err
+	}
+	now := s.Now()
+	_, err = s.DB.ExecContext(ctx, `INSERT INTO invites(code, created_at, expires_at) VALUES (?, ?, ?)`,
+		code, now.UnixMilli(), now.Add(ttl).UnixMilli())
+	return code, err
+}
+
+// CreateUserInvite creates an invite owned by acct: it registers a new account
+// or (RedeemInvite) befriends an existing one, either way making them contacts.
+func (s *Service) CreateUserInvite(ctx context.Context, acct [16]byte) (*wirepb.Invite, error) {
+	code, err := newInviteCode()
+	if err != nil {
+		return nil, err
+	}
+	now := s.Now()
+	exp := now.Add(UserInviteTTL)
+	err = s.DB.Tx(ctx, func(tx *sql.Tx) error {
+		var kind, open int
+		if err := tx.QueryRowContext(ctx, `SELECT kind, (SELECT count(*) FROM invites
+			WHERE created_by = ?1 AND used_by IS NULL AND expires_at > ?2) FROM accounts WHERE id = ?1`,
+			acct[:], now.UnixMilli()).Scan(&kind, &open); err != nil {
+			return err
+		}
+		if kind == KindBot {
+			return apierr.Forbidden("bots can't invite")
+		}
+		if open >= maxOpenUserInvite {
+			return apierr.TooLarge("too many open invites")
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO invites(code, created_at, expires_at, created_by) VALUES (?, ?, ?, ?)`,
+			code, now.UnixMilli(), exp.UnixMilli(), acct[:])
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &wirepb.Invite{Code: code, ExpiresAtMs: exp.UnixMilli()}, nil
+}
+
+func newInviteCode() (string, error) {
 	raw := make([]byte, 10)
 	if _, err := rand.Read(raw); err != nil {
 		return "", err
 	}
-	code := strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(raw))
-	now := s.Now()
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO invites(code, created_at, expires_at) VALUES (?, ?, ?)`,
-		code, now.UnixMilli(), now.Add(ttl).UnixMilli())
-	return code, err
+	return strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(raw)), nil
 }
 
 // Register creates an account and its first device. The device cert must be signed
@@ -80,15 +129,18 @@ func (s *Service) Register(ctx context.Context, req *wirepb.RegisterAccount) (*w
 		return nil, err
 	}
 	now := s.Now().UnixMilli()
+	var notify func(context.Context)
 	err = s.DB.Tx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx,
-			`UPDATE invites SET used_by = ? WHERE code = ? AND used_by IS NULL AND expires_at > ?`,
-			cert.AccountID[:], strings.ToLower(strings.TrimSpace(req.GetInviteCode())), now)
+		notify = nil
+		var inviter []byte
+		err := tx.QueryRowContext(ctx,
+			`UPDATE invites SET used_by = ? WHERE code = ? AND used_by IS NULL AND expires_at > ? RETURNING created_by`,
+			cert.AccountID[:], contacts.NormalizeInvite(req.GetInviteCode()), now).Scan(&inviter)
+		if errors.Is(err, sql.ErrNoRows) {
+			return apierr.Forbidden("invalid or used invite code")
+		}
 		if err != nil {
 			return err
-		}
-		if n, _ := res.RowsAffected(); n != 1 {
-			return apierr.Forbidden("invalid or used invite code")
 		}
 		var exists int
 		if err := tx.QueryRowContext(ctx,
@@ -104,16 +156,37 @@ func (s *Service) Register(ctx context.Context, req *wirepb.RegisterAccount) (*w
 			cert.AccountID[:], KindHuman, email, hash, req.GetAccountIdentityKey(), now); err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx,
+		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO devices(id, account_id, kind, device_pub, cert_tbs, cert_sig, created_at, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 			cert.DeviceID[:], cert.AccountID[:], int(cert.Kind), cert.DevicePub,
-			req.GetDeviceCert().GetTbs(), req.GetDeviceCert().GetSignature(), now, now)
+			req.GetDeviceCert().GetTbs(), req.GetDeviceCert().GetSignature(), now, now); err != nil {
+			return err
+		}
+		if len(inviter) != 16 || s.Contacts == nil {
+			return nil // admin invite
+		}
+		notify, err = s.Contacts.LinkTx(ctx, tx, cert.AccountID, [16]byte(inviter))
+		if _, ok := errors.AsType[*apierr.Error](err); ok {
+			// E.g. the inviter's roster is full: register anyway, without the contact.
+			s.log().Info("invite contact skipped", "inviter", fmt.Sprintf("%x", inviter), "err", err)
+			return nil
+		}
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
+	if notify != nil {
+		notify(ctx)
+	}
 	return &wirepb.Registered{AccountId: cert.AccountID[:], DeviceId: cert.DeviceID[:]}, nil
+}
+
+func (s *Service) log() *slog.Logger {
+	if s.Log == nil {
+		return slog.Default()
+	}
+	return s.Log
 }
 
 // RegisterDevice adds a device to an existing account. Only a holder of the
@@ -219,8 +292,8 @@ func (s *Service) LookupDevice(ctx context.Context, id []byte) (*Device, error) 
 	var d Device
 	var acct []byte
 	err := s.DB.QueryRowContext(ctx,
-		`SELECT d.account_id, d.device_pub FROM devices d JOIN accounts a ON a.id = d.account_id
-		 WHERE d.id = ? AND a.disabled = 0`, id).Scan(&acct, &d.PublicKey)
+		`SELECT d.account_id, d.kind, d.device_pub FROM devices d JOIN accounts a ON a.id = d.account_id
+		 WHERE d.id = ? AND a.disabled = 0`, id).Scan(&acct, &d.Kind, &d.PublicKey)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, apierr.Unauthenticated("unknown device")
 	}
@@ -244,6 +317,63 @@ func (s *Service) Touch(ctx context.Context, dev [16]byte) (queueExpired bool, e
 	return queueExpired, err
 }
 
+// Seen records that a device was just connected (called on disconnect).
+func (s *Service) Seen(ctx context.Context, dev [16]byte) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE devices SET last_seen = ? WHERE id = ?`, s.Now().UnixMilli(), dev[:])
+	return err
+}
+
+// GetAccount returns the caller's account settings.
+func (s *Service) GetAccount(ctx context.Context, acct [16]byte) (*wirepb.AccountInfo, error) {
+	info := &wirepb.AccountInfo{AccountId: acct[:]}
+	var email sql.NullString
+	err := s.DB.QueryRowContext(ctx, `SELECT email, discoverable, busy FROM accounts WHERE id = ?`, acct[:]).
+		Scan(&email, &info.Discoverable, &info.Busy)
+	info.Email = email.String
+	return info, err
+}
+
+// SetDiscoverable controls whether contact requests by exact email find acct (F010).
+func (s *Service) SetDiscoverable(ctx context.Context, acct [16]byte, on bool) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE accounts SET discoverable = ? WHERE id = ?`, on, acct[:])
+	return err
+}
+
+// ChangeEmail changes acct's email after re-checking the password, then pushes
+// the new address to everyone who has acct in their contact list.
+func (s *Service) ChangeEmail(ctx context.Context, acct [16]byte, newEmail, password string) error {
+	email, err := normalizeEmail(newEmail)
+	if err != nil {
+		return err
+	}
+	var hash string
+	if err := s.DB.QueryRowContext(ctx, `SELECT pw_hash FROM accounts WHERE id = ?`, acct[:]).Scan(&hash); err != nil {
+		return err
+	}
+	ok, err := pq.CheckPassword(hash, password)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return apierr.Forbidden("wrong password")
+	}
+	err = s.DB.Tx(ctx, func(tx *sql.Tx) error {
+		var taken int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM accounts WHERE email = ? AND id != ?`, email, acct[:]).Scan(&taken); err != nil {
+			return err
+		}
+		if taken > 0 {
+			return apierr.Conflict("email already in use")
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE accounts SET email = ? WHERE id = ?`, email, acct[:])
+		return err
+	})
+	if err != nil || s.Contacts == nil {
+		return err
+	}
+	return s.Contacts.EmailChanged(ctx, acct)
+}
+
 // UploadKeyPackages stores one-time KeyPackages and optionally replaces the
 // last-resort one. The server can't validate MLS contents; junk only hurts the uploader.
 func (s *Service) UploadKeyPackages(ctx context.Context, dev [16]byte, req *wirepb.UploadKeyPackages) error {
@@ -254,6 +384,11 @@ func (s *Service) UploadKeyPackages(ctx context.Context, dev [16]byte, req *wire
 		}
 	}
 	return s.DB.Tx(ctx, func(tx *sql.Tx) error {
+		if req.GetReplaceAll() {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM key_packages WHERE device_id = ? AND last_resort = 0`, dev[:]); err != nil {
+				return err
+			}
+		}
 		var have int
 		if err := tx.QueryRowContext(ctx,
 			`SELECT count(*) FROM key_packages WHERE device_id = ? AND last_resort = 0`, dev[:]).Scan(&have); err != nil {
@@ -282,9 +417,19 @@ func (s *Service) UploadKeyPackages(ctx context.Context, dev [16]byte, req *wire
 	})
 }
 
+// KeyPackageStatus reports how many unclaimed one-time KeyPackages dev has and
+// whether a last-resort one is stored, so clients can top up or rotate.
+func (s *Service) KeyPackageStatus(ctx context.Context, dev [16]byte) (*wirepb.KeyPackageStatus, error) {
+	st := &wirepb.KeyPackageStatus{}
+	err := s.DB.QueryRowContext(ctx,
+		`SELECT count(*) FILTER (WHERE last_resort = 0), count(*) FILTER (WHERE last_resort = 1) > 0
+		 FROM key_packages WHERE device_id = ?`, dev[:]).Scan(&st.OneTime, &st.HasLastResort)
+	return st, err
+}
+
 // ClaimKeyPackages hands out one KeyPackage per device of the target account,
 // consuming one-time packages first and falling back to the last-resort one.
-// TODO(M1): restrict to accepted contacts and rate-limit.
+// The gateway restricts callers to the account itself and accepted contacts.
 func (s *Service) ClaimKeyPackages(ctx context.Context, _ [16]byte, req *wirepb.ClaimKeyPackages) (*wirepb.ClaimedKeyPackages, error) {
 	acct := req.GetAccountId()
 	if len(acct) != 16 {

@@ -25,7 +25,13 @@ type Service struct {
 	Now             func() time.Time
 	QueueTTL        time.Duration
 	MaxGroupDevices int
-	MaxMessageBytes int
+	// Size limits on mls_message (+ welcome): APPLICATION/EPHEMERAL vs COMMIT.
+	// Handshakes are larger: a PQ welcome carries ~5 KB of ratchet tree per leaf.
+	MaxApplicationBytes int
+	MaxHandshakeBytes   int
+	// DeviceTTL: Sweep removes devices unseen for this long if their account has
+	// a device seen since (F179). 0 disables.
+	DeviceTTL time.Duration
 }
 
 // CreateGroup registers groupID at epoch 0 with dev as its only member.
@@ -53,15 +59,21 @@ func (s *Service) Submit(ctx context.Context, dev DeviceID, req *wirepb.Submit) 
 	if len(req.GetMlsMessage()) == 0 {
 		return nil, apierr.BadRequest("empty message")
 	}
-	if len(req.GetMlsMessage())+len(req.GetWelcome()) > s.MaxMessageBytes {
-		return nil, apierr.TooLarge("message too large")
-	}
+	size := len(req.GetMlsMessage()) + len(req.GetWelcome())
 	switch req.GetKind() {
-	case wirepb.MessageKind_MESSAGE_KIND_EPHEMERAL:
-		return s.submitEphemeral(ctx, dev, req)
-	case wirepb.MessageKind_MESSAGE_KIND_APPLICATION, wirepb.MessageKind_MESSAGE_KIND_COMMIT:
+	case wirepb.MessageKind_MESSAGE_KIND_APPLICATION, wirepb.MessageKind_MESSAGE_KIND_EPHEMERAL:
+		if size > s.MaxApplicationBytes {
+			return nil, apierr.TooLarge("message too large")
+		}
+	case wirepb.MessageKind_MESSAGE_KIND_COMMIT:
+		if size > s.MaxHandshakeBytes {
+			return nil, apierr.TooLarge("commit too large")
+		}
 	default:
 		return nil, apierr.BadRequest("unsupported message kind")
+	}
+	if req.GetKind() == wirepb.MessageKind_MESSAGE_KIND_EPHEMERAL {
+		return s.submitEphemeral(ctx, dev, req)
 	}
 	if len(req.GetClientMsgId()) != 16 {
 		return nil, apierr.BadRequest("client_msg_id must be 16 bytes")
@@ -76,6 +88,10 @@ func (s *Service) Submit(ctx context.Context, dev DeviceID, req *wirepb.Submit) 
 		acc, poke = nil, nil
 		members, epoch, nextSeq, err := s.loadGroup(ctx, tx, req.GetGroupId(), dev)
 		if err != nil {
+			return err
+		}
+		var sender []byte
+		if err := tx.QueryRowContext(ctx, `SELECT account_id FROM devices WHERE id = ?`, dev[:]).Scan(&sender); err != nil {
 			return err
 		}
 
@@ -116,7 +132,7 @@ func (s *Service) Submit(ctx context.Context, dev DeviceID, req *wirepb.Submit) 
 				return err
 			}
 		}
-		if err := s.enqueue(ctx, tx, now, req.GetGroupId(), seq, req.GetEpoch(), req.GetKind(), req.GetMlsMessage(), targets); err != nil {
+		if err := s.enqueue(ctx, tx, now, req.GetGroupId(), seq, req.GetEpoch(), req.GetKind(), req.GetMlsMessage(), sender, targets); err != nil {
 			return err
 		}
 		poke = targets
@@ -133,7 +149,7 @@ func (s *Service) Submit(ctx context.Context, dev DeviceID, req *wirepb.Submit) 
 				}
 			}
 			if len(adds) > 0 {
-				if err := s.enqueue(ctx, tx, now, req.GetGroupId(), seq, newEpoch, wirepb.MessageKind_MESSAGE_KIND_WELCOME, req.GetWelcome(), adds); err != nil {
+				if err := s.enqueue(ctx, tx, now, req.GetGroupId(), seq, newEpoch, wirepb.MessageKind_MESSAGE_KIND_WELCOME, req.GetWelcome(), nil, adds); err != nil {
 					return err
 				}
 				poke = append(poke, adds...)
@@ -288,16 +304,17 @@ func (s *Service) checkRouting(ctx context.Context, tx *sql.Tx, members []Device
 }
 
 // enqueue stores one ciphertext and gives each target an inbox row for it.
+// sender (an account ID) is used for Delivered events.
 func (s *Service) enqueue(ctx context.Context, tx *sql.Tx, now time.Time, groupID []byte, seq, epoch uint64,
-	kind wirepb.MessageKind, body []byte, targets []DeviceID) error {
+	kind wirepb.MessageKind, body, sender []byte, targets []DeviceID) error {
 	if len(targets) == 0 {
 		return nil
 	}
 	var msgID int64
 	if err := tx.QueryRowContext(ctx,
-		`INSERT INTO messages(group_id, group_seq, epoch, kind, body, created_at, expires_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-		groupID, seq, epoch, int(kind), body, now.UnixMilli(), now.Add(s.QueueTTL).UnixMilli()).Scan(&msgID); err != nil {
+		`INSERT INTO messages(group_id, group_seq, epoch, kind, body, sender_account, created_at, expires_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+		groupID, seq, epoch, int(kind), body, sender, now.UnixMilli(), now.Add(s.QueueTTL).UnixMilli()).Scan(&msgID); err != nil {
 		return err
 	}
 	for _, d := range targets {
@@ -337,12 +354,23 @@ func (s *Service) Fetch(ctx context.Context, dev DeviceID, after uint64, limit i
 }
 
 // Ack drops dev's inbox rows up to and including upTo, and any ciphertext no
-// longer referenced by any inbox.
+// longer referenced by any inbox. Senders of acked application messages from
+// other accounts get a best-effort Delivered event (F054).
 func (s *Service) Ack(ctx context.Context, dev DeviceID, upTo uint64) error {
 	if upTo == 0 {
 		return nil
 	}
-	return s.DB.Tx(ctx, func(tx *sql.Tx) error {
+	type delivered struct {
+		sender [16]byte
+		ev     *wirepb.Delivered
+	}
+	var events []delivered
+	err := s.DB.Tx(ctx, func(tx *sql.Tx) error {
+		events = nil
+		var acker []byte
+		if err := tx.QueryRowContext(ctx, `SELECT account_id FROM devices WHERE id = ?`, dev[:]).Scan(&acker); err != nil {
+			return err
+		}
 		rows, err := tx.QueryContext(ctx, `DELETE FROM inbox WHERE queue_id = ? AND seq <= ? RETURNING message_id`, dev[:], upTo)
 		if err != nil {
 			return err
@@ -361,6 +389,17 @@ func (s *Service) Ack(ctx context.Context, dev DeviceID, upTo uint64) error {
 		}
 		slices.Sort(ids)
 		for _, id := range slices.Compact(ids) {
+			var sender []byte
+			ev := &wirepb.Delivered{AccountId: acker}
+			err := tx.QueryRowContext(ctx,
+				`SELECT group_id, group_seq, sender_account FROM messages WHERE id = ? AND kind = ? AND sender_account != ?`,
+				id, int(wirepb.MessageKind_MESSAGE_KIND_APPLICATION), acker).Scan(&ev.GroupId, &ev.GroupSeq, &sender)
+			switch {
+			case err == nil && len(sender) == 16:
+				events = append(events, delivered{[16]byte(sender), ev})
+			case err != nil && !errors.Is(err, sql.ErrNoRows):
+				return err
+			}
 			if _, err := tx.ExecContext(ctx,
 				`DELETE FROM messages WHERE id = ? AND NOT EXISTS (SELECT 1 FROM inbox WHERE message_id = ?)`, id, id); err != nil {
 				return err
@@ -368,23 +407,90 @@ func (s *Service) Ack(ctx context.Context, dev DeviceID, upTo uint64) error {
 		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	for _, d := range events {
+		devs, err := s.devicesOf(ctx, d.sender)
+		if err != nil {
+			continue // best effort
+		}
+		s.Hub.SendEvent(&wirepb.Frame{Body: &wirepb.Frame_Delivered{Delivered: d.ev}}, devs...)
+	}
+	return nil
+}
+
+func (s *Service) devicesOf(ctx context.Context, acct [16]byte) ([]DeviceID, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT id FROM devices WHERE account_id = ?`, acct[:])
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []DeviceID
+	for rows.Next() {
+		var b []byte
+		if err := rows.Scan(&b); err != nil {
+			return nil, err
+		}
+		out = append(out, DeviceID(b))
+	}
+	return out, rows.Err()
 }
 
 // Sweep deletes expired ciphertext (flagging affected devices so they learn their
-// queue expired) and expired dedup records.
+// queue expired), expired dedup records and dormant devices (see DeviceTTL).
 func (s *Service) Sweep(ctx context.Context) error {
-	now := s.Now().UnixMilli()
-	return s.DB.Tx(ctx, func(tx *sql.Tx) error {
+	now := s.Now()
+	err := s.DB.Tx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE devices SET queue_expired = 1 WHERE id IN (
-			   SELECT DISTINCT i.queue_id FROM inbox i JOIN messages m ON m.id = i.message_id WHERE m.expires_at <= ?)`, now); err != nil {
+			   SELECT DISTINCT i.queue_id FROM inbox i JOIN messages m ON m.id = i.message_id WHERE m.expires_at <= ?)`, now.UnixMilli()); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE expires_at <= ?`, now); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE expires_at <= ?`, now.UnixMilli()); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM dedup WHERE expires_at <= ?`, now)
+		_, err := tx.ExecContext(ctx, `DELETE FROM dedup WHERE expires_at <= ?`, now.UnixMilli())
 		return err
+	})
+	if err != nil || s.DeviceTTL <= 0 {
+		return err
+	}
+	return s.sweepDevices(ctx, now.Add(-s.DeviceTTL).UnixMilli())
+}
+
+// sweepDevices deletes devices last seen before cutoff whose account has a
+// device seen since, so an account never loses its last active device. Group
+// memberships, queue and KeyPackages go with them (cascade), as on revocation.
+// Connected devices are skipped (last_seen is only written on connect/disconnect).
+func (s *Service) sweepDevices(ctx context.Context, cutoff int64) error {
+	return s.DB.Tx(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, `SELECT d.id FROM devices d WHERE d.last_seen < ?1
+			AND EXISTS (SELECT 1 FROM devices o WHERE o.account_id = d.account_id AND o.last_seen >= ?1)`, cutoff)
+		if err != nil {
+			return err
+		}
+		var stale []DeviceID
+		for rows.Next() {
+			var b []byte
+			if err := rows.Scan(&b); err != nil {
+				rows.Close()
+				return err
+			}
+			stale = append(stale, DeviceID(b))
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		for _, d := range stale {
+			if s.Hub.Connected(d) {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx, `DELETE FROM devices WHERE id = ?`, d[:]); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 

@@ -1,0 +1,16 @@
+[workspace]
+resolver = "3"
+members = ["msv-proto", "msv-core"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+rust-version = "1.94"
+
+# PQ crypto (ML-DSA, ML-KEM) and SQLCipher are very slow unoptimised; keep tests fast.
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.test.package."*"]
+opt-level = 3

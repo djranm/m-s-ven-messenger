@@ -1,0 +1,13 @@
+[package]
+name = "msv-proto"
+description = "Generated protobuf types for the m-s-ven wire and content protocols"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+prost = "0.14.6"
+
+[build-dependencies]
+prost-build = "0.14.6"

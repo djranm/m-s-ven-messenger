@@ -19,7 +19,11 @@ import (
 	"github.com/djranm/m-s-ven-messenger/server/internal/gateway"
 	"github.com/djranm/m-s-ven-messenger/server/internal/hub"
 	"github.com/djranm/m-s-ven-messenger/server/internal/linking"
+	"github.com/djranm/m-s-ven-messenger/server/internal/metrics"
 	"github.com/djranm/m-s-ven-messenger/server/internal/pq"
+	"github.com/djranm/m-s-ven-messenger/server/internal/presence"
+	"github.com/djranm/m-s-ven-messenger/server/internal/profiles"
+	"github.com/djranm/m-s-ven-messenger/server/internal/ratelimit"
 	"github.com/djranm/m-s-ven-messenger/server/internal/store"
 )
 
@@ -37,10 +41,17 @@ type Options struct {
 	Now          func() time.Time
 
 	MaxFrameBytes        int
+	MaxApplicationBytes  int
+	MaxHandshakeBytes    int
+	MaxProfileBytes      int
 	MaxDevicesPerAccount int
 	MaxGroupDevices      int
 	MaxKeyPackages       int
+	MaxContacts          int
+	DeviceTTL            time.Duration // dormant device auto-removal (F179)
 	PingInterval         time.Duration
+	// RateLimits overrides the default limits (see defaultRateLimits) when non-nil.
+	RateLimits *gateway.RateLimits
 }
 
 func (o *Options) defaults() {
@@ -49,7 +60,13 @@ func (o *Options) defaults() {
 			*p = v
 		}
 	}
-	set(&o.MaxFrameBytes, 128<<10)
+	// PQ MLS welcomes carry ~5 KB of ratchet tree per leaf: a 500-leaf group's
+	// welcome is ~2.5 MB, so handshakes get far more room than application messages.
+	set(&o.MaxFrameBytes, 9<<20)
+	set(&o.MaxApplicationBytes, 256<<10)
+	set(&o.MaxHandshakeBytes, 8<<20)
+	set(&o.MaxProfileBytes, 96<<10)
+	set(&o.MaxContacts, 1000)
 	set(&o.MaxDevicesPerAccount, 5)
 	set(&o.MaxGroupDevices, 500) // 100 accounts × 5 devices
 	set(&o.MaxKeyPackages, 100)
@@ -59,6 +76,9 @@ func (o *Options) defaults() {
 	if o.QueueTTL == 0 {
 		o.QueueTTL = 30 * 24 * time.Hour
 	}
+	if o.DeviceTTL == 0 {
+		o.DeviceTTL = 90 * 24 * time.Hour
+	}
 	if o.PingInterval == 0 {
 		o.PingInterval = 30 * time.Second
 	}
@@ -67,6 +87,18 @@ func (o *Options) defaults() {
 	}
 	if o.Now == nil {
 		o.Now = time.Now
+	}
+	if o.RateLimits == nil {
+		o.RateLimits = defaultRateLimits(o.Now)
+	}
+}
+
+func defaultRateLimits(now func() time.Time) *gateway.RateLimits {
+	return &gateway.RateLimits{
+		Contact: ratelimit.New(20, time.Hour, 10, now),
+		Submit:  ratelimit.New(30, time.Second, 60, now),
+		Anon:    ratelimit.New(20, time.Hour, 20, now),
+		Email:   ratelimit.New(5, 15*time.Minute, 5, now),
 	}
 }
 
@@ -78,7 +110,10 @@ type App struct {
 	Contacts *contacts.Service
 	Delivery *delivery.Service
 	Linking  *linking.Service
+	Presence *presence.Service
+	Profiles *profiles.Service
 	Gateway  *gateway.Server
+	Metrics  *metrics.Server
 	log      *slog.Logger
 }
 
@@ -101,15 +136,23 @@ func New(ctx context.Context, o Options) (*App, error) {
 		return nil, err
 	}
 	h := hub.New()
-	acc := &accounts.Service{DB: db, Now: o.Now, MaxDevicesPerAccount: o.MaxDevicesPerAccount, MaxKeyPackages: o.MaxKeyPackages}
-	con := &contacts.Service{DB: db, Hub: h, Now: o.Now}
+	pres := presence.New(db, h)
+	con := &contacts.Service{DB: db, Hub: h, Now: o.Now, MaxContacts: o.MaxContacts, OnLink: pres.Linked}
+	acc := &accounts.Service{DB: db, Now: o.Now, Log: o.Log, Contacts: con,
+		MaxDevicesPerAccount: o.MaxDevicesPerAccount, MaxKeyPackages: o.MaxKeyPackages}
 	lnk := linking.New()
-	del := &delivery.Service{DB: db, Hub: h, Now: o.Now, QueueTTL: o.QueueTTL,
-		MaxGroupDevices: o.MaxGroupDevices, MaxMessageBytes: o.MaxFrameBytes - 1024}
+	del := &delivery.Service{DB: db, Hub: h, Now: o.Now, QueueTTL: o.QueueTTL, MaxGroupDevices: o.MaxGroupDevices,
+		MaxApplicationBytes: o.MaxApplicationBytes, MaxHandshakeBytes: o.MaxHandshakeBytes, DeviceTTL: o.DeviceTTL}
+	prof := &profiles.Service{DB: db, Hub: h, MaxBytes: o.MaxProfileBytes}
+	met := metrics.NewServer()
 	gw := &gateway.Server{
-		Log: o.Log, ServerID: serverID, Key: key, Accounts: acc, Contacts: con, Delivery: del, Linking: lnk, Hub: h,
+		Log: o.Log, ServerID: serverID, Key: key, Accounts: acc, Contacts: con, Delivery: del, Linking: lnk,
+		Presence: pres, Profiles: prof, Hub: h, Metrics: met, RateLimits: *o.RateLimits,
 		Limits: &wirepb.Limits{
 			MaxFrameBytes:        uint32(o.MaxFrameBytes),
+			MaxApplicationBytes:  uint32(o.MaxApplicationBytes),
+			MaxHandshakeBytes:    uint32(o.MaxHandshakeBytes),
+			MaxProfileBytes:      uint32(o.MaxProfileBytes),
 			MaxDevicesPerAccount: uint32(o.MaxDevicesPerAccount),
 			MaxGroupDevices:      uint32(o.MaxGroupDevices),
 			MaxKeyPackages:       uint32(o.MaxKeyPackages),
@@ -122,7 +165,8 @@ func New(ctx context.Context, o Options) (*App, error) {
 		PingInterval:     o.PingInterval,
 		LinkWait:         25 * time.Second,
 	}
-	return &App{DB: db, Hub: h, Accounts: acc, Contacts: con, Delivery: del, Linking: lnk, Gateway: gw, log: o.Log}, nil
+	return &App{DB: db, Hub: h, Accounts: acc, Contacts: con, Delivery: del, Linking: lnk,
+		Presence: pres, Profiles: prof, Gateway: gw, Metrics: met, log: o.Log}, nil
 }
 
 // Handler returns the HTTP routes.
@@ -136,6 +180,14 @@ func (a *App) Handler() http.Handler {
 		}
 		w.Write([]byte("ok\n"))
 	})
+	return mux
+}
+
+// MetricsHandler serves /metrics (Prometheus text format). Mount it on a separate,
+// non-public listener.
+func (a *App) MetricsHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("GET /metrics", a.Metrics.Registry)
 	return mux
 }
 
