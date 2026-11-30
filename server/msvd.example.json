@@ -1,0 +1,9 @@
+{
+  "listen": ":443",
+  "data_dir": "./data",
+  "tls": {
+    "acme_domains": ["chat.example.org"],
+    "acme_email": "admin@example.org"
+  },
+  "queue_ttl_days": 30
+}

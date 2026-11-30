@@ -32,3 +32,8 @@ go.work.sum
 # Editor/IDE
 # .idea/
 # .vscode/
+
+# msvd
+server/data/
+server/msvd
+server/msvd.json

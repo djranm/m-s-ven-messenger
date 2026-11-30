@@ -1,0 +1,160 @@
+// Package app wires the server's components together. Used by cmd/msvd and tests.
+package app
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+	"time"
+	"uuid"
+
+	"github.com/djranm/m-s-ven-messenger/server/gen/wirepb"
+	"github.com/djranm/m-s-ven-messenger/server/internal/accounts"
+	"github.com/djranm/m-s-ven-messenger/server/internal/contacts"
+	"github.com/djranm/m-s-ven-messenger/server/internal/delivery"
+	"github.com/djranm/m-s-ven-messenger/server/internal/gateway"
+	"github.com/djranm/m-s-ven-messenger/server/internal/hub"
+	"github.com/djranm/m-s-ven-messenger/server/internal/linking"
+	"github.com/djranm/m-s-ven-messenger/server/internal/pq"
+	"github.com/djranm/m-s-ven-messenger/server/internal/store"
+)
+
+// DefaultSourceURL is advertised to clients to satisfy AGPL §13. Operators running
+// a modified server must point this at their modified source.
+const DefaultSourceURL = "https://github.com/djranm/m-s-ven-messenger"
+
+// Options configure an App. Zero values get defaults from (*Options).defaults.
+type Options struct {
+	DataDir      string
+	SourceURL    string
+	AllowUnbound bool
+	QueueTTL     time.Duration
+	Log          *slog.Logger
+	Now          func() time.Time
+
+	MaxFrameBytes        int
+	MaxDevicesPerAccount int
+	MaxGroupDevices      int
+	MaxKeyPackages       int
+	PingInterval         time.Duration
+}
+
+func (o *Options) defaults() {
+	set := func(p *int, v int) {
+		if *p == 0 {
+			*p = v
+		}
+	}
+	set(&o.MaxFrameBytes, 128<<10)
+	set(&o.MaxDevicesPerAccount, 5)
+	set(&o.MaxGroupDevices, 500) // 100 accounts × 5 devices
+	set(&o.MaxKeyPackages, 100)
+	if o.SourceURL == "" {
+		o.SourceURL = DefaultSourceURL
+	}
+	if o.QueueTTL == 0 {
+		o.QueueTTL = 30 * 24 * time.Hour
+	}
+	if o.PingInterval == 0 {
+		o.PingInterval = 30 * time.Second
+	}
+	if o.Log == nil {
+		o.Log = slog.Default()
+	}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+}
+
+// App is a running server instance (minus the listener).
+type App struct {
+	DB       *store.DB
+	Hub      *hub.Hub
+	Accounts *accounts.Service
+	Contacts *contacts.Service
+	Delivery *delivery.Service
+	Linking  *linking.Service
+	Gateway  *gateway.Server
+	log      *slog.Logger
+}
+
+// New opens the data directory (creating keys and database on first run).
+func New(ctx context.Context, o Options) (*App, error) {
+	o.defaults()
+	if err := os.MkdirAll(o.DataDir, 0o700); err != nil {
+		return nil, err
+	}
+	key, err := pq.LoadOrCreateServerKey(filepath.Join(o.DataDir, "server.key"))
+	if err != nil {
+		return nil, err
+	}
+	serverID, err := loadOrCreateServerID(filepath.Join(o.DataDir, "server.id"))
+	if err != nil {
+		return nil, err
+	}
+	db, err := store.Open(ctx, filepath.Join(o.DataDir, "msvd.sqlite"))
+	if err != nil {
+		return nil, err
+	}
+	h := hub.New()
+	acc := &accounts.Service{DB: db, Now: o.Now, MaxDevicesPerAccount: o.MaxDevicesPerAccount, MaxKeyPackages: o.MaxKeyPackages}
+	con := &contacts.Service{DB: db, Hub: h, Now: o.Now}
+	lnk := linking.New()
+	del := &delivery.Service{DB: db, Hub: h, Now: o.Now, QueueTTL: o.QueueTTL,
+		MaxGroupDevices: o.MaxGroupDevices, MaxMessageBytes: o.MaxFrameBytes - 1024}
+	gw := &gateway.Server{
+		Log: o.Log, ServerID: serverID, Key: key, Accounts: acc, Contacts: con, Delivery: del, Linking: lnk, Hub: h,
+		Limits: &wirepb.Limits{
+			MaxFrameBytes:        uint32(o.MaxFrameBytes),
+			MaxDevicesPerAccount: uint32(o.MaxDevicesPerAccount),
+			MaxGroupDevices:      uint32(o.MaxGroupDevices),
+			MaxKeyPackages:       uint32(o.MaxKeyPackages),
+			QueueTtlSeconds:      uint32(o.QueueTTL / time.Second),
+		},
+		SourceURL:        o.SourceURL,
+		AllowUnbound:     o.AllowUnbound,
+		HandshakeTimeout: 30 * time.Second,
+		WriteTimeout:     30 * time.Second,
+		PingInterval:     o.PingInterval,
+		LinkWait:         25 * time.Second,
+	}
+	return &App{DB: db, Hub: h, Accounts: acc, Contacts: con, Delivery: del, Linking: lnk, Gateway: gw, log: o.Log}, nil
+}
+
+// Handler returns the HTTP routes.
+func (a *App) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("GET /v1/stream", a.Gateway)
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		if err := a.DB.PingContext(r.Context()); err != nil {
+			http.Error(w, "db unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		w.Write([]byte("ok\n"))
+	})
+	return mux
+}
+
+// Run starts background jobs and blocks until ctx is done.
+func (a *App) Run(ctx context.Context) {
+	a.Delivery.RunSweeper(ctx, 10*time.Minute, func(err error) { a.log.Error("sweep failed", "err", err) })
+}
+
+func (a *App) Close() error { return a.DB.Close() }
+
+func loadOrCreateServerID(path string) ([16]byte, error) {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		id := uuid.NewV7()
+		return id, os.WriteFile(path, []byte(id.String()+"\n"), 0o600)
+	}
+	if err != nil {
+		return [16]byte{}, err
+	}
+	id, err := uuid.Parse(string(b[:min(len(b), 36)]))
+	return id, err
+}

@@ -1,0 +1,162 @@
+// Command msvd is the m-s-ven messenger server.
+//
+//	msvd serve  -config msvd.json
+//	msvd invite -config msvd.json [-ttl 168h]
+package main
+
+import (
+	"context"
+	"crypto/tls"
+	"encoding/json/v2"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"golang.org/x/crypto/acme/autocert"
+
+	"github.com/djranm/m-s-ven-messenger/server/internal/app"
+	"github.com/djranm/m-s-ven-messenger/server/internal/pq"
+)
+
+// Config is the on-disk JSON configuration.
+type Config struct {
+	Listen  string `json:"listen"`   // default ":443"
+	DataDir string `json:"data_dir"` // default "./data"
+	TLS     struct {
+		CertFile    string   `json:"cert_file"`
+		KeyFile     string   `json:"key_file"`
+		ACMEDomains []string `json:"acme_domains"` // use Let's Encrypt instead of files
+		ACMEEmail   string   `json:"acme_email"`
+	} `json:"tls"`
+	// BehindProxy serves plaintext HTTP for a TLS-terminating reverse proxy. Channel
+	// binding is then unavailable (degraded; see ARCHITECTURE §8.1).
+	BehindProxy  bool   `json:"behind_proxy"`
+	SourceURL    string `json:"source_url"`
+	QueueTTLDays int    `json:"queue_ttl_days"`
+	Debug        bool   `json:"debug"`
+}
+
+func main() {
+	if len(os.Args) < 2 {
+		usage()
+	}
+	fs := flag.NewFlagSet(os.Args[1], flag.ExitOnError)
+	cfgPath := fs.String("config", "msvd.json", "path to JSON config")
+	ttl := fs.Duration("ttl", 7*24*time.Hour, "invite validity (invite only)")
+	fs.Parse(os.Args[2:])
+
+	cfg, err := loadConfig(*cfgPath)
+	if err != nil {
+		fatal(err)
+	}
+	level := slog.LevelInfo
+	if cfg.Debug {
+		level = slog.LevelDebug
+	}
+	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	a, err := app.New(ctx, app.Options{
+		DataDir:      cfg.DataDir,
+		SourceURL:    cfg.SourceURL,
+		AllowUnbound: cfg.BehindProxy,
+		QueueTTL:     time.Duration(cfg.QueueTTLDays) * 24 * time.Hour,
+		Log:          log,
+	})
+	if err != nil {
+		fatal(err)
+	}
+	defer a.Close()
+
+	switch os.Args[1] {
+	case "serve":
+		err = serve(ctx, cfg, a, log)
+	case "invite":
+		var code string
+		if code, err = a.Accounts.CreateInvite(ctx, *ttl); err == nil {
+			fmt.Println(code)
+		}
+	default:
+		usage()
+	}
+	if err != nil {
+		fatal(err)
+	}
+}
+
+func serve(ctx context.Context, cfg *Config, a *app.App, log *slog.Logger) error {
+	srv := &http.Server{
+		Addr:              cfg.Listen,
+		Handler:           a.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+	}
+	switch {
+	case cfg.BehindProxy:
+		log.Warn("behind_proxy: serving plaintext, channel binding disabled")
+	case len(cfg.TLS.ACMEDomains) > 0:
+		m := &autocert.Manager{
+			Prompt:     autocert.AcceptTOS,
+			HostPolicy: autocert.HostWhitelist(cfg.TLS.ACMEDomains...),
+			Cache:      autocert.DirCache(filepath.Join(cfg.DataDir, "acme")),
+			Email:      cfg.TLS.ACMEEmail,
+		}
+		srv.TLSConfig = pq.TLSConfig(m.TLSConfig())
+	default:
+		cert, err := tls.LoadX509KeyPair(cfg.TLS.CertFile, cfg.TLS.KeyFile)
+		if err != nil {
+			return fmt.Errorf("tls: %w (set tls.cert_file/key_file or tls.acme_domains)", err)
+		}
+		srv.TLSConfig = pq.TLSConfig(&tls.Config{Certificates: []tls.Certificate{cert}})
+	}
+
+	go a.Run(ctx)
+	go func() {
+		<-ctx.Done()
+		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		srv.Shutdown(sctx)
+	}()
+	log.Info("msvd listening", "addr", cfg.Listen)
+	var err error
+	if srv.TLSConfig != nil {
+		err = srv.ListenAndServeTLS("", "")
+	} else {
+		err = srv.ListenAndServe()
+	}
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
+}
+
+func loadConfig(path string) (*Config, error) {
+	cfg := &Config{Listen: ":443", DataDir: "./data"}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(data, cfg); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return cfg, nil
+}
+
+func usage() {
+	fmt.Fprintln(os.Stderr, "usage: msvd serve|invite -config msvd.json [-ttl 168h]")
+	os.Exit(2)
+}
+
+func fatal(err error) {
+	fmt.Fprintln(os.Stderr, "msvd:", err)
+	os.Exit(1)
+}
