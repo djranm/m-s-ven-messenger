@@ -31,8 +31,9 @@ modern core:
 ## Roadmap
 
 Work is grouped and sequenced. The spreadsheet's **Group** and **Sequence** columns
-are mirrored by GitHub milestones, issues (issue #n is sequence step n for #1–#161) and
-the [roadmap project](https://github.com/users/djranm/projects/3):
+are mirrored by GitHub milestones, issues and the
+[roadmap project](https://github.com/users/djranm/projects/3) (sort by its Sequence
+field; issue numbers no longer follow the sequence):
 
 | Group | Contents |
 |---|---|
@@ -40,9 +41,12 @@ the [roadmap project](https://github.com/users/djranm/projects/3):
 | M1 · Buddy list | Desktop app: contacts, presence, active alerts, status, nudges, typing, receipts, sounds, tray, tabs |
 | M2 · Devices & groups | Device linking/revocation, sync, group chats, roles, reactions, safety numbers |
 | M3 · Android, media & recovery | Android, built-in UnifiedPush, attachments, backups + recovery key, history transfer |
-| M4 · Bots | Bot accounts as E2EE members via `msv-botd` |
-| M5 · Calls | 1:1 audio and video calls, E2EE via SFrame keyed from MLS |
-| L1 / L2 | Next / eventually: group calls, edits, voice notes, search, shared objects, mini apps, bridges, … |
+| M4 · Messaging essentials | Replies, edits, deletes, mentions, Markdown, search, disappearing messages, voice/video notes, … |
+| M5 · 1:1 calls | Audio and video calls, E2EE via SFrame keyed from MLS |
+| M6 · Shared objects & extras | Checklists, events, polls, collaborative notes, webxdc mini apps, watch-together, location, push-to-talk, … |
+| M7 · Group calls | Small group calls through an SFU built into `msvd` |
+| M8 · Bridges | Bridges to other networks and a unified inbox (design deferred) |
+| M9 · Bots | Bot accounts as E2EE members via `msv-botd` |
 
 ## Server
 

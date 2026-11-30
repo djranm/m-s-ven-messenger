@@ -2,7 +2,7 @@
 
 Status: draft v1. Scope decisions live in `instant_messaging_feature_catalog.xlsx`
 (Decision/Notes of *Feature catalog*; *Design decisions*). Notes are tagged with a
-priority group: `[M0]`–`[M5]` (first release), `[L1]` (next), `[L2]` (eventually).
+priority group `M0`–`M9` (spreadsheet **Group** column) and a global **Sequence** number.
 
 ## 1. Product in one paragraph
 
@@ -11,8 +11,8 @@ presence ("Sam is active on desktop"), personal/away messages, nudges and classi
 sounds. It's built on a modern core where **everything is end-to-end encrypted with
 post-quantum cryptography**, and anyone can **self-host** the server as a single Go
 binary. Servers do not federate. Clients are Android and desktop (Windows/macOS/Linux).
-Every device is an equal peer. The first release includes **bots** (as real E2EE
-members) and **1:1 audio/video calls**.
+Every device is an equal peer. The roadmap includes 1:1 and group audio/video calls,
+shared objects and mini apps, bridges, and **bots** (as real E2EE members).
 
 ## 2. Foundational decisions
 
@@ -227,12 +227,12 @@ message Content {
   oneof body {
     Text text = 10;  Reaction reaction = 11;  Attachment attachment = 12;
     Nudge nudge = 13;  Typing typing = 14;  Receipt receipt = 15;
-    Edit edit = 16;  Delete delete = 17;              // [L1]
+    Edit edit = 16;  Delete delete = 17;              // [M4]
     ProfileKey profile_key = 18;  AccountData account_data = 19;
-    Command command = 20;  BotProfile bot_profile = 21; // [M4]
+    Command command = 20;  BotProfile bot_profile = 21; // [M9]
     CallSignal call = 22;                              // [M5]
   }
-  bytes reply_to = 30;                                 // [L1] UI
+  bytes reply_to = 30;                                 // [M4] UI
 }
 ```
 
@@ -300,7 +300,7 @@ sensible ceiling. It protects against a seized or leaked database, not a malicio
 live operator, and isn't worth its cost here. F181 is ruled Out. The schema's opaque
 `queue_id` (=`device_id`) is kept because it costs nothing.
 
-## 6. Bots [M4]
+## 6. Bots [M9]
 
 - **Account kind `bot`.** No email. It has a server-unique handle (`@weather`) and an
   owning human account. The owner creates it in the app and gets a one-time enrolment
@@ -317,7 +317,7 @@ live operator, and isn't worth its cost here. F181 is ruled Out. The schema's op
     delivery; event IDs for idempotency.
   - `POST /v1/messages`, `/v1/reactions`, `/v1/files`, `PUT /v1/commands`.
   - Auth: unix socket permissions or a local token.
-  - [L1]: cards and buttons (actions return as E2EE `Command` messages).
+  - Cards and buttons (F067): actions return as E2EE `Command` messages.
 - **Slash commands.** A bot publishes its command list in an encrypted `BotProfile`.
   Clients autocomplete `/` in chats where the bot is a member, and commands are sent
   as normal E2EE messages.
@@ -325,7 +325,11 @@ live operator, and isn't worth its cost here. F181 is ruled Out. The schema's op
 - **Bonus:** botd *is* the M0 headless test harness. Integration tests drive real
   clients through the real server with real PQ MLS.
 
-### 6.1 Bridges [L2, details TBD]
+### 6.1 Bridges [M8, design deferred]
+
+**Ordering conflict to resolve when designing:** bridges (M8) are sequenced before
+bots (M9), but the working assumption below builds bridges on the bot runtime. Either
+bridges get their own runtime, or the bot platform moves ahead of them.
 
 Bridges connect conversations on other networks into msv (F215). The unified inbox
 (F133) shows them alongside native chats, marked with their network. Working
@@ -340,7 +344,7 @@ assumptions until designed:
   display name), not as msv accounts. Puppeting is an open question.
 - Unsupported features degrade via the existing fallback rendering (F235).
 
-### 6.2 Shared objects and mini apps [L2]
+### 6.2 Shared objects and mini apps [M6]
 
 One primitive serves checklists (F061), events/RSVP (F062), shared reminders (F065),
 collaborative notes (F068), polls (F060), whiteboard and watch-together (F118):
@@ -349,12 +353,19 @@ collaborative notes (F068), polls (F060), whiteboard and watch-together (F118):
   travel as E2EE `Content` messages, and every device materialises the state.
   Objects are included in backups. The server sees ordinary MLS traffic.
 - Built-in object types get native UI.
+- **CRDT library:** Automerge or Yrs (both Rust), chosen when M6 starts.
+- **Polls** (F060): votes are signed, so polls are not anonymous and the UI says so.
+  Optionally, results stay hidden until the poll closes.
 - **Mini apps** (F240) are sandboxed WebViews with no network access and no message
-  access. They get one API: read and write their own shared object. Games,
-  whiteboard and watch-together ship as mini apps. Watch-together syncs playback
-  state only; each device fetches the media itself.
+  access, **compatible with Delta Chat's webxdc format**: a zip of HTML/JS whose
+  update API is mapped onto the conversation's shared object. They're shared as
+  attachments, which also answers how mini apps are distributed. Games and the
+  whiteboard ship as mini apps.
+- **Watch-together** (F118) is native rather than a mini app, because the sandbox
+  can't fetch media: the player sits outside the sandbox, only playback position is
+  synced through a shared object, and each device fetches the media itself.
 
-## 7. Calls [M5]
+## 7. Calls [M5 1:1, M7 group]
 
 - **Signaling** is E2EE `CallSignal` messages (offer/answer/ICE/hangup) in the DM
   group. Every callee device rings; the first to answer wins and the rest get
@@ -367,7 +378,7 @@ collaborative notes (F068), polls (F060), whiteboard and watch-together (F118):
   epoch secret comes from a hybrid KEM. They're re-derived on every epoch change.
 - **TURN/STUN** is embedded in msvd (`pion/turn`), with short-lived HMAC credentials
   issued to authenticated devices. "Always relay calls" hides your IP from the peer.
-- **[L1] Small group calls**: a Pion SFU embedded in msvd forwards SFrame-encrypted
+- **[M7] Small group calls**: a Pion SFU embedded in msvd forwards SFrame-encrypted
   media it can't decrypt. Keys come from the group's MLS exporter and rekey on
   membership change.
 
@@ -492,21 +503,26 @@ that one process shared by all apps (the *distributor*). msv ships its own:
 
 ## 12. Priority groups
 
-The order follows dependencies first, then value to a friends-and-family user.
+The order follows dependencies first, then value to a friends-and-family user. The
+spreadsheet's **Sequence** column (mirrored on the GitHub project) orders every item.
 
-| Group | Contents | Depends on | Why here |
-|---|---|---|---|
-| **M0 Secure core** | Wire protocol, PQ handshake, accounts/invites, delivery/inbox/cursor, PQ MLS DMs in msv-core, outbox, SQLCipher, headless harness, threat model | — | Everything sits on it; the hardest bugs live here |
-| **M1 Buddy list** | Desktop app: contacts + consent, device-aware presence, active alerts, personal/away msgs, nudges, typing, receipts, sounds, tray, tabs, block, emoticons | M0 | The product's identity; desktop needs no push, so it's the fastest loop |
-| **M2 Devices & groups** | Linking, revocation, self-group sync, group chats + roles, reactions, safety numbers | M0 | Multi-device is required before Android is useful alongside desktop |
-| **M3 Android, media & recovery** | Android app, built-in UnifiedPush (distributor + msvd push server), E2EE images/files, **backups + recovery key + external-commit rejoin**, history transfer on linking, account deletion, admin CLI, packaging | M1, M2 | Completes the core experience. Phones get lost, so recovery ships with Android |
-| **M4 Bots** | Bot accounts, msv-botd API, slash commands, Go SDK | M2 (groups) | Cheap: reuses the headless harness |
-| **M5 Calls** | 1:1 audio + video, SFrame/MLS keys, embedded TURN, relay-only option | M2, M3 | Biggest new surface; benefits from stable multi-device + push ringing |
-| **L1 Next** | Group calls (SFU), replies/edits/deletes, voice + video notes, local search + jump-to-date/permalinks, disappearing msgs, urgent delivery, Markdown + spoilers, bot cards, email change, link previews | | |
-| **L2 Eventually** | Shared objects (checklists, events, reminders, collab notes, polls) → mini apps (games, whiteboard, watch-together), bridges + unified inbox, location, push-to-talk, view-once, guardian accounts, calendar/file integration, winks, now playing, last seen, screen share | | |
+| Group | Contents | Depends on |
+|---|---|---|
+| **M0 Secure core** | Wire protocol, PQ handshake, accounts/invites, delivery/inbox/cursor, protocol fixtures, PQ MLS DMs in msv-core, outbox, SQLCipher, headless harness | — |
+| **M1 Buddy list** | Desktop app: contacts + consent, device-aware presence, active alerts, personal/away msgs, nudges, typing, receipts, sounds, tray, tabs, block, emoticons | M0 |
+| **M2 Devices & groups** | Linking, revocation, self-group sync, group chats + roles + kick, reactions, safety numbers | M0 |
+| **M3 Android, media & recovery** | Android app, built-in UnifiedPush, E2EE images/files, backups + recovery key + external-commit rejoin, history transfer, account deletion, admin CLI, operator backup docs, packaging | M1, M2 |
+| **M4 Messaging essentials** | Replies, edits, deletes, mentions, Markdown + spoilers, urgent delivery, note to self, search + permalinks, disappearing msgs, email change, notification actions, voice/video notes, resumable uploads, media gallery, link previews | M3 (media) |
+| **M5 1:1 calls** | Audio + video, SFrame/MLS keys, embedded TURN, relay-only option | M2, M3 |
+| **M6 Shared objects & extras** | CRDT shared objects (checklists, events, reminders, polls, collab notes), webxdc mini apps, whiteboard, watch-together, guardian accounts, location, push-to-talk, screen share, view-once, forward, pins, synced drafts, winks, last seen | M3; M5 for PTT/screen share |
+| **M7 Group calls** | Pion SFU in msvd forwarding SFrame media | M5 |
+| **M8 Bridges** | Bridges + unified inbox (design deferred) | see §6.1 |
+| **M9 Bots** | Bot accounts, msv-botd API, slash commands, cards and buttons | M2 |
 
-M4 and M5 can swap if calls matter more than bots to your first users. Neither
-depends on the other.
+Open questions deferred by decision: edit and delete-for-everyone time limits (F047,
+F048), disappearing-timer start on send vs read (F056), map tile provider (F106), and
+the whole bridge design (M8). Not yet re-decided: which groups make up the first
+public release.
 
 ## 13. Risks and open questions
 
