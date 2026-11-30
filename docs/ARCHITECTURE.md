@@ -1,0 +1,532 @@
+# m-s-ven messenger: architecture
+
+Status: draft v1. Scope decisions live in `instant_messaging_feature_catalog.xlsx`
+(Decision/Notes of *Feature catalog*; *Design decisions*). Notes are tagged with a
+priority group: `[M0]`–`[M5]` (first release), `[L1]` (next), `[L2]` (eventually).
+
+## 1. Product in one paragraph
+
+A friends-and-family messenger with the feel of MSN/AIM: a buddy list, device-aware
+presence ("Sam is active on desktop"), personal/away messages, nudges and classic
+sounds. It's built on a modern core where **everything is end-to-end encrypted with
+post-quantum cryptography**, and anyone can **self-host** the server as a single Go
+binary. Servers do not federate. Clients are Android and desktop (Windows/macOS/Linux).
+Every device is an equal peer. The first release includes **bots** (as real E2EE
+members) and **1:1 audio/video calls**.
+
+## 2. Foundational decisions
+
+| Area | Decision | Main consequence |
+|---|---|---|
+| Audience | Friends & family | No workspaces, public rooms or compliance features |
+| Topology | Self-hosted, never federated | No server-to-server protocol |
+| Identity | Email (login + exact lookup); immutable account UUID internally | Email change is cheap; graph is keyed on UUIDs |
+| Encryption | PQ MLS for every conversation, no plaintext mode | No server search, history or scanning |
+| Devices | ≤5 equal devices, linked by QR | Each device is an MLS leaf |
+| History | No server history; **encrypted backups** under a user-held recovery key | Devices + backups are the archive; recovery key restores identity without key-change warnings |
+| Push | **UnifiedPush built in**: embedded distributor in the app, Web Push server in msvd | Works with no extra app; external distributors optional; no Google dependency |
+| Group metadata | Level 0 hiding only (§5.6) | Server knows device↔group membership; names/roles encrypted |
+| Consent | Contact request accepted before any messaging | Main anti-spam control, plus invite-only registration |
+| Bots | Bots are MLS members via a headless runtime | E2EE stays intact; adding a bot is an explicit, visible act |
+
+### What the server can and cannot see
+
+| Server sees | Server cannot see |
+|---|---|
+| Account email, UUID, device list + device kind, IPs | Message/attachment/call content, reactions, receipt contents |
+| Contact graph (pending/accepted/blocked edges) | Display names, avatars, personal/away messages |
+| Which devices are in which MLS group (see §5.6) | Group names, avatars, roles |
+| Timing and padded sizes; call start/stop (TURN usage); backup sizes/times | Nicknames, buddy groups, read positions, bot commands, backup contents |
+| Presence (active/idle/offline per device, Busy flag) | Typing indicators, nudges (MLS messages) |
+
+The server is **trusted for availability and routing only**. See `THREAT_MODEL.md`.
+
+## 3. System overview
+
+```
+┌──────────────── Client (Android / Win / macOS / Linux) ───────────────┐
+│  Flutter UI   buddy list · chats · calls (flutter_webrtc) · tray      │
+│      │ flutter_rust_bridge                                            │
+│  Rust core "msv-core"                                                 │
+│   transport (WS+protobuf) · sync engine · OpenMLS (PQ suite)          │
+│   keys · SQLCipher store · call key schedule (SFrame)                 │
+└───────────────────────────────┬───────────────────────────────────────┘
+          msv-botd = msv-core headless + local JSON API (bots, tests)
+                                │ TLS 1.3, X25519MLKEM768 only
+┌───────────────────────────────▼───────────────────────────────────────┐
+│  msvd  (single static Go 1.27 binary)                                 │
+│   gateway · auth (ML-DSA) · accounts · contacts · presence · delivery │
+│   keypackages · linking · blobs · bots · TURN (pion) · webpush · admin│
+│   SQLite (WAL) + blob directory                                       │
+└───────────────┬───────────────────────────────────────────────────────┘
+                │ default: the app's built-in distributor holds the socket
+                │ optional: Web Push (RFC 8030 + VAPID) → external distributor
+```
+
+### 3.1 Why a Rust client core
+
+- **PQ MLS exists there.** OpenMLS implements the draft PQ ciphersuites
+  (`draft-ietf-mls-pq-ciphersuites` feature), including hybrid KEM + ML-DSA. No Go MLS
+  library is mature enough to trust with confidentiality.
+- **Written once.** Android, three desktops and the bot runtime share one crate.
+- **The server doesn't need MLS.** It routes opaque ciphertext and only verifies
+  ML-DSA signatures (Go's `crypto/mldsa`).
+
+### 3.2 Flutter or Qt?
+
+| | Flutter | Qt 6 (QML + cxx-qt) |
+|---|---|---|
+| Android | First-class: plugins, lifecycle, notifications | Works, but push, foreground services and notifications need JNI glue |
+| Calls | `flutter_webrtc`: audio/video + **FrameCryptor E2EE on Android, Windows, macOS, Linux** | No WebRTC module. You'd embed libwebrtc in C++ and add SFrame yourself |
+| UnifiedPush | Official `unifiedpush` plugin (Android + Linux) | Hand-written JNI against the Kotlin connector |
+| Rust bridge | `flutter_rust_bridge` (mature, async, streams) | `cxx-qt` (good, more C++ ceremony) |
+| Desktop feel | Good. **Multi-window is still experimental** (main channel, Nov 2026) | Excellent: native multi-window, tray, a11y, low memory |
+| Custom retro skin | Easy | Easy (QML is great at this) |
+| Licence | BSD | LGPLv3/GPL (fine with AGPL) |
+
+**Decision: Flutter.** Calls and push were the deciders. Flutter gets E2EE-capable
+WebRTC and UnifiedPush on every target off the shelf. The cost is weaker desktop
+multi-window, which doesn't matter: the desktop app uses **tabbed conversations in one
+window** (decided; window-per-chat F132 is out).
+
+## 4. Cryptography and identity (everything PQ)
+
+### 4.1 Algorithms
+
+| Purpose | Algorithm | PQ property |
+|---|---|---|
+| MLS ciphersuite (all chats) | `0x0052 MLS_128_MLKEM768X25519_CHACHA20POLY1305_SHA384_MLDSA44` | Hybrid PQ confidentiality + PQ authentication |
+| Account identity key (AIK) | ML-DSA-65 | PQ |
+| Device key (MLS leaf credential + server login) | ML-DSA-44, context-separated (`msv/auth/v1`) | PQ |
+| Transport | TLS 1.3, curve preference **only** `X25519MLKEM768` | Hybrid PQ key exchange |
+| Server authentication | Server ML-DSA-65 key signs the TLS exporter (§8.1) | PQ (the WebPKI certificate isn't) |
+| Device-linking channel | HPKE, KEM MLKEM768-X25519 (X-Wing), PSK mode | Hybrid PQ |
+| Attachments, profile blobs | XChaCha20-Poly1305, 256-bit keys | Symmetric 256-bit |
+| Call media | SFrame (AES-256-GCM) keyed from the MLS exporter, over DTLS-SRTP | PQ via the MLS key schedule |
+| Local DB / passwords | SQLCipher (AES-256) / Argon2id | n/a |
+
+Costs and caveats:
+- An ML-DSA-44 signature is 2420 B, and **every MLS message carries one**.
+  Typing indicators are throttled (≤1 per 5 s). A KeyPackage is about 5 KB.
+- The PQ MLS codepoints are still an Internet-Draft (-08, Nov 2026). Pin OpenMLS, and
+  plan a migration to the final RFC codepoints with MLS `ReInit`.
+- Web Push payload encryption (RFC 8291) is classical. It only ever carries a
+  constant "wake", so it protects nothing.
+
+### 4.2 Key hierarchy
+
+```
+Account (UUID, email, Argon2id hash, aik_pub)
+ └─ AIK (ML-DSA-65)  ← safety numbers / QR verification compare AIKs
+     └─ DeviceCert = Sign_AIK{account_id, device_id, device_pub, kind, created_at}
+         └─ device key (ML-DSA-44): MLS leaf signature key + server login key
+```
+
+- **Clients check every leaf's DeviceCert** against the AIK they pinned for that
+  account. A malicious server can't add a "ghost device" to a conversation.
+- **The server also verifies DeviceCerts** with `crypto/mldsa` before registering a
+  device. A device can't be registered without the AIK.
+- **The password** is used only to register and for identity reset. It never unlocks
+  E2EE material.
+- **Profile key** (256-bit, per account) encrypts the profile blob. It's sent inside
+  the DM group when a contact is accepted, and rotated on block.
+
+### 4.3 Device linking (how it works)
+
+Goal: give a new device the account's identity (AIK) and the right to join every
+conversation. The server relays the exchange but can't read or tamper with it.
+
+```
+ Device A shows QR                 msvd (mailbox)              Device B scans QR
+ ─────────────────                 ──────────────              ─────────────────
+ 1. gen X-Wing keypair (ekA)
+    open mailbox ──────────────▶ link_id (random, 5-min TTL)
+    QR = msv-link:{host, link_id, psk(32 B random)}
+                                                         2. fetch ekA ◀── link_id
+                                                            gen ekB; HPKE-PSK(ekA,
+                                                            psk) "hello", ekB ──▶
+ 3. both sides now share a PQ channel that only a holder of `psk` could have made
+ 4. EXISTING → NEW: {AIK private key, account_id, profile key, account-data snapshot,
+                     group list}
+ 5. NEW: generate device key + 100 KeyPackages; build DeviceCert signed with AIK;
+         RegisterDevice(cert, KeyPackages) → msvd verifies cert against aik_pub,
+         enforces ≤5 devices, returns OK; NEW logs in with its device key
+ 6. EXISTING: commit Add(NEW's KeyPackage) to every group (self group first);
+             NEW joins each group from its Welcome
+ 7. Contacts' clients see the new leaf with a valid DeviceCert → small notice
+    "Alex added a desktop", no safety-number change (AIK unchanged)
+ [M3] 8. EXISTING uploads a history archive (backup format, §4.4) to the blob store
+         and sends {blob_id, key} over the channel
+```
+
+Server operations (`wire.proto`, built in M0):
+
+| Op | Auth | Purpose |
+|---|---|---|
+| `LinkOpen{payload}` | none or device | Create mailbox, post first message (ekA). Returns `link_id`, a side token, expiry |
+| `LinkPost{link_id, token, payload}` | none or device | Post; an empty token joins as the second (and last) party |
+| `LinkReceive{link_id, token, after}` | none or device | Long-poll (≤ 25 s) for the other side's messages |
+| `RegisterDevice{device_cert}` | none | Server verifies the cert against the account's stored AIK; ≤ 5 devices |
+| `ListDevices` / `RevokeDevice{AIK-signed revocation}` | device | Revocation deletes queue, KeyPackages, memberships and kicks the session |
+
+Mailboxes live in memory: max 8 messages, 64 KiB each, 5-minute TTL. A server
+restart aborts a link in progress, and the user just scans again.
+
+- **Direction doesn't matter.** Whichever device has a camera scans. A phone adding a
+  desktop scans the desktop's QR; adding a phone to a desktop-only account works the
+  same way. Step 4 always flows from the device that already holds the AIK.
+- **Why the PSK:** HPKE alone authenticates nobody, since anyone can encrypt to
+  `ekA`. Putting a secret in the QR makes physical proximity the authentication. The
+  server sees the mailbox and both public keys, nothing more.
+- **Revocation (any device):** it signs `RevokeDevice` with the AIK. msvd drops the
+  device's sessions, queue and KeyPackages. A remaining device commits `Remove` in
+  every group. If the device was *stolen*, the AIK is compromised too, so the client
+  recommends an **identity rotation**: new AIK, re-sign remaining devices, contacts
+  see a key change.
+- **Restore** (every device lost, recovery key kept): see §4.4. Same AIK, so no
+  key-change warnings.
+- **Identity reset** (every device *and* the recovery key lost): password + reset
+  produces a new AIK and fresh groups. Contacts get a key-change warning and re-accept.
+
+### 4.4 Backups and recovery [M3]
+
+- **Recovery key**: 256 random bits, shown once as 24 words at setup. It's never sent
+  anywhere. Losing it means backups are unreadable.
+- **Backup archive**: AIK, profile key, account data, contacts, messages and
+  attachment keys/blobs. It excludes view-once media and MLS epoch secrets.
+  Encrypted with XChaCha20-Poly1305 under a key derived (HKDF-SHA-512) from the
+  recovery key. Stored on msvd as an account-owned blob (daily, latest kept), or
+  exported to a file.
+- **Restore**: decrypt the archive, register a new device with the restored AIK,
+  then rejoin each group by **MLS external commit**. This needs each group's latest
+  GroupInfo, which members upload to msvd with every commit (Level 0 makes that
+  acceptable). Other members accept the new leaf because its DeviceCert chains to an
+  AIK already in the group. The same path repairs devices whose queue expired.
+- **History transfer** when linking uses the same archive format (§4.3 step 8).
+
+## 5. Messaging model
+
+### 5.1 Everything is an MLS group
+
+- **DM**: all devices of both accounts. Created when a contact is accepted. One per pair.
+- **Group**: up to 100 accounts. Roles, name and avatar live in an encrypted
+  group-context extension. Admins add and remove members and bots and rename the
+  group (F187: removal is an MLS Remove commit plus server routing; no timed bans).
+  When the last admin leaves, the longest-standing member becomes admin.
+- **Self group**: only your devices. It carries account data (nicknames, buddy groups,
+  read markers, settings, delete-for-me).
+- **Client-side commit policy:** members may add devices only of accounts already in
+  the group, and only admins add accounts or bots. Receivers reject violating commits.
+
+### 5.2 Application content (inside MLS)
+
+```protobuf
+message Content {
+  bytes id = 1;                 // UUIDv7, client-generated, idempotency key
+  int64 sent_at_ms = 2;
+  oneof body {
+    Text text = 10;  Reaction reaction = 11;  Attachment attachment = 12;
+    Nudge nudge = 13;  Typing typing = 14;  Receipt receipt = 15;
+    Edit edit = 16;  Delete delete = 17;              // [L1]
+    ProfileKey profile_key = 18;  AccountData account_data = 19;
+    Command command = 20;  BotProfile bot_profile = 21; // [M4]
+    CallSignal call = 22;                              // [M5]
+  }
+  bytes reply_to = 30;                                 // [L1] UI
+}
+```
+
+Unknown fields are preserved. An unknown `body` renders a "newer version needed"
+fallback. Padding is to size buckets.
+
+### 5.3 Server envelope
+
+The server sees `{group_id, epoch, kind, client_msg_id, mls_message, routing}`.
+`routing` (commits only) lists added/removed device IDs and Welcome targets. The
+server can't verify it, so receivers compare it to the decrypted commit and alert on
+mismatch. A lying client can only break delivery for its own group.
+
+### 5.4 Ordering, delivery, acknowledgement
+
+- **Per-group total order.** The server assigns `group_seq`. A commit for epoch E is
+  accepted only if `group.epoch == E`, then `epoch++`. Losers get `EPOCH_CONFLICT`,
+  then process the winner, rebase and retry. Application messages are accepted for
+  epochs `{current, current-1}`.
+- **Fan-out.** One ciphertext row plus one inbox row per target device, in one SQLite
+  transaction. Then online devices get a poke and offline ones a UnifiedPush wake.
+- **Per-device cursor.** `Resume{after}` replays. Acks are batched. A ciphertext row is
+  deleted when its last inbox row is acked, or after a 30-day TTL. An expired device
+  gets `QUEUE_EXPIRED` and is re-added by a peer.
+- **States.** Sent = `Accepted{group_seq}`. Delivered = server relays the device ack.
+  Read = E2EE `Receipt` (reciprocal opt-out).
+- **Ephemeral** kinds (typing) go only to connected devices and are never stored.
+
+### 5.5 Presence, modernised
+
+Every device reports its own state:
+
+| Kind | `ACTIVE` | `IDLE` | `OFFLINE` |
+|---|---|---|---|
+| desktop | OS input within 5 min | running, no input ≥ 5 min | no socket |
+| phone | app in foreground | backgrounded; built-in distributor socket up | no socket (external distributor, or phone off) |
+| bot | n/a: always shown as "bot" | | |
+
+- Contacts see the strongest device, e.g. *"Active on desktop"* or *"Idle · phone"*.
+  Manual **Busy** silences their alerts. The away/personal message lives in the
+  encrypted profile.
+- **Active alert** (modern sign-on toast): fires when a contact goes from no active
+  device for ≥ 15 min to any device active. It names the device, is a per-contact
+  toggle, and is computed client-side from presence events.
+- Fan-out goes only to accepted, non-blocked contacts' connected devices. Lease is 60 s
+  via heartbeat. There's no invisible mode.
+
+### 5.6 Hiding group membership from the server (explained)
+
+Today the server keeps `group_id → [device_id]`, because it must know where to fan
+out. That reveals who talks to whom in which groups. The table gives three levels of
+hiding, cheapest first:
+
+| Level | Mechanism | What the operator still learns | Cost |
+|---|---|---|---|
+| 0 (now) | Random group IDs; names, roles and kind encrypted | Device ↔ group mapping, timing | none |
+| 1 | **Pseudonymous inboxes:** each device makes a fresh random *queue ID per group*, and the group's fan-out list holds queue IDs, not device IDs. **Sealed-sender submission:** senders prove membership with a MAC token derived from the MLS epoch (`MLS-Exporter("msv submit")`), not their login. | A *stored* database dump no longer links devices to groups. A *live* operator still sees one connection draining queues Q1, Q7, Q9 and can link them. | Moderate: per-queue auth, token rotation per epoch, more rows |
+| 2 | Level 1 + decorrelated fetching: separate connections per queue, batching, cover traffic, optionally Tor | Much less, at a large battery/latency cost | High; hostile to mobile |
+
+**Decision: Level 0.** The rest of this section records why Levels 1–2 were rejected.
+
+Even Level 2 leaves leaks: the server still needs the **contact graph** (for consent
+gating, presence fan-out and rate limits) and sees **TURN** usage. Level 1 is the
+sensible ceiling. It protects against a seized or leaked database, not a malicious
+live operator, and isn't worth its cost here. F181 is ruled Out. The schema's opaque
+`queue_id` (=`device_id`) is kept because it costs nothing.
+
+## 6. Bots [M4]
+
+- **Account kind `bot`.** No email. It has a server-unique handle (`@weather`) and an
+  owning human account. The owner creates it in the app and gets a one-time enrolment
+  token, then runs `msv-botd --enroll <token>`. botd generates its own AIK and device
+  key like any client.
+- **E2EE intact.** A bot is an ordinary MLS member and decrypts only what it's
+  explicitly added to. Clients show a bot badge. Adding a bot to a group is
+  admin-only and posts a banner: *"@weather can read messages sent from now on."*
+- **Anti-spam.** Bots can't look up emails or send contact requests. Humans add them
+  (via handle or invite link). Each bot sets its own accept policy (anyone / owner only /
+  allowlist). Rate limits are stricter for bots.
+- **msv-botd** = msv-core headless + a local API, so bot code can be any language:
+  - `GET /v1/events` (WebSocket): decrypted events with a cursor; at-least-once
+    delivery; event IDs for idempotency.
+  - `POST /v1/messages`, `/v1/reactions`, `/v1/files`, `PUT /v1/commands`.
+  - Auth: unix socket permissions or a local token.
+  - [L1]: cards and buttons (actions return as E2EE `Command` messages).
+- **Slash commands.** A bot publishes its command list in an encrypted `BotProfile`.
+  Clients autocomplete `/` in chats where the bot is a member, and commands are sent
+  as normal E2EE messages.
+- **Thin SDKs** (Go first, Python next) wrap the botd API.
+- **Bonus:** botd *is* the M0 headless test harness. Integration tests drive real
+  clients through the real server with real PQ MLS.
+
+### 6.1 Bridges [L2, details TBD]
+
+Bridges connect conversations on other networks into msv (F215). The unified inbox
+(F133) shows them alongside native chats, marked with their network. Working
+assumptions until designed:
+
+- A bridge is a **privileged bot** running in msv-botd plus a network adapter. It
+  joins MLS groups like any bot, so msv's E2EE ends at the bridge.
+- Bridged chats carry a permanent marker: *"Messages are not end-to-end encrypted
+  beyond the bridge."* (F171). Adding a bridge to an existing chat requires admin
+  action and posts a banner.
+- Remote senders are shown by attribution in the content (network, remote ID,
+  display name), not as msv accounts. Puppeting is an open question.
+- Unsupported features degrade via the existing fallback rendering (F235).
+
+### 6.2 Shared objects and mini apps [L2]
+
+One primitive serves checklists (F061), events/RSVP (F062), shared reminders (F065),
+collaborative notes (F068), polls (F060), whiteboard and watch-together (F118):
+
+- A **shared object** is a CRDT document owned by a conversation. Its operations
+  travel as E2EE `Content` messages, and every device materialises the state.
+  Objects are included in backups. The server sees ordinary MLS traffic.
+- Built-in object types get native UI.
+- **Mini apps** (F240) are sandboxed WebViews with no network access and no message
+  access. They get one API: read and write their own shared object. Games,
+  whiteboard and watch-together ship as mini apps. Watch-together syncs playback
+  state only; each device fetches the media itself.
+
+## 7. Calls [M5]
+
+- **Signaling** is E2EE `CallSignal` messages (offer/answer/ICE/hangup) in the DM
+  group. Every callee device rings; the first to answer wins and the rest get
+  "answered elsewhere". The DTLS fingerprints travel in MLS-authenticated SDP.
+- **Media**: `flutter_webrtc`. Audio-only and audio+video are the same call with or
+  without a video track. Upgrading or downgrading mid-call is a renegotiation.
+- **PQ E2EE**: WebRTC's DTLS-SRTP key exchange is classical, so media is also
+  wrapped in **SFrame** via FrameCryptor. Per-sender keys:
+  `MLS-Exporter("msv call", call_id ‖ leaf_index, 32)`. They're PQ because the MLS
+  epoch secret comes from a hybrid KEM. They're re-derived on every epoch change.
+- **TURN/STUN** is embedded in msvd (`pion/turn`), with short-lived HMAC credentials
+  issued to authenticated devices. "Always relay calls" hides your IP from the peer.
+- **[L1] Small group calls**: a Pion SFU embedded in msvd forwards SFrame-encrypted
+  media it can't decrypt. Keys come from the group's MLS exporter and rekey on
+  membership change.
+
+## 8. Wire protocol
+
+- `wss://host/v1/stream`: binary protobuf `Frame`s (request/response by
+  `request_id`, plus server-pushed `Event`s).
+- `PUT/GET https://host/v1/blobs/{id}`: encrypted blobs, using a capability issued on
+  the stream.
+- Schemas live in `proto/`. Go uses `google.golang.org/protobuf`, Rust uses `prost`.
+
+### 8.1 Handshake (PQ mutual auth)
+
+```
+C→S  ClientHello{protocol_version, capabilities}
+S→C  ServerHello{server_id, server_pub(ML-DSA-65), nonce, limits, capabilities,
+                 sig = Sign_server(ctx "msv/server/v1", tls_exporter ‖ nonce)}
+C→S  Authenticate{device_id, sig = Sign_device(ctx "msv/auth/v1", tls_exporter ‖ nonce)}
+     or an unauthenticated op: RegisterAccount / RegisterDevice / Link* (ResetIdentity, M3)
+```
+
+- `tls_exporter` = `ExportKeyingMaterial("EXPORTER-msv-channel", nil, 32)`. It binds
+  both signatures to *this* PQ-keyed TLS session.
+- `server_pub` is pinned on first contact and carried in invite links (TOFU otherwise).
+- **Reverse-proxy caveat:** if TLS terminates at a proxy, the exporter differs.
+  Recommend msvd's built-in ACME. Allow a degraded `unbound` mode, shown in admin
+  status.
+
+### 8.2 Limits (defaults)
+
+64 KiB message · 100 MiB blob · 100 members · 5 devices · 1000 contacts ·
+100 KeyPackages/device (+1 last resort) · 30-day queue TTL.
+
+## 9. Server (Go 1.27)
+
+```
+server/                      (module github.com/djranm/m-s-ven-messenger/server)
+  cmd/msvd/            serve · invite (JSON config via encoding/json/v2)   [built]
+  gen/wirepb/          generated from proto/msv/wire/v1 (go generate ./gen) [built]
+  internal/
+    app/               wiring shared by msvd and tests                      [built]
+    pq/                PQ TLS policy, ML-DSA contexts, server key,
+                       DeviceCert verification, Argon2id                    [built]
+    store/             SQLite (modernc.org/sqlite, pure Go), migrations     [built]
+    gateway/           WebSocket, PQ handshake, dispatch, single writer     [built]
+    hub/               device → session registry, wakes, ephemeral          [built]
+    accounts/          registration, invites, devices, KeyPackages          [built]
+    delivery/          groups, epochs, fan-out, inbox, acks, TTL sweep      [built]
+    apierr/            service errors → wire Error frames                   [built]
+    testclient/        Go reference client for integration tests            [built]
+    leakcheck/         goroutineleak-profile gate for test binaries         [built]
+    contacts/          requests, silent decline, block (+ delivery filter)  [built]
+    linking/           in-memory two-party link mailbox, long-poll          [built]
+    presence/ blobs/ backups/ bots/ turn/ push/ metrics/                    [todo]
+proto/msv/wire/v1      server-visible protocol
+proto/msv/content/v1   E2EE application content (clients only)
+```
+
+- **Concurrency.** Each connection has a reader and a writer goroutine with a bounded
+  queue. A slow consumer gets disconnected and resumes from its cursor. Fan-out runs
+  after commit.
+- **Go 1.27 features used:** `crypto/mldsa`, `uuid.NewV7`, `testing/synctest`
+  (+ `synctest.Sleep`) for leases/TTLs/backoff, the `goroutineleak` profile in CI,
+  `encoding/json/v2`, and generic methods for typed store helpers.
+- **External deps:** `coder/websocket`, `modernc.org/sqlite`,
+  `google.golang.org/protobuf`, `golang.org/x/crypto` (argon2, acme/autocert),
+  `pion/turn` [M5].
+
+### Schema sketch
+
+```
+accounts(id, kind[human|bot], email UNIQUE NULL, handle UNIQUE NULL, owner_id NULL,
+         pw_hash, aik_pub, discoverable, created_at, disabled)
+devices(id, account_id, kind, device_pub, cert, created_at, last_seen,
+        push_endpoint, push_p256dh, push_auth)
+invites(code, created_by, expires_at, used_by)
+contacts(a, b, state, requested_by, created_at)                  -- a < b  [built]
+blocks(blocker, blocked, created_at)                                       [built]
+profiles(account_id, version, blob)
+key_packages(id, device_id, data, last_resort)
+groups(id, epoch, next_seq, created_at)
+group_members(group_id, queue_id)                                -- queue_id = device_id for now
+messages(id, group_id, seq, epoch, kind, body, created_at, expires_at)
+inbox(queue_id, seq, message_id)            PK(queue_id, seq)
+dedup(device_id, client_msg_id, group_id, group_seq, expires_at)
+blobs(id, owner_account, kind[attachment|backup|history], size, created_at, expires_at)
+group_infos(group_id, epoch, data)        -- for external-commit rejoin (§4.4)
+-- link mailboxes are in memory (§4.3)
+```
+
+## 10. Client
+
+- The **Rust core** owns all state. It exposes commands and streams to Flutter or to
+  the botd API.
+- **Outbox**: persist first, then retry with jittered backoff until `Accepted`.
+- **Android**: the built-in UnifiedPush distributor (§11) keeps the stream open in
+  the background. With an external distributor, a push wake drains the inbox instead.
+  Either way, notifications are built locally after decryption.
+- **Desktop**: tray status menu, minimize to tray, nudge window-shake, toasts for
+  active alerts and messages.
+- **Retro layer** (client-only): sound pack, emoticons, default skin, nudge. All of it
+  respects reduced-motion and mute.
+
+## 11. Push (UnifiedPush built in)
+
+Without FCM, *some* process on the phone must hold a connection. UnifiedPush makes
+that one process shared by all apps (the *distributor*). msv ships its own:
+
+- **Built-in distributor (default).** The Android app embeds a UnifiedPush
+  distributor whose single socket is the msv stream to msvd. msv's own messages
+  arrive on it directly; no Web Push is involved. Android requires a foreground
+  service with a notification for this. Users can collapse the notification
+  channel, but it can't be avoided without FCM.
+- **msvd as a push server.** msvd embeds a Web Push endpoint (RFC 8030, VAPID-checked),
+  so other UnifiedPush apps on the phone can pick msv as their distributor. Their
+  pushes ride the same socket.
+- **External distributor (optional).** If the user already runs ntfy or similar,
+  the app registers with it instead and drops its own socket in the background.
+  msvd then sends a Web Push (RFC 8030 + VAPID) with an RFC 8291-encrypted constant
+  payload, coalesced to ≤1 per device per 10 s.
+- Desktop keeps its socket while running and needs none of this.
+
+## 12. Priority groups
+
+The order follows dependencies first, then value to a friends-and-family user.
+
+| Group | Contents | Depends on | Why here |
+|---|---|---|---|
+| **M0 Secure core** | Wire protocol, PQ handshake, accounts/invites, delivery/inbox/cursor, PQ MLS DMs in msv-core, outbox, SQLCipher, headless harness, threat model | — | Everything sits on it; the hardest bugs live here |
+| **M1 Buddy list** | Desktop app: contacts + consent, device-aware presence, active alerts, personal/away msgs, nudges, typing, receipts, sounds, tray, tabs, block, emoticons | M0 | The product's identity; desktop needs no push, so it's the fastest loop |
+| **M2 Devices & groups** | Linking, revocation, self-group sync, group chats + roles, reactions, safety numbers | M0 | Multi-device is required before Android is useful alongside desktop |
+| **M3 Android, media & recovery** | Android app, built-in UnifiedPush (distributor + msvd push server), E2EE images/files, **backups + recovery key + external-commit rejoin**, history transfer on linking, account deletion, admin CLI, packaging | M1, M2 | Completes the core experience. Phones get lost, so recovery ships with Android |
+| **M4 Bots** | Bot accounts, msv-botd API, slash commands, Go SDK | M2 (groups) | Cheap: reuses the headless harness |
+| **M5 Calls** | 1:1 audio + video, SFrame/MLS keys, embedded TURN, relay-only option | M2, M3 | Biggest new surface; benefits from stable multi-device + push ringing |
+| **L1 Next** | Group calls (SFU), replies/edits/deletes, voice + video notes, local search + jump-to-date/permalinks, disappearing msgs, urgent delivery, Markdown + spoilers, bot cards, email change, link previews | | |
+| **L2 Eventually** | Shared objects (checklists, events, reminders, collab notes, polls) → mini apps (games, whiteboard, watch-together), bridges + unified inbox, location, push-to-talk, view-once, guardian accounts, calendar/file integration, winks, now playing, last seen, screen share | | |
+
+M4 and M5 can swap if calls matter more than bots to your first users. Neither
+depends on the other.
+
+## 13. Risks and open questions
+
+1. **Draft PQ codepoints.** The OpenMLS feature flag and the draft may move. Wrap
+   OpenMLS behind one module and pin versions.
+2. **PQ overhead.** About 2.4 KB of signature per MLS message, and roughly 5 KB per
+   KeyPackage. Fine for text; throttle ephemeral traffic.
+3. **Multi-device MLS edge cases** (expired queues, commit races, missed Welcomes).
+   Design re-add/external-join recovery in M2.
+4. **Recovery-key loss.** Backups are useless without it, and the server can't help.
+   Onboarding must make saving it unskippable.
+5. **Built-in distributor cost.** A permanent socket in a foreground service means
+   some battery drain and a persistent notification on Android. It's inherent to
+   FCM-free push.
+6. **TLS channel binding vs reverse proxies** (§8.1).
+7. **AGPL obligations.** Anyone running a modified msvd must offer its source to
+   users. `ServerHello.source_url` carries the link.
+8. **Bridges** break the "everything E2EE" promise for bridged chats by design. The
+   UI marker is what keeps the claim honest.
+9. **Accessibility is thin.** Keyboard/screen-reader support (F140) and alt text
+   (F142) are excluded; only OS text size and reduced motion are honoured.
+10. **No external review** (F177 excluded). The PQ MLS ciphersuites are still a draft,
+    so unreviewed integration mistakes are the main residual crypto risk.
