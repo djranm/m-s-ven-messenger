@@ -30,8 +30,9 @@ modern core:
 
 ## Roadmap
 
-Work is grouped and sequenced. GitHub milestones and issues mirror the spreadsheet's
-**Group** and **Sequence** columns:
+Work is grouped and sequenced. The spreadsheet's **Group** and **Sequence** columns
+are mirrored by GitHub milestones, issues (issue #n is sequence step n for #1–#161) and
+the [roadmap project](https://github.com/users/djranm/projects/3):
 
 | Group | Contents |
 |---|---|
