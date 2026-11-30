@@ -37,7 +37,6 @@ jobs:
   core:
     name: Core (Rust)
     runs-on: ubuntu-latest
-    if: hashFiles('core/Cargo.toml') != ''
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -66,7 +65,6 @@ jobs:
   app:
     name: App (Flutter)
     runs-on: ubuntu-latest
-    if: hashFiles('app/pubspec.yaml') != ''
     defaults:
       run:
         working-directory: app
