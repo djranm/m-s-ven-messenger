@@ -1,6 +1,6 @@
 # msv-core API (contract between the Rust core and the Flutter app)
 
-Status: v1 for M0–M3. The Rust crate `core/msv-core` implements this surface. The
+Status: v1.1 for M0–M3 (v1 plus the gaps found while building the app and core M1). The Rust crate `core/msv-core` implements this surface. The
 Flutter app consumes it through flutter_rust_bridge, and tests use a Dart fake with
 the same shape. Names are given in Rust; flutter_rust_bridge maps them to Dart
 camelCase.
@@ -136,6 +136,33 @@ SystemEvent = MemberAdded{by, who} | MemberRemoved{by, who} | MemberLeft{who} | 
             | DeviceAdded{who, kind} | KeyChanged{who} | DisappearingChanged{by, seconds}
 ```
 
+## Additions in v1.1
+
+```rust
+core.my_profile() -> ProfileView
+core.busy() -> bool
+core.buddy_groups() -> Vec<BuddyGroup>
+core.retry_message(conv, message_id)              // re-queue a Failed message
+// ContactView gains: urgent_allowed: bool (F051 read side)
+// ConversationView gains: peer: Option<AccountId> (DMs), read_up_to: Option<MessageId>
+// MemberView gains: display_name: Option<String> (members who aren't contacts)
+// The self group is never listed in conversations().
+```
+
+Shapes referenced above:
+
+```rust
+Mention { account_id, start: u32, length: u32 }    // UTF-8 byte offsets into the body
+QuotedView { message_id, sender, snippet: String, deleted: bool }
+ReactionView { emoji: String, by: Vec<AccountId> }
+MemberView { account_id, role: Admin|Member, devices: Vec<DeviceKind>, display_name: Option<String> }
+DeviceView { device_id, kind, name: String, current: bool, linked_at: i64, last_active_at: Option<i64> }
+LinkSession { qr: Option<String> }                 // progress arrives as Event::LinkProgress
+SearchHit { conv, message_id, sender, sent_at, snippet: String }
+SafetyNumber { digits: String /* 60 */, qr: Vec<u8> }
+SystemEvent (additions) = AdminChanged{by, who, admin: bool} | AvatarChanged{by}
+```
+
 ## Events
 
 ```rust
@@ -146,6 +173,7 @@ Event::ActiveAlert { account_id, device: DeviceKind }   // F029; the app shows a
 Event::ConversationsChanged
 Event::MessageAdded { conv, message: MessageView }
 Event::MessageUpdated { conv, message: MessageView }    // status, edit, delete, reaction
+Event::MessageRemoved { conv, message_id }             // delete-for-me, clear history, disappearing expiry
 Event::Typing { conv, account_id, typing: bool }
 Event::Nudge { conv, account_id }
 Event::Notify { conv, message_id, title, body, urgent: bool }   // the core decides (mute, busy, silent, urgent rules)
