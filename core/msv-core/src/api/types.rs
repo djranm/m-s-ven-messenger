@@ -1,5 +1,6 @@
 //! Views, inputs and events of the CORE_API contract (docs/CORE_API.md).
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use msv_proto::wire;
@@ -132,6 +133,9 @@ pub struct ConversationView {
     pub disappear_after_s: u32,
     pub members: u32,
     pub my_role: Role,
+    /// Read position (F069): the newest message marked read here or on another of
+    /// our devices. `None` until something was read.
+    pub read_up_to: Option<MessageId>,
 }
 
 /// Outgoing: Queued → Sent (server Accepted) → Delivered → Read, or Failed.
@@ -301,7 +305,7 @@ pub enum Event {
 }
 
 // ---------------------------------------------------------------------------
-// Types of later milestones (shapes from CORE_API; methods are stubs for now).
+// Inputs and views of M1+ calls (some of their methods are still stubs; see api).
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InviteLink {
@@ -325,13 +329,30 @@ pub struct ProfileInput {
     pub away_message: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// Account settings (synced to own devices via the self group; `discoverable` lives
+/// on the server).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
+    /// Send read receipts (F070). Reciprocal: when off, others' read state isn't shown.
     pub read_receipts: bool,
     pub typing_indicators: bool,
+    /// Accept nudges.
     pub nudges: bool,
     pub sounds: bool,
+    /// Contact requests by exact email find this account (F010).
     pub discoverable: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            read_receipts: true,
+            typing_indicators: true,
+            nudges: true,
+            sounds: true,
+            discoverable: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -375,6 +396,37 @@ pub enum Anchor {
     Time(i64),
 }
 
+/// The core's time source (unix ms). Injectable so that time-based behaviour
+/// (active alerts, typing throttling/expiry, nudge limits) is testable.
+#[derive(Clone)]
+pub struct Clock(Arc<dyn Fn() -> i64 + Send + Sync>);
+
+impl Clock {
+    /// Wall-clock time.
+    pub fn system() -> Self {
+        Self(Arc::new(crate::storage::now_ms))
+    }
+    /// A custom time source, e.g. a manually advanced clock in tests.
+    pub fn from_fn(f: impl Fn() -> i64 + Send + Sync + 'static) -> Self {
+        Self(Arc::new(f))
+    }
+    pub fn now_ms(&self) -> i64 {
+        (self.0)()
+    }
+}
+
+impl Default for Clock {
+    fn default() -> Self {
+        Self::system()
+    }
+}
+
+impl std::fmt::Debug for Clock {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Clock({})", self.now_ms())
+    }
+}
+
 /// Tunables; `Default` is what the apps use.
 #[derive(Debug, Clone)]
 pub struct CoreOptions {
@@ -390,6 +442,8 @@ pub struct CoreOptions {
     /// Reconnect backoff (F223): base and cap of the jittered exponential delay.
     pub reconnect_base: Duration,
     pub reconnect_max: Duration,
+    /// Time source for presence alerts, typing and nudge limits.
+    pub clock: Clock,
 }
 
 impl Default for CoreOptions {
@@ -405,6 +459,7 @@ impl Default for CoreOptions {
             key_package_low_water: 50,
             reconnect_base: Duration::from_millis(500),
             reconnect_max: Duration::from_secs(60),
+            clock: Clock::system(),
         }
     }
 }

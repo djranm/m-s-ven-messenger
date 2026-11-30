@@ -41,7 +41,7 @@ pub fn dm_group_id(a: &Id, b: &Id) -> Id {
     first16(&d)
 }
 
-/// Self group id: `SHA-256("msv-self" || account)[..16]` (used from M2).
+/// Self group id: `SHA-256("msv-self" || account)[..16]`.
 pub fn self_group_id(account: &Id) -> Id {
     let d = Sha256::new()
         .chain_update(b"msv-self")
@@ -474,4 +474,29 @@ pub fn dm_meta() -> GroupMeta {
         kind: content::group_meta::Kind::Dm as i32,
         ..Default::default()
     }
+}
+
+/// The self group's meta: only our own devices.
+pub fn self_meta() -> GroupMeta {
+    GroupMeta {
+        kind: content::group_meta::Kind::Self_ as i32,
+        ..Default::default()
+    }
+}
+
+/// (account, device) of every leaf, read from the DeviceCerts. Every leaf was
+/// verified when it joined (invariant 2), so this doesn't verify again.
+pub fn member_devices(group: &MlsGroup) -> Vec<(Id, Id)> {
+    group
+        .members()
+        .filter_map(|m| {
+            let basic = BasicCredential::try_from(m.credential).ok()?;
+            let cert = wire::DeviceCert::decode(basic.identity()).ok()?;
+            let tbs = crate::keys::peek_device_cert(&cert).ok()?;
+            Some((
+                id_from(&tbs.account_id, "account").ok()?,
+                id_from(&tbs.device_id, "device").ok()?,
+            ))
+        })
+        .collect()
 }

@@ -149,6 +149,19 @@ const MIGRATIONS: &[&str] = &[
         at         INTEGER NOT NULL
     );
     "#,
+    // v2: M1 buddy list (profiles, read state, system lines; active alerts default on).
+    r#"
+    ALTER TABLE contacts ADD COLUMN profile_key BLOB;            -- their 32-byte profile key
+    ALTER TABLE contacts ADD COLUMN profile_key_version INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE contacts ADD COLUMN profile_version INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE contacts ADD COLUMN profile_blob BLOB;           -- encrypted, as stored on msvd
+    ALTER TABLE contacts ADD COLUMN profile BLOB;                -- decrypted content.ProfileData
+    UPDATE contacts SET active_alerts = 1;
+    ALTER TABLE conversations ADD COLUMN read_up_to BLOB;        -- F069 read position (message id)
+    ALTER TABLE conversations ADD COLUMN receipt_seq INTEGER NOT NULL DEFAULT 0; -- last read receipt sent (local seq)
+    ALTER TABLE conversations ADD COLUMN profile_key_sent INTEGER NOT NULL DEFAULT 0; -- our profile key version sent here
+    ALTER TABLE messages ADD COLUMN system TEXT;                 -- JSON SystemEvent for local system lines
+    "#,
 ];
 
 /// The local database.

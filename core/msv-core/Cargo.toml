@@ -7,6 +7,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["alloc"] }
 futures-util = "0.3.34"
 hex = "0.4.3"
 msv-proto = { path = "../msv-proto" }

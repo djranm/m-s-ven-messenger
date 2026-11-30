@@ -1,0 +1,52 @@
+name: msv
+description: "m-s-ven messenger: a friends-and-family messenger with a retro buddy-list feel."
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.14.0
+
+# Versions are pinned exactly; bump deliberately.
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: 1.11.1
+  # State management: ChangeNotifier + provider (no codegen).
+  provider: 6.1.5+1
+  # QR rendering (pure Dart; re-exports the qr encoder for byte-mode codes).
+  qr_flutter: 4.1.0
+  # QR scanning; only used on Android (desktop offers paste-the-code).
+  mobile_scanner: 7.5.0
+  # Desktop + Android notifications with actions (Linux via D-Bus, no libnotify).
+  flutter_local_notifications: 23.0.4
+  # Desktop tray icon + status menu, and window control (shake, hide to tray).
+  tray_manager: 0.9.1
+  window_manager: 0.7.1
+  # Avatar picking.
+  file_selector: 1.1.0
+  path_provider: 2.1.6
+  # Sound playback on Android/macOS; Linux/Windows use a process-based player.
+  just_audio: 0.10.6
+  intl: 0.20.3
+  # Opening links in messages.
+  url_launcher: 6.3.3
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: 6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/sounds/
+    - assets/tray/
+
+# cnativeapi 0.6.2 (native code behind tray_manager/window_manager, built by a
+# build hook) misses `#include <new>` in cxx_impl/src/capi/string_utils_c.cpp,
+# which fails with recent libc++ (Chimera Linux, likely macOS too). Vendored
+# with that one-line fix (tests/docs/example dropped; MIT, see its LICENSE).
+# Remove once upstream ships a fix.
+dependency_overrides:
+  cnativeapi:
+    path: third_party/cnativeapi

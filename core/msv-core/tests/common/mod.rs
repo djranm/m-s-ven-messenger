@@ -7,10 +7,14 @@ use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::{Duration, Instant};
 
 use msv_core::transport::TlsSettings;
-use msv_core::{Core, CoreOptions, Event, EventStream, InMemoryKeyStore};
+use msv_core::{
+    AccountSummary, Clock, ContactState, ConversationId, Core, CoreOptions, DeviceKind, Event,
+    EventStream, InMemoryKeyStore,
+};
 use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
 
 pub fn msvd_bin() -> PathBuf {
@@ -241,4 +245,147 @@ pub fn drain(ev: &mut EventStream) -> Vec<Event> {
         out.push(e);
     }
     out
+}
+
+pub const PASSWORD: &str = "correct horse battery staple";
+
+pub async fn register(c: &Client, srv: &Msvd, email: &str) -> AccountSummary {
+    c.core()
+        .register(
+            &srv.url(),
+            &srv.invite(),
+            email,
+            PASSWORD,
+            DeviceKind::Desktop,
+            c.name,
+        )
+        .await
+        .unwrap()
+}
+
+/// Registers two clients, befriends them and waits for the DM on both sides.
+pub async fn befriended_pair(
+    srv: &Msvd,
+    opts: CoreOptions,
+) -> (
+    Client,
+    Client,
+    AccountSummary,
+    AccountSummary,
+    ConversationId,
+) {
+    let alice = Client::new("alice", opts.clone()).await;
+    let bob = Client::new("bob", opts).await;
+    befriend(srv, alice, bob).await
+}
+
+/// Registers both clients (alice@ / bob@example.com), befriends them and waits for
+/// the DM on both sides.
+pub async fn befriend(
+    srv: &Msvd,
+    alice: Client,
+    bob: Client,
+) -> (
+    Client,
+    Client,
+    AccountSummary,
+    AccountSummary,
+    ConversationId,
+) {
+    let a = register(&alice, srv, "alice@example.com").await;
+    let b = register(&bob, srv, "bob@example.com").await;
+    assert!(alice.core().account().await.unwrap().is_some());
+    alice.core().connect().await.unwrap();
+    bob.core().connect().await.unwrap();
+
+    wait_for("alice's request", 20, || async {
+        alice.core().request_contact("bob@example.com").await.ok()
+    })
+    .await;
+    wait_for("bob sees the request", 20, || async {
+        let cs = bob.core().contacts().await.unwrap();
+        cs.iter()
+            .any(|c| c.account_id == a.account_id && c.state == ContactState::Incoming)
+            .then_some(())
+    })
+    .await;
+    bob.core()
+        .respond_contact(a.account_id, true)
+        .await
+        .unwrap();
+
+    let conv_a = wait_for("alice's DM", 30, || async {
+        alice.core().dm_with(b.account_id).await.ok()
+    })
+    .await;
+    let conv_b = wait_for("bob's DM", 30, || async {
+        bob.core().dm_with(a.account_id).await.ok()
+    })
+    .await;
+    assert_eq!(conv_a, conv_b, "DM id is deterministic");
+    assert_eq!(
+        conv_a,
+        msv_core::mls::dm_group_id(&a.account_id, &b.account_id)
+    );
+    let contacts = alice.core().contacts().await.unwrap();
+    assert_eq!(contacts.len(), 1);
+    assert_eq!(contacts[0].state, ContactState::Accepted);
+    (alice, bob, a, b, conv_a)
+}
+
+/// Wall-clock time plus a manually advanced offset.
+#[derive(Clone, Default)]
+pub struct ManualClock(Arc<AtomicI64>);
+
+impl ManualClock {
+    pub fn clock(&self) -> Clock {
+        let off = self.0.clone();
+        Clock::from_fn(move || {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or(0)
+                + off.load(Ordering::SeqCst)
+        })
+    }
+    pub fn advance(&self, d: Duration) {
+        self.0.fetch_add(d.as_millis() as i64, Ordering::SeqCst);
+    }
+}
+
+impl Client {
+    pub fn ev(&mut self) -> &mut EventStream {
+        self.events.as_mut().unwrap()
+    }
+}
+
+/// Consumes events until one matches `pred`, failing after `secs`.
+pub async fn next_event(
+    ev: &mut EventStream,
+    what: &str,
+    secs: u64,
+    mut pred: impl FnMut(&Event) -> bool,
+) -> Event {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(secs);
+    loop {
+        match tokio::time::timeout_at(deadline, ev.recv()).await {
+            Ok(Some(e)) if pred(&e) => return e,
+            Ok(Some(_)) => {}
+            Ok(None) => panic!("event stream ended waiting for {what}"),
+            Err(_) => panic!("timed out waiting for {what}"),
+        }
+    }
+}
+
+/// Asserts that no event matching `pred` arrives within `ms`.
+pub async fn no_event(
+    ev: &mut EventStream,
+    what: &str,
+    ms: u64,
+    mut pred: impl FnMut(&Event) -> bool,
+) {
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(ms);
+    while let Ok(Some(e)) = tokio::time::timeout_at(deadline, ev.recv()).await {
+        assert!(!pred(&e), "unexpected {what}: {e:?}");
+    }
 }

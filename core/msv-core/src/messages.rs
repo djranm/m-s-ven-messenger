@@ -86,7 +86,13 @@ pub enum Kind {
     Nudge,
     /// Typing indicator (event only).
     Typing(bool),
-    /// Valid but not handled in this milestone (receipts, reactions, ...).
+    /// Read receipt (updates our outgoing messages).
+    Receipt(content::Receipt),
+    /// A profile key (from a contact in a DM, or from our own device).
+    ProfileKey(content::ProfileKey),
+    /// Self-group synchronisation (own devices only).
+    SelfSync(content::SelfSync),
+    /// Valid but not handled in this milestone (reactions M2, edits/deletes M3, ...).
     Ignored,
 }
 
@@ -95,7 +101,24 @@ pub fn classify(c: &Content) -> Kind {
         Some(CBody::Text(_)) | Some(CBody::Attachment(_)) | None => Kind::Displayed,
         Some(CBody::Nudge(_)) => Kind::Nudge,
         Some(CBody::Typing(t)) => Kind::Typing(t.started),
+        Some(CBody::Receipt(r)) => Kind::Receipt(r.clone()),
+        Some(CBody::ProfileKey(k)) => Kind::ProfileKey(k.clone()),
+        Some(CBody::SelfSync(s)) => Kind::SelfSync(s.clone()),
+        // A bare AccountData body is the pre-SelfSync form of the same snapshot.
+        Some(CBody::AccountData(a)) => Kind::SelfSync(content::SelfSync {
+            item: Some(content::self_sync::Item::AccountData(a.clone())),
+        }),
         Some(_) => Kind::Ignored,
+    }
+}
+
+/// A Content with a fresh id and the given body.
+pub fn new_content(body: CBody) -> Content {
+    Content {
+        id: crate::keys::new_uuid_v7().to_vec(),
+        sent_at_ms: now_ms(),
+        body: Some(body),
+        ..Default::default()
     }
 }
 
@@ -124,6 +147,7 @@ pub fn preview(body: &MessageBody) -> String {
 // Conversations
 
 pub const CONV_DM: i64 = 1;
+pub const CONV_SELF: i64 = 3;
 pub const STATE_CREATING: i64 = 0;
 pub const STATE_ACTIVE: i64 = 1;
 
@@ -213,10 +237,13 @@ pub fn list_conversations(
     members: impl Fn(&Id) -> u32,
 ) -> Result<Vec<ConversationView>> {
     let mut stmt = c.prepare(
+        // The self group carries only sync data: it isn't listed.
         "SELECT c.id, c.kind, c.peer_account, c.title, c.archived, c.pinned, c.marked_unread, c.muted,
                 c.disappear_after_s,
-                (SELECT count(*) FROM messages m WHERE m.conv = c.id AND m.unread = 1)
-         FROM conversations c WHERE c.state = 1 ORDER BY c.pinned DESC, c.last_activity DESC",
+                (SELECT count(*) FROM messages m WHERE m.conv = c.id AND m.unread = 1),
+                c.read_up_to
+         FROM conversations c WHERE c.state = 1 AND c.kind != 3
+         ORDER BY c.pinned DESC, c.last_activity DESC",
     )?;
     let rows = stmt.query_map([], |r| {
         Ok((
@@ -232,14 +259,15 @@ pub fn list_conversations(
             },
             r.get::<_, u32>(8)?,
             r.get::<_, u32>(9)?,
+            r.get::<_, Option<Vec<u8>>>(10)?,
         ))
     })?;
     let mut out = Vec::new();
     for row in rows {
-        let (id, kind, peer, title, state, disappear, unread) = row?;
+        let (id, kind, peer, title, state, disappear, unread, read_up_to) = row?;
         let id = id_from(&id, "conversation id")?;
         let title = match peer {
-            Some(p) => crate::contacts::email_of(c, &id_from(&p, "peer")?)?.unwrap_or(title),
+            Some(p) => crate::contacts::display_name(c, &id_from(&p, "peer")?)?.unwrap_or(title),
             None => title,
         };
         out.push(ConversationView {
@@ -261,6 +289,7 @@ pub fn list_conversations(
             } else {
                 Role::Member
             },
+            read_up_to: read_up_to.and_then(|r| id_from(&r, "read position").ok()),
         });
     }
     Ok(out)
@@ -339,10 +368,19 @@ pub fn mark_delivered(c: &Connection, conv: &Id, group_seq: u64) -> Result<Optio
     id.map(|i| id_from(&i, "message id")).transpose()
 }
 
-const MSG_COLS: &str = "id, conv, sender_account, sent_at, received_at, content, status";
+const MSG_COLS: &str = "id, conv, sender_account, sent_at, received_at, content, status, system";
 
-/// (id, conv, sender, sent_at, received_at, content, status)
-type MsgRow = (Vec<u8>, Vec<u8>, Vec<u8>, i64, i64, Vec<u8>, i64);
+/// (id, conv, sender, sent_at, received_at, content, status, system)
+type MsgRow = (
+    Vec<u8>,
+    Vec<u8>,
+    Vec<u8>,
+    i64,
+    i64,
+    Vec<u8>,
+    i64,
+    Option<String>,
+);
 
 fn row_to_view(r: &rusqlite::Row<'_>) -> rusqlite::Result<MsgRow> {
     Ok((
@@ -353,19 +391,25 @@ fn row_to_view(r: &rusqlite::Row<'_>) -> rusqlite::Result<MsgRow> {
         r.get(4)?,
         r.get(5)?,
         r.get(6)?,
+        r.get(7)?,
     ))
 }
 
 fn to_view(row: MsgRow) -> Result<MessageView> {
-    let (id, conv, sender, sent_at, received_at, content, status) = row;
+    let (id, conv, sender, sent_at, received_at, content, status, system) = row;
     let c = Content::decode(content.as_slice())?;
+    let body = match system.as_deref().map(system_from_json) {
+        Some(Some(ev)) => MessageBody::System(ev),
+        Some(None) => MessageBody::Unsupported,
+        None => body_of(&c),
+    };
     Ok(MessageView {
         id: id_from(&id, "message id")?,
         conv: id_from(&conv, "conversation id")?,
         sender: id_from(&sender, "sender")?,
         sent_at,
         received_at,
-        body: body_of(&c),
+        body,
         status: MessageStatus::from_db(status),
         edited: false,
         deleted: false,
@@ -427,6 +471,283 @@ pub fn list_messages(
     Ok(out)
 }
 
+pub fn conversation_kind(c: &Connection, id: &Id) -> Result<Option<i64>> {
+    Ok(c.query_row(
+        "SELECT kind FROM conversations WHERE id = ?",
+        [id.as_slice()],
+        |r| r.get(0),
+    )
+    .optional()?)
+}
+
+// ---------------------------------------------------------------------------
+// System lines (local only; stored as JSON next to an empty Content)
+
+fn system_to_json(ev: &SystemEvent) -> String {
+    use serde_json::json;
+    let h = hex::encode;
+    match ev {
+        SystemEvent::MemberAdded { by, who } => {
+            json!({"t": "member_added", "by": h(by), "who": h(who)})
+        }
+        SystemEvent::MemberRemoved { by, who } => {
+            json!({"t": "member_removed", "by": h(by), "who": h(who)})
+        }
+        SystemEvent::MemberLeft { who } => json!({"t": "member_left", "who": h(who)}),
+        SystemEvent::Renamed { by, name } => json!({"t": "renamed", "by": h(by), "name": name}),
+        SystemEvent::DeviceAdded { who, kind } => {
+            json!({"t": "device_added", "who": h(who), "kind": kind.to_wire() as i32})
+        }
+        SystemEvent::KeyChanged { who } => json!({"t": "key_changed", "who": h(who)}),
+        SystemEvent::DisappearingChanged { by, seconds } => {
+            json!({"t": "disappearing_changed", "by": h(by), "seconds": seconds})
+        }
+    }
+    .to_string()
+}
+
+fn system_from_json(s: &str) -> Option<SystemEvent> {
+    let v: serde_json::Value = serde_json::from_str(s).ok()?;
+    let id = |k: &str| -> Option<Id> {
+        let b = hex::decode(v.get(k)?.as_str()?).ok()?;
+        b.try_into().ok()
+    };
+    Some(match v.get("t")?.as_str()? {
+        "member_added" => SystemEvent::MemberAdded {
+            by: id("by")?,
+            who: id("who")?,
+        },
+        "member_removed" => SystemEvent::MemberRemoved {
+            by: id("by")?,
+            who: id("who")?,
+        },
+        "member_left" => SystemEvent::MemberLeft { who: id("who")? },
+        "renamed" => SystemEvent::Renamed {
+            by: id("by")?,
+            name: v.get("name")?.as_str()?.to_string(),
+        },
+        "device_added" => SystemEvent::DeviceAdded {
+            who: id("who")?,
+            kind: msv_proto::wire::DeviceKind::try_from(v.get("kind")?.as_i64()? as i32)
+                .ok()
+                .and_then(DeviceKind::from_wire)?,
+        },
+        "key_changed" => SystemEvent::KeyChanged { who: id("who")? },
+        "disappearing_changed" => SystemEvent::DisappearingChanged {
+            by: id("by")?,
+            seconds: v.get("seconds")?.as_u64()? as u32,
+        },
+        _ => return None,
+    })
+}
+
+/// Adds a local system line to a conversation; returns its view.
+pub fn insert_system(
+    c: &Connection,
+    conv: &Id,
+    who: &Id,
+    ev: &SystemEvent,
+) -> Result<Option<MessageView>> {
+    let id = crate::keys::new_uuid_v7();
+    let content = Content {
+        id: id.to_vec(),
+        sent_at_ms: now_ms(),
+        ..Default::default()
+    }
+    .encode_to_vec();
+    let now = now_ms();
+    c.execute(
+        "INSERT INTO messages(id, conv, sender_account, sender_device, outgoing, sent_at, received_at,
+                              content, status, unread, system)
+         VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, 0, ?)",
+        params![
+            id.as_slice(),
+            conv.as_slice(),
+            who.as_slice(),
+            [0u8; 16].as_slice(),
+            now,
+            now,
+            content,
+            MessageStatus::Delivered.to_db(),
+            system_to_json(ev)
+        ],
+    )?;
+    get_message(c, conv, &id)
+}
+
+// ---------------------------------------------------------------------------
+// Read state (F033, F069, F070)
+
+fn seq_of(c: &Connection, conv: &Id, id: &Id) -> Result<Option<i64>> {
+    Ok(c.query_row(
+        "SELECT seq FROM messages WHERE conv = ? AND id = ?",
+        params![conv.as_slice(), id.as_slice()],
+        |r| r.get(0),
+    )
+    .optional()?)
+}
+
+/// Marks everything up to `up_to` read and moves the read position. Returns the
+/// local seq of `up_to`, or `None` if we don't have that message.
+pub fn mark_read(c: &Connection, conv: &Id, up_to: &Id) -> Result<Option<i64>> {
+    let Some(seq) = seq_of(c, conv, up_to)? else {
+        return Ok(None);
+    };
+    c.execute(
+        "UPDATE messages SET unread = 0 WHERE conv = ? AND seq <= ? AND unread = 1",
+        params![conv.as_slice(), seq],
+    )?;
+    let cur: Option<Vec<u8>> = c
+        .query_row(
+            "SELECT read_up_to FROM conversations WHERE id = ?",
+            [conv.as_slice()],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten();
+    let cur_seq = match cur.and_then(|r| id_from(&r, "read position").ok()) {
+        Some(r) => seq_of(c, conv, &r)?.unwrap_or(0),
+        None => 0,
+    };
+    if seq >= cur_seq {
+        c.execute(
+            "UPDATE conversations SET read_up_to = ?, marked_unread = 0 WHERE id = ?",
+            params![up_to.as_slice(), conv.as_slice()],
+        )?;
+    }
+    Ok(Some(seq))
+}
+
+/// The newest incoming (non-system) message at or before local `seq` that is newer
+/// than the last read receipt we sent: what a new receipt should name.
+pub fn receipt_target(c: &Connection, conv: &Id, seq: i64) -> Result<Option<(Id, i64)>> {
+    let row: Option<(Vec<u8>, i64)> = c
+        .query_row(
+            "SELECT m.id, m.seq FROM messages m JOIN conversations v ON v.id = m.conv
+             WHERE m.conv = ? AND m.seq <= ? AND m.seq > v.receipt_seq AND m.outgoing = 0
+               AND m.system IS NULL
+             ORDER BY m.seq DESC LIMIT 1",
+            params![conv.as_slice(), seq],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    row.map(|(id, s)| Ok((id_from(&id, "message id")?, s)))
+        .transpose()
+}
+
+pub fn set_receipt_seq(c: &Connection, conv: &Id, seq: i64) -> Result<()> {
+    c.execute(
+        "UPDATE conversations SET receipt_seq = max(receipt_seq, ?) WHERE id = ?",
+        params![seq, conv.as_slice()],
+    )?;
+    Ok(())
+}
+
+/// Applies a peer's read receipt: our outgoing messages up to the named one become
+/// Read. Returns the updated messages.
+pub fn apply_receipt(c: &Connection, conv: &Id, up_to: &Id) -> Result<Vec<MessageView>> {
+    let Some(seq) = seq_of(c, conv, up_to)? else {
+        return Ok(vec![]);
+    };
+    let mut stmt = c.prepare(
+        "UPDATE messages SET status = 3 WHERE conv = ? AND seq <= ? AND outgoing = 1 AND status IN (1, 2)
+         RETURNING id",
+    )?;
+    let ids: Vec<Vec<u8>> = stmt
+        .query_map(params![conv.as_slice(), seq], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut out = Vec::new();
+    for id in ids {
+        if let Some(m) = get_message(c, conv, &id_from(&id, "message id")?)? {
+            out.push(m);
+        }
+    }
+    Ok(out)
+}
+
+// ---------------------------------------------------------------------------
+// Delete for me / clear history (F049), chat state (F031, F131)
+
+/// Deletes messages locally; returns their last views (flagged deleted).
+pub fn delete_messages(c: &Connection, conv: &Id, ids: &[Id]) -> Result<Vec<MessageView>> {
+    let mut out = Vec::new();
+    for id in ids {
+        if let Some(mut m) = get_message(c, conv, id)? {
+            c.execute(
+                "DELETE FROM messages WHERE conv = ? AND id = ?",
+                params![conv.as_slice(), id.as_slice()],
+            )?;
+            m.deleted = true;
+            out.push(m);
+        }
+    }
+    Ok(out)
+}
+
+/// Deletes every message received up to `before_ms`. Returns how many.
+pub fn clear_history(c: &Connection, conv: &Id, before_ms: i64) -> Result<usize> {
+    let n = c.execute(
+        "DELETE FROM messages WHERE conv = ? AND received_at <= ?",
+        params![conv.as_slice(), before_ms],
+    )?;
+    if n > 0 {
+        c.execute(
+            "UPDATE conversations SET read_up_to = NULL WHERE id = ?",
+            [conv.as_slice()],
+        )?;
+    }
+    Ok(n)
+}
+
+pub fn chat_state(c: &Connection, conv: &Id) -> Result<Option<ChatState>> {
+    Ok(c.query_row(
+        "SELECT archived, pinned, marked_unread, muted FROM conversations WHERE id = ?",
+        [conv.as_slice()],
+        |r| {
+            Ok(ChatState {
+                archived: r.get(0)?,
+                pinned: r.get(1)?,
+                marked_unread: r.get(2)?,
+                muted: r.get(3)?,
+            })
+        },
+    )
+    .optional()?)
+}
+
+/// Returns whether anything changed.
+pub fn set_chat_state(c: &Connection, conv: &Id, s: &ChatState) -> Result<bool> {
+    let n = c.execute(
+        "UPDATE conversations SET archived = ?, pinned = ?, marked_unread = ?, muted = ?
+         WHERE id = ? AND (archived, pinned, marked_unread, muted) IS NOT (?, ?, ?, ?)",
+        params![
+            s.archived,
+            s.pinned,
+            s.marked_unread,
+            s.muted,
+            conv.as_slice(),
+            s.archived,
+            s.pinned,
+            s.marked_unread,
+            s.muted
+        ],
+    )?;
+    Ok(n > 0)
+}
+
+/// Gets an outgoing failed message back into a sendable state; returns its Content.
+pub fn requeue_failed(c: &Connection, conv: &Id, id: &Id) -> Result<Vec<u8>> {
+    let content: Option<Vec<u8>> = c
+        .query_row(
+            "UPDATE messages SET status = 0 WHERE conv = ? AND id = ? AND outgoing = 1 AND status = 4
+             RETURNING content",
+            params![conv.as_slice(), id.as_slice()],
+            |r| r.get(0),
+        )
+        .optional()?;
+    content.ok_or_else(|| CoreError::not_found("no failed outgoing message with this id"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -448,6 +769,28 @@ mod tests {
         let mut p = pad(b"hi").unwrap();
         p[100] = 1;
         assert!(unpad(&p).is_err());
+    }
+
+    #[test]
+    fn system_events_roundtrip() {
+        for ev in [
+            SystemEvent::KeyChanged { who: [1; 16] },
+            SystemEvent::Renamed {
+                by: [2; 16],
+                name: "x".into(),
+            },
+            SystemEvent::DeviceAdded {
+                who: [3; 16],
+                kind: DeviceKind::Phone,
+            },
+            SystemEvent::DisappearingChanged {
+                by: [4; 16],
+                seconds: 60,
+            },
+        ] {
+            assert_eq!(system_from_json(&system_to_json(&ev)), Some(ev));
+        }
+        assert_eq!(system_from_json("{\"t\":\"future\"}"), None);
     }
 
     #[test]

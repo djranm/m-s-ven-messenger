@@ -25,7 +25,10 @@ core.events() -> Stream<Event>                     // single subscriber (the app
 ```
 
 `server_url` is `wss://host[:port]/v1/stream`. The client pins the server's ML-DSA
-key on first contact (TOFU) or takes it from an invite link.
+key on first contact (TOFU) or takes it from an invite link: `invite_code` may be a
+whole `msv://invite` link, in which case `server_url` may be empty (it's derived from
+the link), the server key must match the link's hash, and the inviter becomes an
+accepted contact.
 
 ## Contacts and invites (M1)
 
@@ -36,21 +39,28 @@ core.respond_contact(account_id, accept: bool)
 core.remove_contact(account_id)
 core.block(account_id) / core.unblock(account_id)
 core.create_invite() -> InviteLink                 // { url: "msv://invite?s=<host>&c=<code>&k=<server key hash>", expires_at }
-core.redeem_invite(url)
+core.redeem_invite(url)                            // a link or a bare code
 core.set_nickname(account_id, Option<String>)
 core.set_buddy_groups(Vec<BuddyGroup>)             // { id, name, members: Vec<AccountId>, position }
-core.set_active_alerts(account_id, bool)
+core.buddy_groups() -> Vec<BuddyGroup>             // by position
+core.set_active_alerts(account_id, bool)           // default on
 ```
+
+Invite links: `s` is `host[:port]` (percent-encoded), `c` the single-use code
+(7 days), `k` the lowercase hex SHA-256 of the server's ML-DSA-65 public key. Links
+for another server are refused (no federation). Nicknames, buddy groups, active-alert
+toggles, mute and settings are account data, synced to our devices through the self
+group. Blocking rotates the profile key and redistributes it to the remaining contacts.
 
 ## Profile, presence, settings (M1, M3)
 
 ```rust
 core.set_profile(ProfileInput { display_name, avatar: Option<Vec<u8>>,
                                 personal_message, away_message })
-core.set_presence(PresenceState::Active | Idle)    // the app reports OS idle state
+core.set_presence(PresenceState::Active | Idle)    // the app reports OS idle state; Offline is InvalidInput
 core.set_busy(bool)
 core.settings() -> Settings                        // read_receipts, typing_indicators, nudges, sounds, discoverable
-core.update_settings(Settings)
+core.update_settings(Settings)                     // defaults: all on; discoverable needs a connection
 core.change_email(new_email, password)             // M3
 core.allow_urgent(account_id, bool)                // M3, F051
 ```
@@ -58,13 +68,14 @@ core.allow_urgent(account_id, bool)                // M3, F051
 ## Conversations and messages (M0–M3)
 
 ```rust
-core.conversations() -> Vec<ConversationView>      // DMs and groups, with unread count, last message, chat state
+core.conversations() -> Vec<ConversationView>      // DMs and groups (not the self group), with unread count, read position, last message, chat state
 core.dm_with(account_id) -> ConversationId         // the DM is created automatically on contact acceptance
 core.messages(conv, before: Option<MessageId>, limit: u32) -> Vec<MessageView>  // newest last
 core.send_text(conv, SendText { body, markdown: bool, reply_to: Option<MessageId>,
                                 mentions: Vec<Mention>, urgent: bool, silent: bool }) -> MessageId
 core.edit(conv, message_id, new_body)              // M3
 core.delete_for_everyone(conv, message_id)         // M3
+core.retry_message(conv, message_id)              // M1, re-queues a Failed outgoing message
 core.delete_for_me(conv, Vec<MessageId>)           // M1
 core.clear_history(conv)                           // M1
 core.react(conv, message_id, emoji, remove: bool)  // M2
@@ -114,7 +125,8 @@ ContactView { account_id, email, state: Incoming|Outgoing|Accepted|Blocked, nick
 ProfileView { display_name, avatar: Option<Vec<u8>>, personal_message, away_message }
 PresenceView { overall: Active|Idle|Offline, device: Option<DeviceKind>, busy: bool }
 ConversationView { id, kind: Dm|Group|Self, title, avatar, unread: u32, last_message: Option<MessageView>,
-                   state: ChatState, disappear_after_s: u32, members: u32, my_role: Admin|Member }
+                   state: ChatState, disappear_after_s: u32, members: u32, my_role: Admin|Member,
+                   read_up_to: Option<MessageId> }      // F069 read position
 MessageView { id, conv, sender: AccountId, sent_at, received_at, body: MessageBody,
               status: Queued|Sent|Delivered|Read|Failed, edited: bool, deleted: bool,
               reply_to: Option<QuotedView>, reactions: Vec<ReactionView>, mentions, urgent,

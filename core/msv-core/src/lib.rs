@@ -8,14 +8,21 @@
 //! - [`keys`]: AIK/device keys, DeviceCert, signature contexts.
 //! - [`storage`]: SQLCipher database, migrations, OpenMLS storage provider.
 //! - [`contacts`], [`messages`]: contacts cache; content, padding and message store.
+//! - [`selfsync`]: the self group's account data; [`profile`]: encrypted profiles;
+//!   [`presence`]: presence views and active alerts; [`invite`]: invite links.
 //! - [`error`]: the [`CoreError`] type.
 
 pub mod api;
 pub mod contacts;
 pub mod error;
+pub(crate) mod inbound;
+pub mod invite;
 pub mod keys;
 pub mod messages;
 pub mod mls;
+pub mod presence;
+pub mod profile;
+pub mod selfsync;
 pub mod storage;
 pub(crate) mod sync;
 pub mod transport;

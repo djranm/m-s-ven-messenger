@@ -1,0 +1,56 @@
+// Demo-mode controls for exploring the UI against FakeCore.
+import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
+
+import '../../app/app_controller.dart';
+import '../../core/core_api.dart';
+import '../../core/fake_core.dart';
+
+Future<void> showDebugMenu(BuildContext context) async {
+  final app = context.read<AppController>();
+  final core = app.core;
+  if (core is! FakeCore) return;
+  final actions = <String, void Function()>{
+    'Random event': core.simulateRandom,
+    'Sam sends a message': () => core.simulateIncomingMessage(
+        core.samDm, core.sam, 'hey, are you around? :) ||secret plans||'),
+    'Sam is typing (5 s)': () => core.simulateTyping(core.samDm, core.sam, true),
+    'Sam sends a nudge': () => core.simulateNudge(core.samDm, core.sam),
+    'Mum sends an urgent message': () =>
+        core.simulateIncomingMessage(core.mumDm, core.mum, 'Call me when you can!', urgent: true),
+    'Grandpa mentions you in Family': () => core.simulateIncomingMessage(
+        core.family, core.grandpa, '@${app.nameOf(core.me)} lunch is ready',
+        mentions: [Mention(accountId: core.me, start: 0, length: app.nameOf(core.me).length + 1)]),
+    'Sam goes offline': () => core.simulatePresence(core.sam, PresenceView.offline),
+    'Sam comes online (active alert)': () => core.simulatePresence(
+        core.sam, const PresenceView(overall: OverallPresence.active, device: DeviceKind.desktop)),
+    'Mum goes idle on phone': () => core.simulatePresence(
+        core.mum, const PresenceView(overall: OverallPresence.idle, device: DeviceKind.phone)),
+    'New contact request': () =>
+        core.simulateContactRequest('morgan${DateTime.now().second}@example.org', 'Morgan'),
+    "Priya's safety number changes": () => core.simulateKeyChange(core.priya),
+    'Finish pending device link': () => core.simulateLinkComplete(newDevice: false),
+    'Go offline': () => core.disconnect(),
+    'Reconnect': () => core.connect(),
+  };
+  await showDialog<void>(
+    context: context,
+    builder: (ctx) => SimpleDialog(
+      title: const Text('Simulate'),
+      children: [
+        const Padding(
+          padding: EdgeInsets.fromLTRB(24, 0, 24, 8),
+          child: Text('Tip: send a message containing #fail to see a failed message.'),
+        ),
+        for (final e in actions.entries)
+          SimpleDialogOption(
+            onPressed: () {
+              Navigator.pop(ctx);
+              e.value();
+            },
+            child: Text(e.key),
+          ),
+      ],
+    ),
+  );
+}

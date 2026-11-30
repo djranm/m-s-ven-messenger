@@ -6,81 +6,11 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::{Client, Msvd, wait_for};
+use common::{Client, Msvd, PASSWORD, befriended_pair, register, wait_for};
 use msv_core::{
-    AccountSummary, ConnectionState, ContactState, ConversationId, Core, CoreOptions, DeviceKind,
-    ErrorKind, Event, MessageBody, MessageStatus, SendText,
+    ConnectionState, ConversationId, Core, CoreOptions, DeviceKind, ErrorKind, Event, MessageBody,
+    MessageStatus, SendText,
 };
-
-const PASSWORD: &str = "correct horse battery staple";
-
-async fn register(c: &Client, srv: &Msvd, email: &str) -> AccountSummary {
-    c.core()
-        .register(
-            &srv.url(),
-            &srv.invite(),
-            email,
-            PASSWORD,
-            DeviceKind::Desktop,
-            c.name,
-        )
-        .await
-        .unwrap()
-}
-
-/// Registers two clients, befriends them and waits for the DM on both sides.
-async fn befriended_pair(
-    srv: &Msvd,
-    opts: CoreOptions,
-) -> (
-    Client,
-    Client,
-    AccountSummary,
-    AccountSummary,
-    ConversationId,
-) {
-    let alice = Client::new("alice", opts.clone()).await;
-    let bob = Client::new("bob", opts).await;
-    let a = register(&alice, srv, "alice@example.com").await;
-    let b = register(&bob, srv, "bob@example.com").await;
-    assert!(alice.core().account().await.unwrap().is_some());
-    alice.core().connect().await.unwrap();
-    bob.core().connect().await.unwrap();
-
-    wait_for("alice's request", 20, || async {
-        alice.core().request_contact("bob@example.com").await.ok()
-    })
-    .await;
-    wait_for("bob sees the request", 20, || async {
-        let cs = bob.core().contacts().await.unwrap();
-        cs.iter()
-            .any(|c| c.account_id == a.account_id && c.state == ContactState::Incoming)
-            .then_some(())
-    })
-    .await;
-    bob.core()
-        .respond_contact(a.account_id, true)
-        .await
-        .unwrap();
-
-    let conv_a = wait_for("alice's DM", 30, || async {
-        alice.core().dm_with(b.account_id).await.ok()
-    })
-    .await;
-    let conv_b = wait_for("bob's DM", 30, || async {
-        bob.core().dm_with(a.account_id).await.ok()
-    })
-    .await;
-    assert_eq!(conv_a, conv_b, "DM id is deterministic");
-    assert_eq!(
-        conv_a,
-        msv_core::mls::dm_group_id(&a.account_id, &b.account_id)
-    );
-    let contacts = alice.core().contacts().await.unwrap();
-    assert_eq!(contacts.len(), 1);
-    assert_eq!(contacts[0].state, ContactState::Accepted);
-    (alice, bob, a, b, conv_a)
-}
 
 fn texts(ms: &[msv_core::MessageView], sender: &[u8; 16]) -> Vec<String> {
     ms.iter()
