@@ -227,12 +227,12 @@ message Content {
   oneof body {
     Text text = 10;  Reaction reaction = 11;  Attachment attachment = 12;
     Nudge nudge = 13;  Typing typing = 14;  Receipt receipt = 15;
-    Edit edit = 16;  Delete delete = 17;              // [M4]
+    Edit edit = 16;  Delete delete = 17;              // [M3]
     ProfileKey profile_key = 18;  AccountData account_data = 19;
-    Command command = 20;  BotProfile bot_profile = 21; // [M9]
+    Command command = 20;  BotProfile bot_profile = 21; // [M8]
     CallSignal call = 22;                              // [M5]
   }
-  bytes reply_to = 30;                                 // [M4] UI
+  bytes reply_to = 30;                                 // [M3] UI
 }
 ```
 
@@ -300,7 +300,7 @@ sensible ceiling. It protects against a seized or leaked database, not a malicio
 live operator, and isn't worth its cost here. F181 is ruled Out. The schema's opaque
 `queue_id` (=`device_id`) is kept because it costs nothing.
 
-## 6. Bots [M9]
+## 6. Bots [M8]
 
 - **Account kind `bot`.** No email. It has a server-unique handle (`@weather`) and an
   owning human account. The owner creates it in the app and gets a one-time enrolment
@@ -325,11 +325,7 @@ live operator, and isn't worth its cost here. F181 is ruled Out. The schema's op
 - **Bonus:** botd *is* the M0 headless test harness. Integration tests drive real
   clients through the real server with real PQ MLS.
 
-### 6.1 Bridges [M8, design deferred]
-
-**Ordering conflict to resolve when designing:** bridges (M8) are sequenced before
-bots (M9), but the working assumption below builds bridges on the bot runtime. Either
-bridges get their own runtime, or the bot platform moves ahead of them.
+### 6.1 Bridges [M9, design deferred]
 
 Bridges connect conversations on other networks into msv (F215). The unified inbox
 (F133) shows them alongside native chats, marked with their network. Working
@@ -511,17 +507,17 @@ spreadsheet's **Sequence** column (mirrored on the GitHub project) orders every 
 | **M0 Secure core** | Wire protocol, PQ handshake, accounts/invites, delivery/inbox/cursor, protocol fixtures, PQ MLS DMs in msv-core, outbox, SQLCipher, headless harness | — |
 | **M1 Buddy list** | Desktop app: contacts + consent, device-aware presence, active alerts, personal/away msgs, nudges, typing, receipts, sounds, tray, tabs, block, emoticons | M0 |
 | **M2 Devices & groups** | Linking, revocation, self-group sync, group chats + roles + kick, reactions, safety numbers | M0 |
-| **M3 Android, media & recovery** | Android app, built-in UnifiedPush, E2EE images/files, backups + recovery key + external-commit rejoin, history transfer, account deletion, admin CLI, operator backup docs, packaging | M1, M2 |
-| **M4 Messaging essentials** | Replies, edits, deletes, mentions, Markdown + spoilers, urgent delivery, note to self, search + permalinks, disappearing msgs, email change, notification actions, voice/video notes, resumable uploads, media gallery, link previews | M3 (media) |
-| **M5 1:1 calls** | Audio + video, SFrame/MLS keys, embedded TURN, relay-only option | M2, M3 |
-| **M6 Shared objects & extras** | CRDT shared objects (checklists, events, reminders, polls, collab notes), webxdc mini apps, whiteboard, watch-together, guardian accounts, location, push-to-talk, screen share, view-once, forward, pins, synced drafts, winks, last seen | M3; M5 for PTT/screen share |
+| **M3 Messaging essentials** | Replies, edits, deletes, mentions, Markdown + spoilers, urgent delivery, note to self, archive/pin, search + permalinks, disappearing msgs, email change, notification actions and coordination | M1, M2 |
+| **M4 Android, media & recovery** | Android app, built-in UnifiedPush, E2EE images/files, resumable uploads, voice/video notes, media gallery, link previews, share target, backups + recovery key + external-commit rejoin, history transfer, account deletion, admin CLI, operator backup docs, packaging | M1, M2 |
+| **M5 1:1 calls** | Audio + video, SFrame/MLS keys, embedded TURN, relay-only option | M2, M4 |
+| **M6 Shared objects & extras** | CRDT shared objects (checklists, events, reminders, polls, collab notes), webxdc mini apps, whiteboard, watch-together, guardian accounts, location, push-to-talk, screen share, view-once, forward, pins, synced drafts, winks, last seen | M4; M5 for PTT/screen share |
 | **M7 Group calls** | Pion SFU in msvd forwarding SFrame media | M5 |
-| **M8 Bridges** | Bridges + unified inbox (design deferred) | see §6.1 |
-| **M9 Bots** | Bot accounts, msv-botd API, slash commands, cards and buttons | M2 |
+| **M8 Bots** | Bot accounts, msv-botd API, slash commands, cards and buttons | M2 |
+| **M9 Bridges** | Bridges + unified inbox (design deferred), built on the bot runtime | M8 |
 
 Open questions deferred by decision: edit and delete-for-everyone time limits (F047,
 F048), disappearing-timer start on send vs read (F056), map tile provider (F106), and
-the whole bridge design (M8). Not yet re-decided: which groups make up the first
+the whole bridge design (M9). Not yet re-decided: which groups make up the first
 public release.
 
 ## 13. Risks and open questions

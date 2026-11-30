@@ -31,7 +31,7 @@ protocol change.
 | A8 | Thief with a **locked** device | Local DB is SQLCipher with the key in the OS keystore. Protection is only as good as the OS. |
 | A9 | External UnifiedPush distributor operator (only if the user picks one) | Learns when a device is woken. Nothing else. |
 | A11 | Anyone holding the recovery key | Can decrypt backups and restore the account's identity onto a new device. Treated like the AIK itself. |
-| A12 | Bridge operator [M8] | Reads everything in bridged conversations. Bridged chats are marked as not E2EE beyond the bridge. |
+| A12 | Bridge operator [M9] | Reads everything in bridged conversations. Bridged chats are marked as not E2EE beyond the bridge. |
 | A10 | Call peer | Learns your IP unless "Always relay calls" is on. |
 
 ## Explicit non-goals

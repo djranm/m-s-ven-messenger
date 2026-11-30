@@ -25,6 +25,10 @@ message Content {
     // M4
     Command command = 20;
     BotProfile bot_profile = 21;
+    // M2
+    GroupAvatar group_avatar = 23;
+    // M1-M3, self group only
+    SelfSync self_sync = 24;
     // M5
     CallSignal call = 22;
     // L1 (reserved)
@@ -32,11 +36,26 @@ message Content {
     Delete delete = 17;
   }
 
-  bytes reply_to = 30;            // L1 UI; referenced Content.id
+  bytes reply_to = 30;            // M3: referenced Content.id
+  bool urgent = 31;               // M3 (F051): may override Busy/mute if the recipient allows the sender
+  bool silent = 32;               // M3 (F051): never notify
+  repeated Mention mentions = 33; // M3 (F045)
+  uint32 disappear_after_s = 34;  // M3 (F056): copied from the group setting at send time; 0 = keep
+}
+
+message Mention {
+  bytes account_id = 1;
+  uint32 start = 2;               // UTF-8 byte offset into Text.body
+  uint32 length = 3;
 }
 
 message Text {
   string body = 1;
+  Format format = 2;
+  enum Format {
+    FORMAT_PLAIN = 0;
+    FORMAT_MARKDOWN = 1;          // M3 subset: *em* **strong** `code` ```block``` [link](url) ||spoiler||
+  }
 }
 
 message Reaction {
@@ -79,10 +98,21 @@ message ProfileKey {
 }
 
 // Self group only.
+// Full snapshot; the highest version wins.
 message AccountData {
   repeated Contact contacts = 1;
   repeated BuddyGroup buddy_groups = 2;
-  repeated ReadMarker read_markers = 3;
+  repeated ReadMarker read_markers = 3; // unused; read markers travel as SelfSync.read_marker
+  uint64 version = 4;
+  Settings settings = 5;
+
+  message Settings {
+    bool read_receipts = 1;       // F070, reciprocal
+    bool typing_indicators = 2;
+    bool nudges = 3;              // accept nudges
+    repeated bytes urgent_allowed = 4; // F051: accounts allowed to send urgent messages
+    bool sounds = 5;
+  }
 
   message Contact {
     bytes account_id = 1;
@@ -158,4 +188,87 @@ message Edit {
 
 message Delete {
   bytes target_id = 1;
+}
+
+// ---------------------------------------------------------------------------
+// Payloads that are not Content bodies.
+
+// Plaintext of the profile blob stored on msvd, encrypted under the profile key
+// (XChaCha20-Poly1305, 24-byte nonce prepended).
+message ProfileData {
+  string display_name = 1;
+  bytes avatar = 2;               // small WebP/PNG, <= 64 KiB
+  string personal_message = 3;
+  string away_message = 4;
+}
+
+// Encrypted group settings, carried in an MLS GroupContext extension (type 0xF0A1)
+// so every change is an authenticated commit seen identically by all members.
+message GroupMeta {
+  string name = 1;
+  repeated bytes admins = 2;      // account IDs
+  uint32 disappear_after_s = 3;   // F056 default for new messages; 0 = off
+  bytes avatar_sha256 = 4;        // matches the latest GroupAvatar
+  Kind kind = 5;
+  enum Kind {
+    KIND_GROUP = 0;
+    KIND_DM = 1;
+    KIND_SELF = 2;                // only the account's own devices
+  }
+}
+
+message GroupAvatar {
+  bytes image = 1;                // <= 64 KiB
+}
+
+// Self-group synchronisation between an account's own devices.
+message SelfSync {
+  oneof item {
+    AccountData account_data = 1;
+    ReadMarker read_marker = 2;
+    DeleteForMe delete_for_me = 3;
+    ChatState chat_state = 4;
+  }
+  message ReadMarker {
+    bytes group_id = 1;
+    bytes up_to_id = 2;
+  }
+  message DeleteForMe {           // F049
+    bytes group_id = 1;
+    repeated bytes message_ids = 2;
+    int64 clear_before_ms = 3;    // > 0 clears history up to this time
+  }
+  message ChatState {             // F031, F131
+    bytes group_id = 1;
+    bool archived = 2;
+    bool pinned = 3;
+    bool marked_unread = 4;
+    bool muted = 5;
+  }
+}
+
+// Device-linking channel (ARCHITECTURE §4.3), sealed with HPKE (X-Wing, PSK mode).
+message LinkPayload {
+  oneof body {
+    LinkHello hello = 1;
+    LinkIdentity identity = 2;
+    LinkDone done = 3;
+  }
+}
+
+message LinkHello {
+  bytes ephemeral_public_key = 1; // X-Wing public key of the sender
+}
+
+message LinkIdentity {
+  bytes account_id = 1;
+  bytes aik_seed = 2;             // ML-DSA-65 seed of the account identity key
+  bytes profile_key = 3;
+  AccountData account_data = 4;
+  bytes server_public_key = 5;    // pinned msvd key
+  string email = 6;
+}
+
+message LinkDone {
+  bytes device_id = 1;
 }

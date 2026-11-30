@@ -40,13 +40,13 @@ field; issue numbers no longer follow the sequence):
 | M0 · Secure core | Protocol, PQ handshake, accounts, delivery, PQ MLS DMs, outbox, test harness |
 | M1 · Buddy list | Desktop app: contacts, presence, active alerts, status, nudges, typing, receipts, sounds, tray, tabs |
 | M2 · Devices & groups | Device linking/revocation, sync, group chats, roles, reactions, safety numbers |
-| M3 · Android, media & recovery | Android, built-in UnifiedPush, attachments, backups + recovery key, history transfer |
-| M4 · Messaging essentials | Replies, edits, deletes, mentions, Markdown, search, disappearing messages, voice/video notes, … |
+| M3 · Messaging essentials | Replies, edits, deletes, mentions, Markdown, search, permalinks, disappearing messages, … |
+| M4 · Android, media & recovery | Android, built-in UnifiedPush, attachments, voice/video notes, backups + recovery key, history transfer |
 | M5 · 1:1 calls | Audio and video calls, E2EE via SFrame keyed from MLS |
 | M6 · Shared objects & extras | Checklists, events, polls, collaborative notes, webxdc mini apps, watch-together, location, push-to-talk, … |
 | M7 · Group calls | Small group calls through an SFU built into `msvd` |
-| M8 · Bridges | Bridges to other networks and a unified inbox (design deferred) |
-| M9 · Bots | Bot accounts as E2EE members via `msv-botd` |
+| M8 · Bots | Bot accounts as E2EE members via `msv-botd` |
+| M9 · Bridges | Bridges to other networks and a unified inbox (design deferred) |
 
 ## Server
 

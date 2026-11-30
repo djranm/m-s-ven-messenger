@@ -317,6 +317,55 @@ func (ErrorCode) EnumDescriptor() ([]byte, []int) {
 	return file_msv_wire_v1_wire_proto_rawDescGZIP(), []int{4}
 }
 
+type PresenceState int32
+
+const (
+	PresenceState_PRESENCE_STATE_UNSPECIFIED PresenceState = 0
+	PresenceState_PRESENCE_STATE_ACTIVE      PresenceState = 1
+	PresenceState_PRESENCE_STATE_IDLE        PresenceState = 2
+)
+
+// Enum value maps for PresenceState.
+var (
+	PresenceState_name = map[int32]string{
+		0: "PRESENCE_STATE_UNSPECIFIED",
+		1: "PRESENCE_STATE_ACTIVE",
+		2: "PRESENCE_STATE_IDLE",
+	}
+	PresenceState_value = map[string]int32{
+		"PRESENCE_STATE_UNSPECIFIED": 0,
+		"PRESENCE_STATE_ACTIVE":      1,
+		"PRESENCE_STATE_IDLE":        2,
+	}
+)
+
+func (x PresenceState) Enum() *PresenceState {
+	p := new(PresenceState)
+	*p = x
+	return p
+}
+
+func (x PresenceState) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (PresenceState) Descriptor() protoreflect.EnumDescriptor {
+	return file_msv_wire_v1_wire_proto_enumTypes[5].Descriptor()
+}
+
+func (PresenceState) Type() protoreflect.EnumType {
+	return &file_msv_wire_v1_wire_proto_enumTypes[5]
+}
+
+func (x PresenceState) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use PresenceState.Descriptor instead.
+func (PresenceState) EnumDescriptor() ([]byte, []int) {
+	return file_msv_wire_v1_wire_proto_rawDescGZIP(), []int{5}
+}
+
 type Frame struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Client-chosen for requests, echoed on the matching response. 0 on server-pushed events.
@@ -355,6 +404,20 @@ type Frame struct {
 	//	*Frame_LinkReceive
 	//	*Frame_LinkMessages
 	//	*Frame_ContactUpdate
+	//	*Frame_PresenceUpdate
+	//	*Frame_ProfileChanged
+	//	*Frame_Delivered
+	//	*Frame_SetPresence
+	//	*Frame_PutProfile
+	//	*Frame_GetProfiles
+	//	*Frame_Profiles_
+	//	*Frame_CreateInvite
+	//	*Frame_Invite
+	//	*Frame_RedeemInvite
+	//	*Frame_GetAccount
+	//	*Frame_AccountInfo
+	//	*Frame_SetDiscoverable
+	//	*Frame_ChangeEmail
 	//	*Frame_Ok
 	//	*Frame_Error
 	Body          isFrame_Body `protobuf_oneof:"body"`
@@ -694,6 +757,132 @@ func (x *Frame) GetContactUpdate() *ContactUpdate {
 	return nil
 }
 
+func (x *Frame) GetPresenceUpdate() *PresenceUpdate {
+	if x != nil {
+		if x, ok := x.Body.(*Frame_PresenceUpdate); ok {
+			return x.PresenceUpdate
+		}
+	}
+	return nil
+}
+
+func (x *Frame) GetProfileChanged() *ProfileChanged {
+	if x != nil {
+		if x, ok := x.Body.(*Frame_ProfileChanged); ok {
+			return x.ProfileChanged
+		}
+	}
+	return nil
+}
+
+func (x *Frame) GetDelivered() *Delivered {
+	if x != nil {
+		if x, ok := x.Body.(*Frame_Delivered); ok {
+			return x.Delivered
+		}
+	}
+	return nil
+}
+
+func (x *Frame) GetSetPresence() *SetPresence {
+	if x != nil {
+		if x, ok := x.Body.(*Frame_SetPresence); ok {
+			return x.SetPresence
+		}
+	}
+	return nil
+}
+
+func (x *Frame) GetPutProfile() *PutProfile {
+	if x != nil {
+		if x, ok := x.Body.(*Frame_PutProfile); ok {
+			return x.PutProfile
+		}
+	}
+	return nil
+}
+
+func (x *Frame) GetGetProfiles() *GetProfiles {
+	if x != nil {
+		if x, ok := x.Body.(*Frame_GetProfiles); ok {
+			return x.GetProfiles
+		}
+	}
+	return nil
+}
+
+func (x *Frame) GetProfiles_() *Profiles {
+	if x != nil {
+		if x, ok := x.Body.(*Frame_Profiles_); ok {
+			return x.Profiles_
+		}
+	}
+	return nil
+}
+
+func (x *Frame) GetCreateInvite() *CreateInvite {
+	if x != nil {
+		if x, ok := x.Body.(*Frame_CreateInvite); ok {
+			return x.CreateInvite
+		}
+	}
+	return nil
+}
+
+func (x *Frame) GetInvite() *Invite {
+	if x != nil {
+		if x, ok := x.Body.(*Frame_Invite); ok {
+			return x.Invite
+		}
+	}
+	return nil
+}
+
+func (x *Frame) GetRedeemInvite() *RedeemInvite {
+	if x != nil {
+		if x, ok := x.Body.(*Frame_RedeemInvite); ok {
+			return x.RedeemInvite
+		}
+	}
+	return nil
+}
+
+func (x *Frame) GetGetAccount() *GetAccount {
+	if x != nil {
+		if x, ok := x.Body.(*Frame_GetAccount); ok {
+			return x.GetAccount
+		}
+	}
+	return nil
+}
+
+func (x *Frame) GetAccountInfo() *AccountInfo {
+	if x != nil {
+		if x, ok := x.Body.(*Frame_AccountInfo); ok {
+			return x.AccountInfo
+		}
+	}
+	return nil
+}
+
+func (x *Frame) GetSetDiscoverable() *SetDiscoverable {
+	if x != nil {
+		if x, ok := x.Body.(*Frame_SetDiscoverable); ok {
+			return x.SetDiscoverable
+		}
+	}
+	return nil
+}
+
+func (x *Frame) GetChangeEmail() *ChangeEmail {
+	if x != nil {
+		if x, ok := x.Body.(*Frame_ChangeEmail); ok {
+			return x.ChangeEmail
+		}
+	}
+	return nil
+}
+
 func (x *Frame) GetOk() *Ok {
 	if x != nil {
 		if x, ok := x.Body.(*Frame_Ok); ok {
@@ -852,6 +1041,66 @@ type Frame_ContactUpdate struct {
 	ContactUpdate *ContactUpdate `protobuf:"bytes,80,opt,name=contact_update,json=contactUpdate,proto3,oneof"`
 }
 
+type Frame_PresenceUpdate struct {
+	PresenceUpdate *PresenceUpdate `protobuf:"bytes,81,opt,name=presence_update,json=presenceUpdate,proto3,oneof"`
+}
+
+type Frame_ProfileChanged struct {
+	ProfileChanged *ProfileChanged `protobuf:"bytes,82,opt,name=profile_changed,json=profileChanged,proto3,oneof"`
+}
+
+type Frame_Delivered struct {
+	Delivered *Delivered `protobuf:"bytes,83,opt,name=delivered,proto3,oneof"`
+}
+
+type Frame_SetPresence struct {
+	// Presence (M1).
+	SetPresence *SetPresence `protobuf:"bytes,100,opt,name=set_presence,json=setPresence,proto3,oneof"`
+}
+
+type Frame_PutProfile struct {
+	// Encrypted profiles (M1).
+	PutProfile *PutProfile `protobuf:"bytes,101,opt,name=put_profile,json=putProfile,proto3,oneof"`
+}
+
+type Frame_GetProfiles struct {
+	GetProfiles *GetProfiles `protobuf:"bytes,102,opt,name=get_profiles,json=getProfiles,proto3,oneof"`
+}
+
+type Frame_Profiles_ struct {
+	Profiles_ *Profiles `protobuf:"bytes,103,opt,name=profiles,proto3,oneof"`
+}
+
+type Frame_CreateInvite struct {
+	// Invite links (M1): register + befriend, or befriend an existing account.
+	CreateInvite *CreateInvite `protobuf:"bytes,104,opt,name=create_invite,json=createInvite,proto3,oneof"`
+}
+
+type Frame_Invite struct {
+	Invite *Invite `protobuf:"bytes,105,opt,name=invite,proto3,oneof"`
+}
+
+type Frame_RedeemInvite struct {
+	RedeemInvite *RedeemInvite `protobuf:"bytes,106,opt,name=redeem_invite,json=redeemInvite,proto3,oneof"`
+}
+
+type Frame_GetAccount struct {
+	// Account settings (M1, M3).
+	GetAccount *GetAccount `protobuf:"bytes,107,opt,name=get_account,json=getAccount,proto3,oneof"`
+}
+
+type Frame_AccountInfo struct {
+	AccountInfo *AccountInfo `protobuf:"bytes,108,opt,name=account_info,json=accountInfo,proto3,oneof"`
+}
+
+type Frame_SetDiscoverable struct {
+	SetDiscoverable *SetDiscoverable `protobuf:"bytes,109,opt,name=set_discoverable,json=setDiscoverable,proto3,oneof"`
+}
+
+type Frame_ChangeEmail struct {
+	ChangeEmail *ChangeEmail `protobuf:"bytes,110,opt,name=change_email,json=changeEmail,proto3,oneof"`
+}
+
 type Frame_Ok struct {
 	// Generic responses.
 	Ok *Ok `protobuf:"bytes,90,opt,name=ok,proto3,oneof"`
@@ -924,6 +1173,34 @@ func (*Frame_LinkReceive) isFrame_Body() {}
 func (*Frame_LinkMessages) isFrame_Body() {}
 
 func (*Frame_ContactUpdate) isFrame_Body() {}
+
+func (*Frame_PresenceUpdate) isFrame_Body() {}
+
+func (*Frame_ProfileChanged) isFrame_Body() {}
+
+func (*Frame_Delivered) isFrame_Body() {}
+
+func (*Frame_SetPresence) isFrame_Body() {}
+
+func (*Frame_PutProfile) isFrame_Body() {}
+
+func (*Frame_GetProfiles) isFrame_Body() {}
+
+func (*Frame_Profiles_) isFrame_Body() {}
+
+func (*Frame_CreateInvite) isFrame_Body() {}
+
+func (*Frame_Invite) isFrame_Body() {}
+
+func (*Frame_RedeemInvite) isFrame_Body() {}
+
+func (*Frame_GetAccount) isFrame_Body() {}
+
+func (*Frame_AccountInfo) isFrame_Body() {}
+
+func (*Frame_SetDiscoverable) isFrame_Body() {}
+
+func (*Frame_ChangeEmail) isFrame_Body() {}
 
 func (*Frame_Ok) isFrame_Body() {}
 
@@ -1100,7 +1377,10 @@ func (x *ServerHello) GetSourceUrl() string {
 
 type Limits struct {
 	state                protoimpl.MessageState `protogen:"open.v1"`
-	MaxFrameBytes        uint32                 `protobuf:"varint,1,opt,name=max_frame_bytes,json=maxFrameBytes,proto3" json:"max_frame_bytes,omitempty"`
+	MaxFrameBytes        uint32                 `protobuf:"varint,1,opt,name=max_frame_bytes,json=maxFrameBytes,proto3" json:"max_frame_bytes,omitempty"`                   // whole WebSocket message
+	MaxApplicationBytes  uint32                 `protobuf:"varint,6,opt,name=max_application_bytes,json=maxApplicationBytes,proto3" json:"max_application_bytes,omitempty"` // Submit.mls_message for APPLICATION/EPHEMERAL
+	MaxHandshakeBytes    uint32                 `protobuf:"varint,7,opt,name=max_handshake_bytes,json=maxHandshakeBytes,proto3" json:"max_handshake_bytes,omitempty"`       // Submit.mls_message + welcome for COMMIT
+	MaxProfileBytes      uint32                 `protobuf:"varint,8,opt,name=max_profile_bytes,json=maxProfileBytes,proto3" json:"max_profile_bytes,omitempty"`
 	MaxDevicesPerAccount uint32                 `protobuf:"varint,2,opt,name=max_devices_per_account,json=maxDevicesPerAccount,proto3" json:"max_devices_per_account,omitempty"`
 	MaxGroupDevices      uint32                 `protobuf:"varint,3,opt,name=max_group_devices,json=maxGroupDevices,proto3" json:"max_group_devices,omitempty"`
 	MaxKeyPackages       uint32                 `protobuf:"varint,4,opt,name=max_key_packages,json=maxKeyPackages,proto3" json:"max_key_packages,omitempty"`
@@ -1142,6 +1422,27 @@ func (*Limits) Descriptor() ([]byte, []int) {
 func (x *Limits) GetMaxFrameBytes() uint32 {
 	if x != nil {
 		return x.MaxFrameBytes
+	}
+	return 0
+}
+
+func (x *Limits) GetMaxApplicationBytes() uint32 {
+	if x != nil {
+		return x.MaxApplicationBytes
+	}
+	return 0
+}
+
+func (x *Limits) GetMaxHandshakeBytes() uint32 {
+	if x != nil {
+		return x.MaxHandshakeBytes
+	}
+	return 0
+}
+
+func (x *Limits) GetMaxProfileBytes() uint32 {
+	if x != nil {
+		return x.MaxProfileBytes
 	}
 	return 0
 }
@@ -3265,7 +3566,8 @@ type Error struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Code          ErrorCode              `protobuf:"varint,1,opt,name=code,proto3,enum=msv.wire.v1.ErrorCode" json:"code,omitempty"`
 	Message       string                 `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
-	CurrentEpoch  uint64                 `protobuf:"varint,3,opt,name=current_epoch,json=currentEpoch,proto3" json:"current_epoch,omitempty"` // set with EPOCH_CONFLICT
+	CurrentEpoch  uint64                 `protobuf:"varint,3,opt,name=current_epoch,json=currentEpoch,proto3" json:"current_epoch,omitempty"`   // set with EPOCH_CONFLICT
+	RetryAfterMs  uint32                 `protobuf:"varint,4,opt,name=retry_after_ms,json=retryAfterMs,proto3" json:"retry_after_ms,omitempty"` // set with RATE_LIMITED
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3321,11 +3623,840 @@ func (x *Error) GetCurrentEpoch() uint64 {
 	return 0
 }
 
+func (x *Error) GetRetryAfterMs() uint32 {
+	if x != nil {
+		return x.RetryAfterMs
+	}
+	return 0
+}
+
+// state applies to the calling device; busy (if set) to the whole account and
+// persists across reconnects.
+type SetPresence struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	State         PresenceState          `protobuf:"varint,1,opt,name=state,proto3,enum=msv.wire.v1.PresenceState" json:"state,omitempty"`
+	Busy          *bool                  `protobuf:"varint,2,opt,name=busy,proto3,oneof" json:"busy,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetPresence) Reset() {
+	*x = SetPresence{}
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[44]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetPresence) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetPresence) ProtoMessage() {}
+
+func (x *SetPresence) ProtoReflect() protoreflect.Message {
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[44]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetPresence.ProtoReflect.Descriptor instead.
+func (*SetPresence) Descriptor() ([]byte, []int) {
+	return file_msv_wire_v1_wire_proto_rawDescGZIP(), []int{44}
+}
+
+func (x *SetPresence) GetState() PresenceState {
+	if x != nil {
+		return x.State
+	}
+	return PresenceState_PRESENCE_STATE_UNSPECIFIED
+}
+
+func (x *SetPresence) GetBusy() bool {
+	if x != nil && x.Busy != nil {
+		return *x.Busy
+	}
+	return false
+}
+
+type DevicePresence struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	DeviceId      []byte                 `protobuf:"bytes,1,opt,name=device_id,json=deviceId,proto3" json:"device_id,omitempty"`
+	Kind          DeviceKind             `protobuf:"varint,2,opt,name=kind,proto3,enum=msv.wire.v1.DeviceKind" json:"kind,omitempty"`
+	State         PresenceState          `protobuf:"varint,3,opt,name=state,proto3,enum=msv.wire.v1.PresenceState" json:"state,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DevicePresence) Reset() {
+	*x = DevicePresence{}
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[45]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DevicePresence) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DevicePresence) ProtoMessage() {}
+
+func (x *DevicePresence) ProtoReflect() protoreflect.Message {
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[45]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DevicePresence.ProtoReflect.Descriptor instead.
+func (*DevicePresence) Descriptor() ([]byte, []int) {
+	return file_msv_wire_v1_wire_proto_rawDescGZIP(), []int{45}
+}
+
+func (x *DevicePresence) GetDeviceId() []byte {
+	if x != nil {
+		return x.DeviceId
+	}
+	return nil
+}
+
+func (x *DevicePresence) GetKind() DeviceKind {
+	if x != nil {
+		return x.Kind
+	}
+	return DeviceKind_DEVICE_KIND_UNSPECIFIED
+}
+
+func (x *DevicePresence) GetState() PresenceState {
+	if x != nil {
+		return x.State
+	}
+	return PresenceState_PRESENCE_STATE_UNSPECIFIED
+}
+
+// Pushed to accepted contacts' connected devices (and the account's own devices).
+// An empty device list means offline. After authentication the server sends one
+// for every accepted contact.
+type PresenceUpdate struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	AccountId     []byte                 `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	Devices       []*DevicePresence      `protobuf:"bytes,2,rep,name=devices,proto3" json:"devices,omitempty"`
+	Busy          bool                   `protobuf:"varint,3,opt,name=busy,proto3" json:"busy,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PresenceUpdate) Reset() {
+	*x = PresenceUpdate{}
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[46]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PresenceUpdate) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PresenceUpdate) ProtoMessage() {}
+
+func (x *PresenceUpdate) ProtoReflect() protoreflect.Message {
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[46]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PresenceUpdate.ProtoReflect.Descriptor instead.
+func (*PresenceUpdate) Descriptor() ([]byte, []int) {
+	return file_msv_wire_v1_wire_proto_rawDescGZIP(), []int{46}
+}
+
+func (x *PresenceUpdate) GetAccountId() []byte {
+	if x != nil {
+		return x.AccountId
+	}
+	return nil
+}
+
+func (x *PresenceUpdate) GetDevices() []*DevicePresence {
+	if x != nil {
+		return x.Devices
+	}
+	return nil
+}
+
+func (x *PresenceUpdate) GetBusy() bool {
+	if x != nil {
+		return x.Busy
+	}
+	return false
+}
+
+type PutProfile struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Version       uint64                 `protobuf:"varint,1,opt,name=version,proto3" json:"version,omitempty"` // must be greater than the stored version
+	Blob          []byte                 `protobuf:"bytes,2,opt,name=blob,proto3" json:"blob,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PutProfile) Reset() {
+	*x = PutProfile{}
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[47]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PutProfile) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PutProfile) ProtoMessage() {}
+
+func (x *PutProfile) ProtoReflect() protoreflect.Message {
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[47]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PutProfile.ProtoReflect.Descriptor instead.
+func (*PutProfile) Descriptor() ([]byte, []int) {
+	return file_msv_wire_v1_wire_proto_rawDescGZIP(), []int{47}
+}
+
+func (x *PutProfile) GetVersion() uint64 {
+	if x != nil {
+		return x.Version
+	}
+	return 0
+}
+
+func (x *PutProfile) GetBlob() []byte {
+	if x != nil {
+		return x.Blob
+	}
+	return nil
+}
+
+type GetProfiles struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	AccountIds    [][]byte               `protobuf:"bytes,1,rep,name=account_ids,json=accountIds,proto3" json:"account_ids,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetProfiles) Reset() {
+	*x = GetProfiles{}
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[48]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetProfiles) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetProfiles) ProtoMessage() {}
+
+func (x *GetProfiles) ProtoReflect() protoreflect.Message {
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[48]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetProfiles.ProtoReflect.Descriptor instead.
+func (*GetProfiles) Descriptor() ([]byte, []int) {
+	return file_msv_wire_v1_wire_proto_rawDescGZIP(), []int{48}
+}
+
+func (x *GetProfiles) GetAccountIds() [][]byte {
+	if x != nil {
+		return x.AccountIds
+	}
+	return nil
+}
+
+type Profile struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	AccountId     []byte                 `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	Version       uint64                 `protobuf:"varint,2,opt,name=version,proto3" json:"version,omitempty"`
+	Blob          []byte                 `protobuf:"bytes,3,opt,name=blob,proto3" json:"blob,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Profile) Reset() {
+	*x = Profile{}
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[49]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Profile) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Profile) ProtoMessage() {}
+
+func (x *Profile) ProtoReflect() protoreflect.Message {
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[49]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Profile.ProtoReflect.Descriptor instead.
+func (*Profile) Descriptor() ([]byte, []int) {
+	return file_msv_wire_v1_wire_proto_rawDescGZIP(), []int{49}
+}
+
+func (x *Profile) GetAccountId() []byte {
+	if x != nil {
+		return x.AccountId
+	}
+	return nil
+}
+
+func (x *Profile) GetVersion() uint64 {
+	if x != nil {
+		return x.Version
+	}
+	return 0
+}
+
+func (x *Profile) GetBlob() []byte {
+	if x != nil {
+		return x.Blob
+	}
+	return nil
+}
+
+type Profiles struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Profiles      []*Profile             `protobuf:"bytes,1,rep,name=profiles,proto3" json:"profiles,omitempty"` // omits accounts without a profile or access
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Profiles) Reset() {
+	*x = Profiles{}
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[50]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Profiles) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Profiles) ProtoMessage() {}
+
+func (x *Profiles) ProtoReflect() protoreflect.Message {
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[50]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Profiles.ProtoReflect.Descriptor instead.
+func (*Profiles) Descriptor() ([]byte, []int) {
+	return file_msv_wire_v1_wire_proto_rawDescGZIP(), []int{50}
+}
+
+func (x *Profiles) GetProfiles() []*Profile {
+	if x != nil {
+		return x.Profiles
+	}
+	return nil
+}
+
+type ProfileChanged struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	AccountId     []byte                 `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	Version       uint64                 `protobuf:"varint,2,opt,name=version,proto3" json:"version,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ProfileChanged) Reset() {
+	*x = ProfileChanged{}
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[51]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProfileChanged) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProfileChanged) ProtoMessage() {}
+
+func (x *ProfileChanged) ProtoReflect() protoreflect.Message {
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[51]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProfileChanged.ProtoReflect.Descriptor instead.
+func (*ProfileChanged) Descriptor() ([]byte, []int) {
+	return file_msv_wire_v1_wire_proto_rawDescGZIP(), []int{51}
+}
+
+func (x *ProfileChanged) GetAccountId() []byte {
+	if x != nil {
+		return x.AccountId
+	}
+	return nil
+}
+
+func (x *ProfileChanged) GetVersion() uint64 {
+	if x != nil {
+		return x.Version
+	}
+	return 0
+}
+
+type CreateInvite struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateInvite) Reset() {
+	*x = CreateInvite{}
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[52]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateInvite) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateInvite) ProtoMessage() {}
+
+func (x *CreateInvite) ProtoReflect() protoreflect.Message {
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[52]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateInvite.ProtoReflect.Descriptor instead.
+func (*CreateInvite) Descriptor() ([]byte, []int) {
+	return file_msv_wire_v1_wire_proto_rawDescGZIP(), []int{52}
+}
+
+type Invite struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Code          string                 `protobuf:"bytes,1,opt,name=code,proto3" json:"code,omitempty"`
+	ExpiresAtMs   int64                  `protobuf:"varint,2,opt,name=expires_at_ms,json=expiresAtMs,proto3" json:"expires_at_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Invite) Reset() {
+	*x = Invite{}
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[53]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Invite) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Invite) ProtoMessage() {}
+
+func (x *Invite) ProtoReflect() protoreflect.Message {
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[53]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Invite.ProtoReflect.Descriptor instead.
+func (*Invite) Descriptor() ([]byte, []int) {
+	return file_msv_wire_v1_wire_proto_rawDescGZIP(), []int{53}
+}
+
+func (x *Invite) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
+func (x *Invite) GetExpiresAtMs() int64 {
+	if x != nil {
+		return x.ExpiresAtMs
+	}
+	return 0
+}
+
+type RedeemInvite struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Code          string                 `protobuf:"bytes,1,opt,name=code,proto3" json:"code,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RedeemInvite) Reset() {
+	*x = RedeemInvite{}
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[54]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RedeemInvite) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RedeemInvite) ProtoMessage() {}
+
+func (x *RedeemInvite) ProtoReflect() protoreflect.Message {
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[54]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RedeemInvite.ProtoReflect.Descriptor instead.
+func (*RedeemInvite) Descriptor() ([]byte, []int) {
+	return file_msv_wire_v1_wire_proto_rawDescGZIP(), []int{54}
+}
+
+func (x *RedeemInvite) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
+type GetAccount struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetAccount) Reset() {
+	*x = GetAccount{}
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[55]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetAccount) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetAccount) ProtoMessage() {}
+
+func (x *GetAccount) ProtoReflect() protoreflect.Message {
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[55]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetAccount.ProtoReflect.Descriptor instead.
+func (*GetAccount) Descriptor() ([]byte, []int) {
+	return file_msv_wire_v1_wire_proto_rawDescGZIP(), []int{55}
+}
+
+type AccountInfo struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	AccountId     []byte                 `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	Email         string                 `protobuf:"bytes,2,opt,name=email,proto3" json:"email,omitempty"`
+	Discoverable  bool                   `protobuf:"varint,3,opt,name=discoverable,proto3" json:"discoverable,omitempty"`
+	Busy          bool                   `protobuf:"varint,4,opt,name=busy,proto3" json:"busy,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AccountInfo) Reset() {
+	*x = AccountInfo{}
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[56]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AccountInfo) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AccountInfo) ProtoMessage() {}
+
+func (x *AccountInfo) ProtoReflect() protoreflect.Message {
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[56]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AccountInfo.ProtoReflect.Descriptor instead.
+func (*AccountInfo) Descriptor() ([]byte, []int) {
+	return file_msv_wire_v1_wire_proto_rawDescGZIP(), []int{56}
+}
+
+func (x *AccountInfo) GetAccountId() []byte {
+	if x != nil {
+		return x.AccountId
+	}
+	return nil
+}
+
+func (x *AccountInfo) GetEmail() string {
+	if x != nil {
+		return x.Email
+	}
+	return ""
+}
+
+func (x *AccountInfo) GetDiscoverable() bool {
+	if x != nil {
+		return x.Discoverable
+	}
+	return false
+}
+
+func (x *AccountInfo) GetBusy() bool {
+	if x != nil {
+		return x.Busy
+	}
+	return false
+}
+
+type SetDiscoverable struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Discoverable  bool                   `protobuf:"varint,1,opt,name=discoverable,proto3" json:"discoverable,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetDiscoverable) Reset() {
+	*x = SetDiscoverable{}
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[57]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetDiscoverable) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetDiscoverable) ProtoMessage() {}
+
+func (x *SetDiscoverable) ProtoReflect() protoreflect.Message {
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[57]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetDiscoverable.ProtoReflect.Descriptor instead.
+func (*SetDiscoverable) Descriptor() ([]byte, []int) {
+	return file_msv_wire_v1_wire_proto_rawDescGZIP(), []int{57}
+}
+
+func (x *SetDiscoverable) GetDiscoverable() bool {
+	if x != nil {
+		return x.Discoverable
+	}
+	return false
+}
+
+// Email change keeps the account ID; contacts get a ContactUpdate with the new email.
+type ChangeEmail struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	NewEmail      string                 `protobuf:"bytes,1,opt,name=new_email,json=newEmail,proto3" json:"new_email,omitempty"`
+	Password      string                 `protobuf:"bytes,2,opt,name=password,proto3" json:"password,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ChangeEmail) Reset() {
+	*x = ChangeEmail{}
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[58]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ChangeEmail) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ChangeEmail) ProtoMessage() {}
+
+func (x *ChangeEmail) ProtoReflect() protoreflect.Message {
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[58]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ChangeEmail.ProtoReflect.Descriptor instead.
+func (*ChangeEmail) Descriptor() ([]byte, []int) {
+	return file_msv_wire_v1_wire_proto_rawDescGZIP(), []int{58}
+}
+
+func (x *ChangeEmail) GetNewEmail() string {
+	if x != nil {
+		return x.NewEmail
+	}
+	return ""
+}
+
+func (x *ChangeEmail) GetPassword() string {
+	if x != nil {
+		return x.Password
+	}
+	return ""
+}
+
+type Delivered struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	GroupId       []byte                 `protobuf:"bytes,1,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
+	GroupSeq      uint64                 `protobuf:"varint,2,opt,name=group_seq,json=groupSeq,proto3" json:"group_seq,omitempty"`
+	AccountId     []byte                 `protobuf:"bytes,3,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Delivered) Reset() {
+	*x = Delivered{}
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[59]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Delivered) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Delivered) ProtoMessage() {}
+
+func (x *Delivered) ProtoReflect() protoreflect.Message {
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[59]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Delivered.ProtoReflect.Descriptor instead.
+func (*Delivered) Descriptor() ([]byte, []int) {
+	return file_msv_wire_v1_wire_proto_rawDescGZIP(), []int{59}
+}
+
+func (x *Delivered) GetGroupId() []byte {
+	if x != nil {
+		return x.GroupId
+	}
+	return nil
+}
+
+func (x *Delivered) GetGroupSeq() uint64 {
+	if x != nil {
+		return x.GroupSeq
+	}
+	return 0
+}
+
+func (x *Delivered) GetAccountId() []byte {
+	if x != nil {
+		return x.AccountId
+	}
+	return nil
+}
+
 var File_msv_wire_v1_wire_proto protoreflect.FileDescriptor
 
 const file_msv_wire_v1_wire_proto_rawDesc = "" +
 	"\n" +
-	"\x16msv/wire/v1/wire.proto\x12\vmsv.wire.v1\"\xf5\x10\n" +
+	"\x16msv/wire/v1/wire.proto\x12\vmsv.wire.v1\"\xe4\x17\n" +
 	"\x05Frame\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\x04R\trequestId\x12=\n" +
@@ -3365,7 +4496,23 @@ const file_msv_wire_v1_wire_proto_rawDesc = "" +
 	"linkPosted\x12=\n" +
 	"\flink_receive\x18J \x01(\v2\x18.msv.wire.v1.LinkReceiveH\x00R\vlinkReceive\x12@\n" +
 	"\rlink_messages\x18K \x01(\v2\x19.msv.wire.v1.LinkMessagesH\x00R\flinkMessages\x12C\n" +
-	"\x0econtact_update\x18P \x01(\v2\x1a.msv.wire.v1.ContactUpdateH\x00R\rcontactUpdate\x12!\n" +
+	"\x0econtact_update\x18P \x01(\v2\x1a.msv.wire.v1.ContactUpdateH\x00R\rcontactUpdate\x12F\n" +
+	"\x0fpresence_update\x18Q \x01(\v2\x1b.msv.wire.v1.PresenceUpdateH\x00R\x0epresenceUpdate\x12F\n" +
+	"\x0fprofile_changed\x18R \x01(\v2\x1b.msv.wire.v1.ProfileChangedH\x00R\x0eprofileChanged\x126\n" +
+	"\tdelivered\x18S \x01(\v2\x16.msv.wire.v1.DeliveredH\x00R\tdelivered\x12=\n" +
+	"\fset_presence\x18d \x01(\v2\x18.msv.wire.v1.SetPresenceH\x00R\vsetPresence\x12:\n" +
+	"\vput_profile\x18e \x01(\v2\x17.msv.wire.v1.PutProfileH\x00R\n" +
+	"putProfile\x12=\n" +
+	"\fget_profiles\x18f \x01(\v2\x18.msv.wire.v1.GetProfilesH\x00R\vgetProfiles\x123\n" +
+	"\bprofiles\x18g \x01(\v2\x15.msv.wire.v1.ProfilesH\x00R\bprofiles\x12@\n" +
+	"\rcreate_invite\x18h \x01(\v2\x19.msv.wire.v1.CreateInviteH\x00R\fcreateInvite\x12-\n" +
+	"\x06invite\x18i \x01(\v2\x13.msv.wire.v1.InviteH\x00R\x06invite\x12@\n" +
+	"\rredeem_invite\x18j \x01(\v2\x19.msv.wire.v1.RedeemInviteH\x00R\fredeemInvite\x12:\n" +
+	"\vget_account\x18k \x01(\v2\x17.msv.wire.v1.GetAccountH\x00R\n" +
+	"getAccount\x12=\n" +
+	"\faccount_info\x18l \x01(\v2\x18.msv.wire.v1.AccountInfoH\x00R\vaccountInfo\x12I\n" +
+	"\x10set_discoverable\x18m \x01(\v2\x1c.msv.wire.v1.SetDiscoverableH\x00R\x0fsetDiscoverable\x12=\n" +
+	"\fchange_email\x18n \x01(\v2\x18.msv.wire.v1.ChangeEmailH\x00R\vchangeEmail\x12!\n" +
 	"\x02ok\x18Z \x01(\v2\x0f.msv.wire.v1.OkH\x00R\x02ok\x12*\n" +
 	"\x05error\x18c \x01(\v2\x12.msv.wire.v1.ErrorH\x00R\x05errorB\x06\n" +
 	"\x04body\"}\n" +
@@ -3384,9 +4531,12 @@ const file_msv_wire_v1_wire_proto_rawDesc = "" +
 	"\fcapabilities\x18\a \x03(\tR\fcapabilities\x12+\n" +
 	"\x06limits\x18\b \x01(\v2\x13.msv.wire.v1.LimitsR\x06limits\x12\x1d\n" +
 	"\n" +
-	"source_url\x18\t \x01(\tR\tsourceUrl\"\xe9\x01\n" +
+	"source_url\x18\t \x01(\tR\tsourceUrl\"\xf9\x02\n" +
 	"\x06Limits\x12&\n" +
-	"\x0fmax_frame_bytes\x18\x01 \x01(\rR\rmaxFrameBytes\x125\n" +
+	"\x0fmax_frame_bytes\x18\x01 \x01(\rR\rmaxFrameBytes\x122\n" +
+	"\x15max_application_bytes\x18\x06 \x01(\rR\x13maxApplicationBytes\x12.\n" +
+	"\x13max_handshake_bytes\x18\a \x01(\rR\x11maxHandshakeBytes\x12*\n" +
+	"\x11max_profile_bytes\x18\b \x01(\rR\x0fmaxProfileBytes\x125\n" +
 	"\x17max_devices_per_account\x18\x02 \x01(\rR\x14maxDevicesPerAccount\x12*\n" +
 	"\x11max_group_devices\x18\x03 \x01(\rR\x0fmaxGroupDevices\x12(\n" +
 	"\x10max_key_packages\x18\x04 \x01(\rR\x0emaxKeyPackages\x12*\n" +
@@ -3540,11 +4690,67 @@ const file_msv_wire_v1_wire_proto_rawDesc = "" +
 	"mlsMessage\"\"\n" +
 	"\x03Ack\x12\x1b\n" +
 	"\tinbox_seq\x18\x01 \x01(\x04R\binboxSeq\"\x04\n" +
-	"\x02Ok\"r\n" +
+	"\x02Ok\"\x98\x01\n" +
 	"\x05Error\x12*\n" +
 	"\x04code\x18\x01 \x01(\x0e2\x16.msv.wire.v1.ErrorCodeR\x04code\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12#\n" +
-	"\rcurrent_epoch\x18\x03 \x01(\x04R\fcurrentEpoch*p\n" +
+	"\rcurrent_epoch\x18\x03 \x01(\x04R\fcurrentEpoch\x12$\n" +
+	"\x0eretry_after_ms\x18\x04 \x01(\rR\fretryAfterMs\"a\n" +
+	"\vSetPresence\x120\n" +
+	"\x05state\x18\x01 \x01(\x0e2\x1a.msv.wire.v1.PresenceStateR\x05state\x12\x17\n" +
+	"\x04busy\x18\x02 \x01(\bH\x00R\x04busy\x88\x01\x01B\a\n" +
+	"\x05_busy\"\x8c\x01\n" +
+	"\x0eDevicePresence\x12\x1b\n" +
+	"\tdevice_id\x18\x01 \x01(\fR\bdeviceId\x12+\n" +
+	"\x04kind\x18\x02 \x01(\x0e2\x17.msv.wire.v1.DeviceKindR\x04kind\x120\n" +
+	"\x05state\x18\x03 \x01(\x0e2\x1a.msv.wire.v1.PresenceStateR\x05state\"z\n" +
+	"\x0ePresenceUpdate\x12\x1d\n" +
+	"\n" +
+	"account_id\x18\x01 \x01(\fR\taccountId\x125\n" +
+	"\adevices\x18\x02 \x03(\v2\x1b.msv.wire.v1.DevicePresenceR\adevices\x12\x12\n" +
+	"\x04busy\x18\x03 \x01(\bR\x04busy\":\n" +
+	"\n" +
+	"PutProfile\x12\x18\n" +
+	"\aversion\x18\x01 \x01(\x04R\aversion\x12\x12\n" +
+	"\x04blob\x18\x02 \x01(\fR\x04blob\".\n" +
+	"\vGetProfiles\x12\x1f\n" +
+	"\vaccount_ids\x18\x01 \x03(\fR\n" +
+	"accountIds\"V\n" +
+	"\aProfile\x12\x1d\n" +
+	"\n" +
+	"account_id\x18\x01 \x01(\fR\taccountId\x12\x18\n" +
+	"\aversion\x18\x02 \x01(\x04R\aversion\x12\x12\n" +
+	"\x04blob\x18\x03 \x01(\fR\x04blob\"<\n" +
+	"\bProfiles\x120\n" +
+	"\bprofiles\x18\x01 \x03(\v2\x14.msv.wire.v1.ProfileR\bprofiles\"I\n" +
+	"\x0eProfileChanged\x12\x1d\n" +
+	"\n" +
+	"account_id\x18\x01 \x01(\fR\taccountId\x12\x18\n" +
+	"\aversion\x18\x02 \x01(\x04R\aversion\"\x0e\n" +
+	"\fCreateInvite\"@\n" +
+	"\x06Invite\x12\x12\n" +
+	"\x04code\x18\x01 \x01(\tR\x04code\x12\"\n" +
+	"\rexpires_at_ms\x18\x02 \x01(\x03R\vexpiresAtMs\"\"\n" +
+	"\fRedeemInvite\x12\x12\n" +
+	"\x04code\x18\x01 \x01(\tR\x04code\"\f\n" +
+	"\n" +
+	"GetAccount\"z\n" +
+	"\vAccountInfo\x12\x1d\n" +
+	"\n" +
+	"account_id\x18\x01 \x01(\fR\taccountId\x12\x14\n" +
+	"\x05email\x18\x02 \x01(\tR\x05email\x12\"\n" +
+	"\fdiscoverable\x18\x03 \x01(\bR\fdiscoverable\x12\x12\n" +
+	"\x04busy\x18\x04 \x01(\bR\x04busy\"5\n" +
+	"\x0fSetDiscoverable\x12\"\n" +
+	"\fdiscoverable\x18\x01 \x01(\bR\fdiscoverable\"F\n" +
+	"\vChangeEmail\x12\x1b\n" +
+	"\tnew_email\x18\x01 \x01(\tR\bnewEmail\x12\x1a\n" +
+	"\bpassword\x18\x02 \x01(\tR\bpassword\"b\n" +
+	"\tDelivered\x12\x19\n" +
+	"\bgroup_id\x18\x01 \x01(\fR\agroupId\x12\x1b\n" +
+	"\tgroup_seq\x18\x02 \x01(\x04R\bgroupSeq\x12\x1d\n" +
+	"\n" +
+	"account_id\x18\x03 \x01(\fR\taccountId*p\n" +
 	"\x0eChannelBinding\x12\x1f\n" +
 	"\x1bCHANNEL_BINDING_UNSPECIFIED\x10\x00\x12 \n" +
 	"\x1cCHANNEL_BINDING_TLS_EXPORTER\x10\x01\x12\x1b\n" +
@@ -3580,7 +4786,11 @@ const file_msv_wire_v1_wire_proto_rawDesc = "" +
 	"\x18ERROR_CODE_QUEUE_EXPIRED\x10\t\x12\x1a\n" +
 	"\x16ERROR_CODE_UNSUPPORTED\x10\n" +
 	"\x12\x17\n" +
-	"\x13ERROR_CODE_INTERNAL\x10\vB>Z<github.com/djranm/m-s-ven-messenger/server/gen/wirepb;wirepbb\x06proto3"
+	"\x13ERROR_CODE_INTERNAL\x10\v*c\n" +
+	"\rPresenceState\x12\x1e\n" +
+	"\x1aPRESENCE_STATE_UNSPECIFIED\x10\x00\x12\x19\n" +
+	"\x15PRESENCE_STATE_ACTIVE\x10\x01\x12\x17\n" +
+	"\x13PRESENCE_STATE_IDLE\x10\x02B>Z<github.com/djranm/m-s-ven-messenger/server/gen/wirepb;wirepbb\x06proto3"
 
 var (
 	file_msv_wire_v1_wire_proto_rawDescOnce sync.Once
@@ -3594,116 +4804,152 @@ func file_msv_wire_v1_wire_proto_rawDescGZIP() []byte {
 	return file_msv_wire_v1_wire_proto_rawDescData
 }
 
-var file_msv_wire_v1_wire_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
-var file_msv_wire_v1_wire_proto_msgTypes = make([]protoimpl.MessageInfo, 44)
+var file_msv_wire_v1_wire_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
+var file_msv_wire_v1_wire_proto_msgTypes = make([]protoimpl.MessageInfo, 60)
 var file_msv_wire_v1_wire_proto_goTypes = []any{
 	(ChannelBinding)(0),         // 0: msv.wire.v1.ChannelBinding
 	(DeviceKind)(0),             // 1: msv.wire.v1.DeviceKind
 	(ContactState)(0),           // 2: msv.wire.v1.ContactState
 	(MessageKind)(0),            // 3: msv.wire.v1.MessageKind
 	(ErrorCode)(0),              // 4: msv.wire.v1.ErrorCode
-	(*Frame)(nil),               // 5: msv.wire.v1.Frame
-	(*ClientHello)(nil),         // 6: msv.wire.v1.ClientHello
-	(*ServerHello)(nil),         // 7: msv.wire.v1.ServerHello
-	(*Limits)(nil),              // 8: msv.wire.v1.Limits
-	(*Authenticate)(nil),        // 9: msv.wire.v1.Authenticate
-	(*Authenticated)(nil),       // 10: msv.wire.v1.Authenticated
-	(*DeviceCert)(nil),          // 11: msv.wire.v1.DeviceCert
-	(*DeviceCertTBS)(nil),       // 12: msv.wire.v1.DeviceCertTBS
-	(*RegisterAccount)(nil),     // 13: msv.wire.v1.RegisterAccount
-	(*Registered)(nil),          // 14: msv.wire.v1.Registered
-	(*RegisterDevice)(nil),      // 15: msv.wire.v1.RegisterDevice
-	(*ListDevices)(nil),         // 16: msv.wire.v1.ListDevices
-	(*Devices)(nil),             // 17: msv.wire.v1.Devices
-	(*DeviceInfo)(nil),          // 18: msv.wire.v1.DeviceInfo
-	(*RevokeDevice)(nil),        // 19: msv.wire.v1.RevokeDevice
-	(*DeviceRevocationTBS)(nil), // 20: msv.wire.v1.DeviceRevocationTBS
-	(*Contact)(nil),             // 21: msv.wire.v1.Contact
-	(*RequestContact)(nil),      // 22: msv.wire.v1.RequestContact
-	(*RespondContact)(nil),      // 23: msv.wire.v1.RespondContact
-	(*RemoveContact)(nil),       // 24: msv.wire.v1.RemoveContact
-	(*BlockAccount)(nil),        // 25: msv.wire.v1.BlockAccount
-	(*UnblockAccount)(nil),      // 26: msv.wire.v1.UnblockAccount
-	(*ListContacts)(nil),        // 27: msv.wire.v1.ListContacts
-	(*Contacts)(nil),            // 28: msv.wire.v1.Contacts
-	(*ContactUpdate)(nil),       // 29: msv.wire.v1.ContactUpdate
-	(*LinkOpen)(nil),            // 30: msv.wire.v1.LinkOpen
-	(*LinkOpened)(nil),          // 31: msv.wire.v1.LinkOpened
-	(*LinkPost)(nil),            // 32: msv.wire.v1.LinkPost
-	(*LinkPosted)(nil),          // 33: msv.wire.v1.LinkPosted
-	(*LinkReceive)(nil),         // 34: msv.wire.v1.LinkReceive
-	(*LinkMessages)(nil),        // 35: msv.wire.v1.LinkMessages
-	(*LinkMessage)(nil),         // 36: msv.wire.v1.LinkMessage
-	(*UploadKeyPackages)(nil),   // 37: msv.wire.v1.UploadKeyPackages
-	(*ClaimKeyPackages)(nil),    // 38: msv.wire.v1.ClaimKeyPackages
-	(*ClaimedKeyPackages)(nil),  // 39: msv.wire.v1.ClaimedKeyPackages
-	(*DeviceKeyPackage)(nil),    // 40: msv.wire.v1.DeviceKeyPackage
-	(*CreateGroup)(nil),         // 41: msv.wire.v1.CreateGroup
-	(*Routing)(nil),             // 42: msv.wire.v1.Routing
-	(*Submit)(nil),              // 43: msv.wire.v1.Submit
-	(*Accepted)(nil),            // 44: msv.wire.v1.Accepted
-	(*Delivery)(nil),            // 45: msv.wire.v1.Delivery
-	(*Ack)(nil),                 // 46: msv.wire.v1.Ack
-	(*Ok)(nil),                  // 47: msv.wire.v1.Ok
-	(*Error)(nil),               // 48: msv.wire.v1.Error
+	(PresenceState)(0),          // 5: msv.wire.v1.PresenceState
+	(*Frame)(nil),               // 6: msv.wire.v1.Frame
+	(*ClientHello)(nil),         // 7: msv.wire.v1.ClientHello
+	(*ServerHello)(nil),         // 8: msv.wire.v1.ServerHello
+	(*Limits)(nil),              // 9: msv.wire.v1.Limits
+	(*Authenticate)(nil),        // 10: msv.wire.v1.Authenticate
+	(*Authenticated)(nil),       // 11: msv.wire.v1.Authenticated
+	(*DeviceCert)(nil),          // 12: msv.wire.v1.DeviceCert
+	(*DeviceCertTBS)(nil),       // 13: msv.wire.v1.DeviceCertTBS
+	(*RegisterAccount)(nil),     // 14: msv.wire.v1.RegisterAccount
+	(*Registered)(nil),          // 15: msv.wire.v1.Registered
+	(*RegisterDevice)(nil),      // 16: msv.wire.v1.RegisterDevice
+	(*ListDevices)(nil),         // 17: msv.wire.v1.ListDevices
+	(*Devices)(nil),             // 18: msv.wire.v1.Devices
+	(*DeviceInfo)(nil),          // 19: msv.wire.v1.DeviceInfo
+	(*RevokeDevice)(nil),        // 20: msv.wire.v1.RevokeDevice
+	(*DeviceRevocationTBS)(nil), // 21: msv.wire.v1.DeviceRevocationTBS
+	(*Contact)(nil),             // 22: msv.wire.v1.Contact
+	(*RequestContact)(nil),      // 23: msv.wire.v1.RequestContact
+	(*RespondContact)(nil),      // 24: msv.wire.v1.RespondContact
+	(*RemoveContact)(nil),       // 25: msv.wire.v1.RemoveContact
+	(*BlockAccount)(nil),        // 26: msv.wire.v1.BlockAccount
+	(*UnblockAccount)(nil),      // 27: msv.wire.v1.UnblockAccount
+	(*ListContacts)(nil),        // 28: msv.wire.v1.ListContacts
+	(*Contacts)(nil),            // 29: msv.wire.v1.Contacts
+	(*ContactUpdate)(nil),       // 30: msv.wire.v1.ContactUpdate
+	(*LinkOpen)(nil),            // 31: msv.wire.v1.LinkOpen
+	(*LinkOpened)(nil),          // 32: msv.wire.v1.LinkOpened
+	(*LinkPost)(nil),            // 33: msv.wire.v1.LinkPost
+	(*LinkPosted)(nil),          // 34: msv.wire.v1.LinkPosted
+	(*LinkReceive)(nil),         // 35: msv.wire.v1.LinkReceive
+	(*LinkMessages)(nil),        // 36: msv.wire.v1.LinkMessages
+	(*LinkMessage)(nil),         // 37: msv.wire.v1.LinkMessage
+	(*UploadKeyPackages)(nil),   // 38: msv.wire.v1.UploadKeyPackages
+	(*ClaimKeyPackages)(nil),    // 39: msv.wire.v1.ClaimKeyPackages
+	(*ClaimedKeyPackages)(nil),  // 40: msv.wire.v1.ClaimedKeyPackages
+	(*DeviceKeyPackage)(nil),    // 41: msv.wire.v1.DeviceKeyPackage
+	(*CreateGroup)(nil),         // 42: msv.wire.v1.CreateGroup
+	(*Routing)(nil),             // 43: msv.wire.v1.Routing
+	(*Submit)(nil),              // 44: msv.wire.v1.Submit
+	(*Accepted)(nil),            // 45: msv.wire.v1.Accepted
+	(*Delivery)(nil),            // 46: msv.wire.v1.Delivery
+	(*Ack)(nil),                 // 47: msv.wire.v1.Ack
+	(*Ok)(nil),                  // 48: msv.wire.v1.Ok
+	(*Error)(nil),               // 49: msv.wire.v1.Error
+	(*SetPresence)(nil),         // 50: msv.wire.v1.SetPresence
+	(*DevicePresence)(nil),      // 51: msv.wire.v1.DevicePresence
+	(*PresenceUpdate)(nil),      // 52: msv.wire.v1.PresenceUpdate
+	(*PutProfile)(nil),          // 53: msv.wire.v1.PutProfile
+	(*GetProfiles)(nil),         // 54: msv.wire.v1.GetProfiles
+	(*Profile)(nil),             // 55: msv.wire.v1.Profile
+	(*Profiles)(nil),            // 56: msv.wire.v1.Profiles
+	(*ProfileChanged)(nil),      // 57: msv.wire.v1.ProfileChanged
+	(*CreateInvite)(nil),        // 58: msv.wire.v1.CreateInvite
+	(*Invite)(nil),              // 59: msv.wire.v1.Invite
+	(*RedeemInvite)(nil),        // 60: msv.wire.v1.RedeemInvite
+	(*GetAccount)(nil),          // 61: msv.wire.v1.GetAccount
+	(*AccountInfo)(nil),         // 62: msv.wire.v1.AccountInfo
+	(*SetDiscoverable)(nil),     // 63: msv.wire.v1.SetDiscoverable
+	(*ChangeEmail)(nil),         // 64: msv.wire.v1.ChangeEmail
+	(*Delivered)(nil),           // 65: msv.wire.v1.Delivered
 }
 var file_msv_wire_v1_wire_proto_depIdxs = []int32{
-	6,  // 0: msv.wire.v1.Frame.client_hello:type_name -> msv.wire.v1.ClientHello
-	7,  // 1: msv.wire.v1.Frame.server_hello:type_name -> msv.wire.v1.ServerHello
-	9,  // 2: msv.wire.v1.Frame.authenticate:type_name -> msv.wire.v1.Authenticate
-	10, // 3: msv.wire.v1.Frame.authenticated:type_name -> msv.wire.v1.Authenticated
-	13, // 4: msv.wire.v1.Frame.register_account:type_name -> msv.wire.v1.RegisterAccount
-	14, // 5: msv.wire.v1.Frame.registered:type_name -> msv.wire.v1.Registered
-	15, // 6: msv.wire.v1.Frame.register_device:type_name -> msv.wire.v1.RegisterDevice
-	37, // 7: msv.wire.v1.Frame.upload_key_packages:type_name -> msv.wire.v1.UploadKeyPackages
-	38, // 8: msv.wire.v1.Frame.claim_key_packages:type_name -> msv.wire.v1.ClaimKeyPackages
-	39, // 9: msv.wire.v1.Frame.claimed_key_packages:type_name -> msv.wire.v1.ClaimedKeyPackages
-	41, // 10: msv.wire.v1.Frame.create_group:type_name -> msv.wire.v1.CreateGroup
-	43, // 11: msv.wire.v1.Frame.submit:type_name -> msv.wire.v1.Submit
-	44, // 12: msv.wire.v1.Frame.accepted:type_name -> msv.wire.v1.Accepted
-	45, // 13: msv.wire.v1.Frame.delivery:type_name -> msv.wire.v1.Delivery
-	46, // 14: msv.wire.v1.Frame.ack:type_name -> msv.wire.v1.Ack
-	22, // 15: msv.wire.v1.Frame.request_contact:type_name -> msv.wire.v1.RequestContact
-	23, // 16: msv.wire.v1.Frame.respond_contact:type_name -> msv.wire.v1.RespondContact
-	24, // 17: msv.wire.v1.Frame.remove_contact:type_name -> msv.wire.v1.RemoveContact
-	25, // 18: msv.wire.v1.Frame.block_account:type_name -> msv.wire.v1.BlockAccount
-	26, // 19: msv.wire.v1.Frame.unblock_account:type_name -> msv.wire.v1.UnblockAccount
-	27, // 20: msv.wire.v1.Frame.list_contacts:type_name -> msv.wire.v1.ListContacts
-	28, // 21: msv.wire.v1.Frame.contacts:type_name -> msv.wire.v1.Contacts
-	16, // 22: msv.wire.v1.Frame.list_devices:type_name -> msv.wire.v1.ListDevices
-	17, // 23: msv.wire.v1.Frame.devices:type_name -> msv.wire.v1.Devices
-	19, // 24: msv.wire.v1.Frame.revoke_device:type_name -> msv.wire.v1.RevokeDevice
-	30, // 25: msv.wire.v1.Frame.link_open:type_name -> msv.wire.v1.LinkOpen
-	31, // 26: msv.wire.v1.Frame.link_opened:type_name -> msv.wire.v1.LinkOpened
-	32, // 27: msv.wire.v1.Frame.link_post:type_name -> msv.wire.v1.LinkPost
-	33, // 28: msv.wire.v1.Frame.link_posted:type_name -> msv.wire.v1.LinkPosted
-	34, // 29: msv.wire.v1.Frame.link_receive:type_name -> msv.wire.v1.LinkReceive
-	35, // 30: msv.wire.v1.Frame.link_messages:type_name -> msv.wire.v1.LinkMessages
-	29, // 31: msv.wire.v1.Frame.contact_update:type_name -> msv.wire.v1.ContactUpdate
-	47, // 32: msv.wire.v1.Frame.ok:type_name -> msv.wire.v1.Ok
-	48, // 33: msv.wire.v1.Frame.error:type_name -> msv.wire.v1.Error
-	0,  // 34: msv.wire.v1.ServerHello.channel_binding:type_name -> msv.wire.v1.ChannelBinding
-	8,  // 35: msv.wire.v1.ServerHello.limits:type_name -> msv.wire.v1.Limits
-	1,  // 36: msv.wire.v1.DeviceCertTBS.kind:type_name -> msv.wire.v1.DeviceKind
-	11, // 37: msv.wire.v1.RegisterAccount.device_cert:type_name -> msv.wire.v1.DeviceCert
-	11, // 38: msv.wire.v1.RegisterDevice.device_cert:type_name -> msv.wire.v1.DeviceCert
-	18, // 39: msv.wire.v1.Devices.devices:type_name -> msv.wire.v1.DeviceInfo
-	11, // 40: msv.wire.v1.DeviceInfo.device_cert:type_name -> msv.wire.v1.DeviceCert
-	2,  // 41: msv.wire.v1.Contact.state:type_name -> msv.wire.v1.ContactState
-	21, // 42: msv.wire.v1.Contacts.contacts:type_name -> msv.wire.v1.Contact
-	21, // 43: msv.wire.v1.ContactUpdate.contact:type_name -> msv.wire.v1.Contact
-	36, // 44: msv.wire.v1.LinkMessages.messages:type_name -> msv.wire.v1.LinkMessage
-	40, // 45: msv.wire.v1.ClaimedKeyPackages.devices:type_name -> msv.wire.v1.DeviceKeyPackage
-	11, // 46: msv.wire.v1.DeviceKeyPackage.device_cert:type_name -> msv.wire.v1.DeviceCert
-	3,  // 47: msv.wire.v1.Submit.kind:type_name -> msv.wire.v1.MessageKind
-	42, // 48: msv.wire.v1.Submit.routing:type_name -> msv.wire.v1.Routing
-	3,  // 49: msv.wire.v1.Delivery.kind:type_name -> msv.wire.v1.MessageKind
-	4,  // 50: msv.wire.v1.Error.code:type_name -> msv.wire.v1.ErrorCode
-	51, // [51:51] is the sub-list for method output_type
-	51, // [51:51] is the sub-list for method input_type
-	51, // [51:51] is the sub-list for extension type_name
-	51, // [51:51] is the sub-list for extension extendee
-	0,  // [0:51] is the sub-list for field type_name
+	7,  // 0: msv.wire.v1.Frame.client_hello:type_name -> msv.wire.v1.ClientHello
+	8,  // 1: msv.wire.v1.Frame.server_hello:type_name -> msv.wire.v1.ServerHello
+	10, // 2: msv.wire.v1.Frame.authenticate:type_name -> msv.wire.v1.Authenticate
+	11, // 3: msv.wire.v1.Frame.authenticated:type_name -> msv.wire.v1.Authenticated
+	14, // 4: msv.wire.v1.Frame.register_account:type_name -> msv.wire.v1.RegisterAccount
+	15, // 5: msv.wire.v1.Frame.registered:type_name -> msv.wire.v1.Registered
+	16, // 6: msv.wire.v1.Frame.register_device:type_name -> msv.wire.v1.RegisterDevice
+	38, // 7: msv.wire.v1.Frame.upload_key_packages:type_name -> msv.wire.v1.UploadKeyPackages
+	39, // 8: msv.wire.v1.Frame.claim_key_packages:type_name -> msv.wire.v1.ClaimKeyPackages
+	40, // 9: msv.wire.v1.Frame.claimed_key_packages:type_name -> msv.wire.v1.ClaimedKeyPackages
+	42, // 10: msv.wire.v1.Frame.create_group:type_name -> msv.wire.v1.CreateGroup
+	44, // 11: msv.wire.v1.Frame.submit:type_name -> msv.wire.v1.Submit
+	45, // 12: msv.wire.v1.Frame.accepted:type_name -> msv.wire.v1.Accepted
+	46, // 13: msv.wire.v1.Frame.delivery:type_name -> msv.wire.v1.Delivery
+	47, // 14: msv.wire.v1.Frame.ack:type_name -> msv.wire.v1.Ack
+	23, // 15: msv.wire.v1.Frame.request_contact:type_name -> msv.wire.v1.RequestContact
+	24, // 16: msv.wire.v1.Frame.respond_contact:type_name -> msv.wire.v1.RespondContact
+	25, // 17: msv.wire.v1.Frame.remove_contact:type_name -> msv.wire.v1.RemoveContact
+	26, // 18: msv.wire.v1.Frame.block_account:type_name -> msv.wire.v1.BlockAccount
+	27, // 19: msv.wire.v1.Frame.unblock_account:type_name -> msv.wire.v1.UnblockAccount
+	28, // 20: msv.wire.v1.Frame.list_contacts:type_name -> msv.wire.v1.ListContacts
+	29, // 21: msv.wire.v1.Frame.contacts:type_name -> msv.wire.v1.Contacts
+	17, // 22: msv.wire.v1.Frame.list_devices:type_name -> msv.wire.v1.ListDevices
+	18, // 23: msv.wire.v1.Frame.devices:type_name -> msv.wire.v1.Devices
+	20, // 24: msv.wire.v1.Frame.revoke_device:type_name -> msv.wire.v1.RevokeDevice
+	31, // 25: msv.wire.v1.Frame.link_open:type_name -> msv.wire.v1.LinkOpen
+	32, // 26: msv.wire.v1.Frame.link_opened:type_name -> msv.wire.v1.LinkOpened
+	33, // 27: msv.wire.v1.Frame.link_post:type_name -> msv.wire.v1.LinkPost
+	34, // 28: msv.wire.v1.Frame.link_posted:type_name -> msv.wire.v1.LinkPosted
+	35, // 29: msv.wire.v1.Frame.link_receive:type_name -> msv.wire.v1.LinkReceive
+	36, // 30: msv.wire.v1.Frame.link_messages:type_name -> msv.wire.v1.LinkMessages
+	30, // 31: msv.wire.v1.Frame.contact_update:type_name -> msv.wire.v1.ContactUpdate
+	52, // 32: msv.wire.v1.Frame.presence_update:type_name -> msv.wire.v1.PresenceUpdate
+	57, // 33: msv.wire.v1.Frame.profile_changed:type_name -> msv.wire.v1.ProfileChanged
+	65, // 34: msv.wire.v1.Frame.delivered:type_name -> msv.wire.v1.Delivered
+	50, // 35: msv.wire.v1.Frame.set_presence:type_name -> msv.wire.v1.SetPresence
+	53, // 36: msv.wire.v1.Frame.put_profile:type_name -> msv.wire.v1.PutProfile
+	54, // 37: msv.wire.v1.Frame.get_profiles:type_name -> msv.wire.v1.GetProfiles
+	56, // 38: msv.wire.v1.Frame.profiles:type_name -> msv.wire.v1.Profiles
+	58, // 39: msv.wire.v1.Frame.create_invite:type_name -> msv.wire.v1.CreateInvite
+	59, // 40: msv.wire.v1.Frame.invite:type_name -> msv.wire.v1.Invite
+	60, // 41: msv.wire.v1.Frame.redeem_invite:type_name -> msv.wire.v1.RedeemInvite
+	61, // 42: msv.wire.v1.Frame.get_account:type_name -> msv.wire.v1.GetAccount
+	62, // 43: msv.wire.v1.Frame.account_info:type_name -> msv.wire.v1.AccountInfo
+	63, // 44: msv.wire.v1.Frame.set_discoverable:type_name -> msv.wire.v1.SetDiscoverable
+	64, // 45: msv.wire.v1.Frame.change_email:type_name -> msv.wire.v1.ChangeEmail
+	48, // 46: msv.wire.v1.Frame.ok:type_name -> msv.wire.v1.Ok
+	49, // 47: msv.wire.v1.Frame.error:type_name -> msv.wire.v1.Error
+	0,  // 48: msv.wire.v1.ServerHello.channel_binding:type_name -> msv.wire.v1.ChannelBinding
+	9,  // 49: msv.wire.v1.ServerHello.limits:type_name -> msv.wire.v1.Limits
+	1,  // 50: msv.wire.v1.DeviceCertTBS.kind:type_name -> msv.wire.v1.DeviceKind
+	12, // 51: msv.wire.v1.RegisterAccount.device_cert:type_name -> msv.wire.v1.DeviceCert
+	12, // 52: msv.wire.v1.RegisterDevice.device_cert:type_name -> msv.wire.v1.DeviceCert
+	19, // 53: msv.wire.v1.Devices.devices:type_name -> msv.wire.v1.DeviceInfo
+	12, // 54: msv.wire.v1.DeviceInfo.device_cert:type_name -> msv.wire.v1.DeviceCert
+	2,  // 55: msv.wire.v1.Contact.state:type_name -> msv.wire.v1.ContactState
+	22, // 56: msv.wire.v1.Contacts.contacts:type_name -> msv.wire.v1.Contact
+	22, // 57: msv.wire.v1.ContactUpdate.contact:type_name -> msv.wire.v1.Contact
+	37, // 58: msv.wire.v1.LinkMessages.messages:type_name -> msv.wire.v1.LinkMessage
+	41, // 59: msv.wire.v1.ClaimedKeyPackages.devices:type_name -> msv.wire.v1.DeviceKeyPackage
+	12, // 60: msv.wire.v1.DeviceKeyPackage.device_cert:type_name -> msv.wire.v1.DeviceCert
+	3,  // 61: msv.wire.v1.Submit.kind:type_name -> msv.wire.v1.MessageKind
+	43, // 62: msv.wire.v1.Submit.routing:type_name -> msv.wire.v1.Routing
+	3,  // 63: msv.wire.v1.Delivery.kind:type_name -> msv.wire.v1.MessageKind
+	4,  // 64: msv.wire.v1.Error.code:type_name -> msv.wire.v1.ErrorCode
+	5,  // 65: msv.wire.v1.SetPresence.state:type_name -> msv.wire.v1.PresenceState
+	1,  // 66: msv.wire.v1.DevicePresence.kind:type_name -> msv.wire.v1.DeviceKind
+	5,  // 67: msv.wire.v1.DevicePresence.state:type_name -> msv.wire.v1.PresenceState
+	51, // 68: msv.wire.v1.PresenceUpdate.devices:type_name -> msv.wire.v1.DevicePresence
+	55, // 69: msv.wire.v1.Profiles.profiles:type_name -> msv.wire.v1.Profile
+	70, // [70:70] is the sub-list for method output_type
+	70, // [70:70] is the sub-list for method input_type
+	70, // [70:70] is the sub-list for extension type_name
+	70, // [70:70] is the sub-list for extension extendee
+	0,  // [0:70] is the sub-list for field type_name
 }
 
 func init() { file_msv_wire_v1_wire_proto_init() }
@@ -3744,16 +4990,31 @@ func file_msv_wire_v1_wire_proto_init() {
 		(*Frame_LinkReceive)(nil),
 		(*Frame_LinkMessages)(nil),
 		(*Frame_ContactUpdate)(nil),
+		(*Frame_PresenceUpdate)(nil),
+		(*Frame_ProfileChanged)(nil),
+		(*Frame_Delivered)(nil),
+		(*Frame_SetPresence)(nil),
+		(*Frame_PutProfile)(nil),
+		(*Frame_GetProfiles)(nil),
+		(*Frame_Profiles_)(nil),
+		(*Frame_CreateInvite)(nil),
+		(*Frame_Invite)(nil),
+		(*Frame_RedeemInvite)(nil),
+		(*Frame_GetAccount)(nil),
+		(*Frame_AccountInfo)(nil),
+		(*Frame_SetDiscoverable)(nil),
+		(*Frame_ChangeEmail)(nil),
 		(*Frame_Ok)(nil),
 		(*Frame_Error)(nil),
 	}
+	file_msv_wire_v1_wire_proto_msgTypes[44].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_msv_wire_v1_wire_proto_rawDesc), len(file_msv_wire_v1_wire_proto_rawDesc)),
-			NumEnums:      5,
-			NumMessages:   44,
+			NumEnums:      6,
+			NumMessages:   60,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

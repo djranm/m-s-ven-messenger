@@ -62,6 +62,28 @@ message Frame {
 
     // Server-pushed events (request_id 0) other than Delivery.
     ContactUpdate contact_update = 80;
+    PresenceUpdate presence_update = 81;
+    ProfileChanged profile_changed = 82;
+    Delivered delivered = 83;
+
+    // Presence (M1).
+    SetPresence set_presence = 100;
+
+    // Encrypted profiles (M1).
+    PutProfile put_profile = 101;
+    GetProfiles get_profiles = 102;
+    Profiles profiles = 103;
+
+    // Invite links (M1): register + befriend, or befriend an existing account.
+    CreateInvite create_invite = 104;
+    Invite invite = 105;
+    RedeemInvite redeem_invite = 106;
+
+    // Account settings (M1, M3).
+    GetAccount get_account = 107;
+    AccountInfo account_info = 108;
+    SetDiscoverable set_discoverable = 109;
+    ChangeEmail change_email = 110;
 
     // Generic responses.
     Ok ok = 90;
@@ -100,7 +122,10 @@ message ServerHello {
 }
 
 message Limits {
-  uint32 max_frame_bytes = 1;
+  uint32 max_frame_bytes = 1;     // whole WebSocket message
+  uint32 max_application_bytes = 6; // Submit.mls_message for APPLICATION/EPHEMERAL
+  uint32 max_handshake_bytes = 7;   // Submit.mls_message + welcome for COMMIT
+  uint32 max_profile_bytes = 8;
   uint32 max_devices_per_account = 2;
   uint32 max_group_devices = 3;
   uint32 max_key_packages = 4;
@@ -375,4 +400,113 @@ message Error {
   ErrorCode code = 1;
   string message = 2;
   uint64 current_epoch = 3;        // set with EPOCH_CONFLICT
+  uint32 retry_after_ms = 4;       // set with RATE_LIMITED
+}
+
+// ---------------------------------------------------------------------------
+// Presence (ARCHITECTURE §5.5). Each device reports its own state; a device with
+// no live connection is offline. The lease is the connection itself (pings).
+
+enum PresenceState {
+  PRESENCE_STATE_UNSPECIFIED = 0;
+  PRESENCE_STATE_ACTIVE = 1;
+  PRESENCE_STATE_IDLE = 2;
+}
+
+// state applies to the calling device; busy (if set) to the whole account and
+// persists across reconnects.
+message SetPresence {
+  PresenceState state = 1;
+  optional bool busy = 2;
+}
+
+message DevicePresence {
+  bytes device_id = 1;
+  DeviceKind kind = 2;
+  PresenceState state = 3;
+}
+
+// Pushed to accepted contacts' connected devices (and the account's own devices).
+// An empty device list means offline. After authentication the server sends one
+// for every accepted contact.
+message PresenceUpdate {
+  bytes account_id = 1;
+  repeated DevicePresence devices = 2;
+  bool busy = 3;
+}
+
+// ---------------------------------------------------------------------------
+// Profiles: ciphertext under the account's profile key (content.proto ProfileData).
+// Readable by the account itself and its accepted, unblocked contacts.
+
+message PutProfile {
+  uint64 version = 1;              // must be greater than the stored version
+  bytes blob = 2;
+}
+
+message GetProfiles {
+  repeated bytes account_ids = 1;
+}
+
+message Profile {
+  bytes account_id = 1;
+  uint64 version = 2;
+  bytes blob = 3;
+}
+
+message Profiles {
+  repeated Profile profiles = 1;   // omits accounts without a profile or access
+}
+
+message ProfileChanged {
+  bytes account_id = 1;
+  uint64 version = 2;
+}
+
+// ---------------------------------------------------------------------------
+// Invites. A code created by a user works once, either to register (the new
+// account and the inviter become accepted contacts) or for an existing account
+// to befriend the inviter (RedeemInvite).
+
+message CreateInvite {}
+
+message Invite {
+  string code = 1;
+  int64 expires_at_ms = 2;
+}
+
+message RedeemInvite {
+  string code = 1;
+}
+
+// ---------------------------------------------------------------------------
+// Account settings.
+
+message GetAccount {}
+
+message AccountInfo {
+  bytes account_id = 1;
+  string email = 2;
+  bool discoverable = 3;
+  bool busy = 4;
+}
+
+message SetDiscoverable {
+  bool discoverable = 1;
+}
+
+// Email change keeps the account ID; contacts get a ContactUpdate with the new email.
+message ChangeEmail {
+  string new_email = 1;
+  string password = 2;
+}
+
+// ---------------------------------------------------------------------------
+// Server-relayed delivery state (F054): a device of account_id acked this
+// application message. Best effort; read receipts are E2EE (content.proto).
+
+message Delivered {
+  bytes group_id = 1;
+  uint64 group_seq = 2;
+  bytes account_id = 3;
 }
