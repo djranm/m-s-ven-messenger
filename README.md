@@ -1,0 +1,77 @@
+# m-s-ven messenger
+
+A friends-and-family instant messenger with the feel of MSN/AIM (buddy list,
+"Sam is active on desktop", personal and away messages, nudges, classic sounds) on a
+modern core:
+
+- **Everything end-to-end encrypted, post-quantum.** MLS (RFC 9420) with a hybrid
+  ML-KEM-768 + X25519 / ML-DSA ciphersuite for every chat, PQ-only TLS, and ML-DSA
+  device authentication bound to the TLS session.
+- **Self-hosted.** One static Go binary with SQLite. Servers don't federate.
+- **Every device is equal.** Android and Windows/macOS/Linux. No "primary phone".
+  Devices are linked by QR code; encrypted backups use a user-held recovery key.
+- **No Google dependency.** UnifiedPush is built in.
+
+> **Status: early development (M0).** The server core is implemented and tested.
+> The Rust client core and the Flutter app haven't been started. Nothing here is
+> usable by end users yet, and the protocol is unreviewed.
+
+## Repository layout
+
+| Path | What |
+|---|---|
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Design: decisions, crypto, linking, delivery, bots, calls, push, roadmap |
+| [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) | What's protected from whom, non-goals, security invariants |
+| [`instant_messaging_feature_catalog.xlsx`](instant_messaging_feature_catalog.xlsx) | 278 catalogued features with scope decisions, priority group and implementation sequence |
+| [`proto/`](proto/) | Protocol schemas: `wire/v1` (client↔server) and `content/v1` (inside E2EE) |
+| [`server/`](server/) | `msvd`, the Go server |
+| `core/` *(planned)* | `msv-core`, the Rust client core (OpenMLS, storage, sync), also used by `msv-botd` |
+| `app/` *(planned)* | Flutter app for Android and desktop |
+
+## Roadmap
+
+Work is grouped and sequenced. GitHub milestones and issues mirror the spreadsheet's
+**Group** and **Sequence** columns:
+
+| Group | Contents |
+|---|---|
+| M0 · Secure core | Protocol, PQ handshake, accounts, delivery, PQ MLS DMs, outbox, test harness |
+| M1 · Buddy list | Desktop app: contacts, presence, active alerts, status, nudges, typing, receipts, sounds, tray, tabs |
+| M2 · Devices & groups | Device linking/revocation, sync, group chats, roles, reactions, safety numbers |
+| M3 · Android, media & recovery | Android, built-in UnifiedPush, attachments, backups + recovery key, history transfer |
+| M4 · Bots | Bot accounts as E2EE members via `msv-botd` |
+| M5 · Calls | 1:1 audio and video calls, E2EE via SFrame keyed from MLS |
+| L1 / L2 | Next / eventually: group calls, edits, voice notes, search, shared objects, mini apps, bridges, … |
+
+## Server
+
+Requires Go 1.27.
+
+```sh
+cd server
+go test -race ./...        # unit + integration tests (fail on leaked goroutines)
+go build -o msvd ./cmd/msvd
+```
+
+Run it with a JSON config (see [`server/msvd.example.json`](server/msvd.example.json)):
+
+```sh
+./msvd serve  -config msvd.json   # TLS via Let's Encrypt (tls.acme_domains) or cert files
+./msvd invite -config msvd.json   # print a single-use registration invite code
+```
+
+Registration is invite-only. Clients connect to `wss://<host>/v1/stream`. Running
+behind a TLS-terminating reverse proxy (`"behind_proxy": true`) works, but it disables
+channel binding (see ARCHITECTURE §8.1). Prefer the built-in ACME.
+
+### Regenerating protocol code
+
+```sh
+go install google.golang.org/protobuf/cmd/protoc-gen-go@latest
+cd server && go generate ./gen     # needs protoc on PATH
+```
+
+## Licence
+
+[GNU AGPL-3.0](LICENSE). If you run a modified server for others, you must offer them
+its source. Set `source_url` in the config to point at it.
