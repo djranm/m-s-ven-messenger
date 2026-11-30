@@ -1,0 +1,378 @@
+// Client <-> server protocol. Everything in this file is visible to the server.
+// Content inside mls_message fields is opaque MLS ciphertext (see content.proto).
+//
+// Transport: each WebSocket binary message on wss://host/v1/stream is exactly one Frame.
+// Compatibility rules: never reuse field numbers; unknown fields must be preserved;
+// unknown oneof cases get Error{code: UNSUPPORTED}.
+syntax = "proto3";
+
+package msv.wire.v1;
+
+option go_package = "github.com/djranm/m-s-ven-messenger/server/gen/wirepb;wirepb";
+
+message Frame {
+  // Client-chosen for requests, echoed on the matching response. 0 on server-pushed events.
+  uint64 request_id = 1;
+
+  oneof body {
+    // Handshake (ARCHITECTURE §8.1).
+    ClientHello client_hello = 10;
+    ServerHello server_hello = 11;
+    Authenticate authenticate = 12;
+    Authenticated authenticated = 13;
+
+    // Unauthenticated operations.
+    RegisterAccount register_account = 20;
+    Registered registered = 21;
+    RegisterDevice register_device = 22;
+
+    // Key packages.
+    UploadKeyPackages upload_key_packages = 30;
+    ClaimKeyPackages claim_key_packages = 31;
+    ClaimedKeyPackages claimed_key_packages = 32;
+
+    // Groups and delivery.
+    CreateGroup create_group = 40;
+    Submit submit = 41;
+    Accepted accepted = 42;
+    Delivery delivery = 43;
+    Ack ack = 44;
+
+    // Contacts (authenticated).
+    RequestContact request_contact = 50;
+    RespondContact respond_contact = 51;
+    RemoveContact remove_contact = 52;
+    BlockAccount block_account = 53;
+    UnblockAccount unblock_account = 54;
+    ListContacts list_contacts = 55;
+    Contacts contacts = 56;
+
+    // Devices (authenticated).
+    ListDevices list_devices = 60;
+    Devices devices = 61;
+    RevokeDevice revoke_device = 62;
+
+    // Device linking mailbox (authenticated or not; ARCHITECTURE §4.3).
+    LinkOpen link_open = 70;
+    LinkOpened link_opened = 71;
+    LinkPost link_post = 72;
+    LinkPosted link_posted = 73;
+    LinkReceive link_receive = 74;
+    LinkMessages link_messages = 75;
+
+    // Server-pushed events (request_id 0) other than Delivery.
+    ContactUpdate contact_update = 80;
+
+    // Generic responses.
+    Ok ok = 90;
+    Error error = 99;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Handshake
+
+message ClientHello {
+  uint32 protocol_version = 1;
+  repeated string capabilities = 2;
+  string client_name = 3; // e.g. "msv-desktop/0.1.0"; informational only
+}
+
+enum ChannelBinding {
+  CHANNEL_BINDING_UNSPECIFIED = 0;
+  // Signatures cover TLS ExportKeyingMaterial("EXPORTER-msv-channel", nil, 32).
+  CHANNEL_BINDING_TLS_EXPORTER = 1;
+  // TLS terminated by a reverse proxy; signatures cover the nonce only. Degraded.
+  CHANNEL_BINDING_UNBOUND = 2;
+}
+
+message ServerHello {
+  uint32 protocol_version = 1;
+  bytes server_id = 2;            // UUID
+  bytes server_public_key = 3;    // ML-DSA-65, pinned by clients
+  bytes nonce = 4;                // 32 random bytes, single use
+  ChannelBinding channel_binding = 5;
+  // ML-DSA-65 over binding_material(channel_binding) || nonce, context "msv/server/v1".
+  bytes signature = 6;
+  repeated string capabilities = 7;
+  Limits limits = 8;
+  string source_url = 9;          // AGPL §13: where users can get the server's source
+}
+
+message Limits {
+  uint32 max_frame_bytes = 1;
+  uint32 max_devices_per_account = 2;
+  uint32 max_group_devices = 3;
+  uint32 max_key_packages = 4;
+  uint32 queue_ttl_seconds = 5;
+}
+
+message Authenticate {
+  bytes device_id = 1;            // UUID
+  // ML-DSA-44 by the device key over binding_material || nonce, context "msv/auth/v1".
+  bytes signature = 2;
+  uint64 resume_after = 3;        // last inbox_seq this device has durably processed
+}
+
+message Authenticated {
+  bytes account_id = 1;
+  bytes device_id = 2;
+}
+
+// ---------------------------------------------------------------------------
+// Identity
+
+enum DeviceKind {
+  DEVICE_KIND_UNSPECIFIED = 0;
+  DEVICE_KIND_DESKTOP = 1;
+  DEVICE_KIND_PHONE = 2;
+  DEVICE_KIND_BOT = 3;
+}
+
+// Signed by the account identity key (ML-DSA-65), context "msv/device-cert/v1".
+// The signature covers the exact `tbs` bytes, which are a serialized DeviceCertTBS.
+message DeviceCert {
+  bytes tbs = 1;
+  bytes signature = 2;
+}
+
+message DeviceCertTBS {
+  bytes account_id = 1;           // UUID
+  bytes device_id = 2;            // UUID
+  bytes device_public_key = 3;    // ML-DSA-44
+  DeviceKind kind = 4;
+  int64 created_at_ms = 5;
+}
+
+message RegisterAccount {
+  string invite_code = 1;
+  string email = 2;
+  string password = 3;            // sent over PQ TLS; hashed with Argon2id
+  bytes account_identity_key = 4; // ML-DSA-65 public key (AIK)
+  DeviceCert device_cert = 5;     // first device; account_id/device_id chosen by client
+}
+
+message Registered {
+  bytes account_id = 1;
+  bytes device_id = 2;
+}
+
+// Adds a device to an existing account. The cert must verify against the account's
+// stored identity key; the account is taken from the cert.
+message RegisterDevice {
+  DeviceCert device_cert = 1;
+}
+
+message ListDevices {}
+
+message Devices {
+  repeated DeviceInfo devices = 1;
+}
+
+message DeviceInfo {
+  DeviceCert device_cert = 1;
+  int64 created_at_ms = 2;
+  int64 last_seen_ms = 3;
+}
+
+// Signed by the account identity key, context "msv/device-revoke/v1".
+message RevokeDevice {
+  bytes tbs = 1;                  // serialized DeviceRevocationTBS
+  bytes signature = 2;
+}
+
+message DeviceRevocationTBS {
+  bytes account_id = 1;
+  bytes device_id = 2;
+  int64 revoked_at_ms = 3;
+}
+
+// ---------------------------------------------------------------------------
+// Contacts. Contacts are state: clients call ListContacts on connect and apply
+// ContactUpdate events while connected.
+
+enum ContactState {
+  CONTACT_STATE_NONE = 0;          // relationship removed
+  CONTACT_STATE_OUTGOING = 1;      // I requested, awaiting them
+  CONTACT_STATE_INCOMING = 2;      // they requested, awaiting me
+  CONTACT_STATE_ACCEPTED = 3;
+  CONTACT_STATE_BLOCKED = 4;       // I blocked them
+}
+
+message Contact {
+  bytes account_id = 1;
+  string email = 2;
+  ContactState state = 3;
+  bytes account_identity_key = 4; // pin on first contact (TOFU) or verify via safety number
+}
+
+message RequestContact {
+  string email = 1;
+}
+
+message RespondContact {
+  bytes account_id = 1;
+  bool accept = 2;                // false declines silently
+}
+
+message RemoveContact {
+  bytes account_id = 1;
+}
+
+message BlockAccount {
+  bytes account_id = 1;
+}
+
+message UnblockAccount {
+  bytes account_id = 1;
+}
+
+message ListContacts {}
+
+message Contacts {
+  repeated Contact contacts = 1;
+}
+
+message ContactUpdate {
+  Contact contact = 1;
+}
+
+// ---------------------------------------------------------------------------
+// Device-linking mailbox: an in-memory, two-party, short-lived relay. Payloads are
+// opaque (X-Wing public keys, then HPKE-PSK ciphertext).
+
+message LinkOpen {
+  bytes payload = 1;              // first message from the opener (side A)
+}
+
+message LinkOpened {
+  bytes link_id = 1;              // 16 random bytes; goes in the QR code
+  bytes token = 2;                // side A's secret
+  int64 expires_at_ms = 3;
+}
+
+message LinkPost {
+  bytes link_id = 1;
+  bytes token = 2;                // empty: join as side B (only once)
+  bytes payload = 3;
+}
+
+message LinkPosted {
+  bytes token = 1;                // the poster's token (new for a joining side B)
+  uint32 index = 2;
+}
+
+// Long-polls for messages from the other side with index > after. With an empty
+// token (before joining) it returns side A's messages.
+message LinkReceive {
+  bytes link_id = 1;
+  bytes token = 2;
+  uint32 after = 3;
+}
+
+message LinkMessages {
+  repeated LinkMessage messages = 1; // empty on timeout; poll again
+}
+
+message LinkMessage {
+  uint32 index = 1;
+  bytes payload = 2;
+}
+
+// ---------------------------------------------------------------------------
+// Key packages (opaque MLS KeyPackages)
+
+message UploadKeyPackages {
+  repeated bytes key_packages = 1;  // one-time
+  bytes last_resort = 2;            // optional; replaces the previous one
+}
+
+message ClaimKeyPackages {
+  bytes account_id = 1;
+}
+
+message ClaimedKeyPackages {
+  bytes account_id = 1;
+  bytes account_identity_key = 2;
+  repeated DeviceKeyPackage devices = 3;
+}
+
+message DeviceKeyPackage {
+  bytes device_id = 1;
+  DeviceCert device_cert = 2;
+  bytes key_package = 3;
+}
+
+// ---------------------------------------------------------------------------
+// Groups and delivery
+
+// Registers a new MLS group at epoch 0 with the calling device as its only member.
+message CreateGroup {
+  bytes group_id = 1;              // 16 random bytes chosen by the client
+}
+
+enum MessageKind {
+  MESSAGE_KIND_UNSPECIFIED = 0;
+  MESSAGE_KIND_APPLICATION = 1;    // MLS PrivateMessage carrying Content
+  MESSAGE_KIND_COMMIT = 2;         // MLS commit; advances the epoch
+  MESSAGE_KIND_WELCOME = 3;        // server -> client only
+  MESSAGE_KIND_EPHEMERAL = 4;      // delivered to connected devices only, never stored
+}
+
+// Unverifiable by the server; receivers check it against the decrypted commit.
+message Routing {
+  repeated bytes add_devices = 1;
+  repeated bytes remove_devices = 2;
+}
+
+message Submit {
+  bytes group_id = 1;
+  uint64 epoch = 2;
+  MessageKind kind = 3;
+  bytes client_msg_id = 4;         // UUIDv7; idempotency key per device
+  bytes mls_message = 5;
+  Routing routing = 6;             // COMMIT only
+  bytes welcome = 7;               // COMMIT only, if routing.add_devices is non-empty
+}
+
+message Accepted {
+  uint64 group_seq = 1;            // 0 for EPHEMERAL
+  uint64 epoch = 2;                // group epoch after this message
+}
+
+message Delivery {
+  uint64 inbox_seq = 1;            // ack cursor; 0 for EPHEMERAL
+  bytes group_id = 2;
+  uint64 group_seq = 3;
+  uint64 epoch = 4;
+  MessageKind kind = 5;
+  bytes mls_message = 6;
+}
+
+// Everything up to and including inbox_seq has been durably processed.
+message Ack {
+  uint64 inbox_seq = 1;
+}
+
+message Ok {}
+
+enum ErrorCode {
+  ERROR_CODE_UNSPECIFIED = 0;
+  ERROR_CODE_BAD_REQUEST = 1;
+  ERROR_CODE_UNAUTHENTICATED = 2;
+  ERROR_CODE_FORBIDDEN = 3;
+  ERROR_CODE_NOT_FOUND = 4;
+  ERROR_CODE_CONFLICT = 5;
+  ERROR_CODE_EPOCH_CONFLICT = 6;
+  ERROR_CODE_RATE_LIMITED = 7;
+  ERROR_CODE_TOO_LARGE = 8;
+  ERROR_CODE_QUEUE_EXPIRED = 9;
+  ERROR_CODE_UNSUPPORTED = 10;
+  ERROR_CODE_INTERNAL = 11;
+}
+
+message Error {
+  ErrorCode code = 1;
+  string message = 2;
+  uint64 current_epoch = 3;        // set with EPOCH_CONFLICT
+}
