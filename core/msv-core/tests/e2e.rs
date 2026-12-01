@@ -100,7 +100,24 @@ async fn t03_dm_survives_server_and_client_restarts() {
     }
     wait_converged(&alice, conv, &a.account_id, &b.account_id, &sent_a, &sent_b).await;
     wait_converged(&bob, conv, &b.account_id, &a.account_id, &sent_b, &sent_a).await;
-    let evs = common::drain(bob.events.as_mut().unwrap());
+    // Events are emitted after the store commits, so the last ones may still be
+    // in flight when the stores have converged: collect until complete.
+    let mut evs = Vec::new();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        evs.extend(common::drain(bob.events.as_mut().unwrap()));
+        let added = evs
+            .iter()
+            .filter(|e| matches!(e, Event::MessageAdded { conv: c, message } if *c == conv && message.sender == a.account_id))
+            .count();
+        let notified = evs
+            .iter()
+            .any(|e| matches!(e, Event::Notify { title, .. } if title == "alice@example.com"));
+        if (added >= 5 && notified) || std::time::Instant::now() > deadline {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
     assert!(
         evs.contains(&Event::Connection(ConnectionState::Online)),
         "{evs:?}"
