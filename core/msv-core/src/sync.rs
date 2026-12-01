@@ -36,7 +36,7 @@ use crate::mls::{self, AikResolver, MlsError, Processed};
 use crate::storage::mls::MlsProvider;
 use crate::storage::{self, Identity, KV_INBOX_CURSOR, KV_KP_OUTSTANDING, Store, now_ms};
 use crate::transport::{self, Connection};
-use crate::{inbound, presence, profile, selfsync};
+use crate::{group_ops, groups, inbound, presence, profile, selfsync};
 
 /// When we last replaced all our KeyPackages (unix ms).
 pub(crate) const KV_KP_ROTATED: &str = "kp_rotated_at";
@@ -54,8 +54,13 @@ const ACK_EVERY: u64 = 50;
 /// Upper bound on the delay of a retried outbox item.
 const OUTBOX_RETRY_MAX: Duration = Duration::from_secs(10);
 
-const KIND_APP: i32 = wire::MessageKind::Application as i32;
-const KIND_COMMIT: i32 = wire::MessageKind::Commit as i32;
+pub(crate) const KIND_APP: i32 = wire::MessageKind::Application as i32;
+pub(crate) const KIND_COMMIT: i32 = wire::MessageKind::Commit as i32;
+/// A non-designated device adds our missing devices (or removes revoked ones)
+/// after this long (F268: any device does it eventually).
+const OWN_DEVICE_GRACE_MS: i64 = 10_000;
+/// Don't claim our own KeyPackages for the same group more often than this.
+const OWN_CLAIM_INTERVAL_MS: i64 = 5_000;
 const KIND_EPHEMERAL: i32 = wire::MessageKind::Ephemeral as i32;
 
 /// Local state guarded by one mutex (never held across an `.await`).
@@ -88,7 +93,38 @@ pub(crate) struct Live {
     pub fetch_profiles: HashSet<Id>,
     /// The server's limits (from the last ServerHello).
     pub limits: wire::Limits,
+    /// Group → when we first saw a pending removal proposal there (cleared by the
+    /// next commit).
+    pub proposals_seen: HashMap<Id, i64>,
+    /// Add our new devices / remove revoked ones now, without waiting (we just
+    /// linked or revoked a device).
+    pub own_devices_now: bool,
+    /// Group → since when one of our devices is missing from it or stale in it.
+    pub own_missing_since: HashMap<Id, i64>,
+    /// Group → when we last claimed our own KeyPackages for it.
+    pub own_claim_at: HashMap<Id, i64>,
+    /// TEST ONLY: skip local permission checks (to make unauthorised commits).
+    pub debug_unchecked: bool,
+    /// TEST ONLY: our self-update commits carry a Routing that lies (a removal
+    /// of a device that isn't in the group).
+    pub debug_lying_routing: bool,
+    /// Notifications held back while this device isn't ACTIVE (F150).
+    pub pending_notify: Vec<PendingNotify>,
 }
+
+/// A notification waiting for [`crate::inbound::NOTIFY_DELAY_MS`]: dropped if the
+/// message was read (on any of our devices) or is gone by then.
+pub(crate) struct PendingNotify {
+    pub due: i64,
+    pub conv: Id,
+    pub message: Id,
+    pub event: Event,
+}
+
+/// Set once the server refused this device as revoked (DEVICE_REVOKED).
+pub(crate) const KV_REVOKED: &str = "device_revoked";
+/// Diagnostics counter of commits whose Routing didn't match (§5.3).
+pub(crate) const KV_ROUTING_MISMATCHES: &str = "stat_routing_mismatches";
 
 impl Db {
     pub fn ident(&self) -> Result<&Identity> {
@@ -98,11 +134,12 @@ impl Db {
     }
 }
 
-/// AIK lookup: our own account's AIK, otherwise the contact's pinned AIK.
-struct Aiks<'a> {
-    c: &'a Sql,
-    me: Id,
-    my_aik: &'a [u8],
+/// AIK lookup: our own account's AIK, otherwise the contact's pinned AIK, otherwise
+/// the AIK pinned on first sight for a group member.
+pub(crate) struct Aiks<'a> {
+    pub c: &'a Sql,
+    pub me: Id,
+    pub my_aik: &'a [u8],
 }
 
 impl AikResolver for Aiks<'_> {
@@ -110,7 +147,12 @@ impl AikResolver for Aiks<'_> {
         if *account == self.me {
             return Some(self.my_aik.to_vec());
         }
-        contacts::pinned_aik(self.c, account).ok().flatten()
+        contacts::verified_aik(self.c, account).ok().flatten()
+    }
+    fn pin_first_seen(&self, account: &Id, aik: &[u8]) {
+        if let Err(e) = contacts::pin_identity(self.c, account, aik) {
+            tracing::warn!(error = %e, "couldn't pin a group member's AIK");
+        }
     }
 }
 
@@ -206,6 +248,14 @@ pub(crate) async fn run(sh: Arc<Shared>, mut stop: watch::Receiver<bool>) {
         sh.set_connection(None);
         if let Err(e) = &res {
             tracing::info!(error = %e, "session ended");
+            if e.is_server(wire::ErrorCode::DeviceRevoked) {
+                // Our account revoked this device: reconnecting can't help.
+                if let Ok(db) = sh.db() {
+                    let _ = storage::kv_set_u64(db.store.conn(), KV_REVOKED, 1);
+                }
+                sh.emit(Event::DeviceRevoked);
+                break;
+            }
         }
         if *stop.borrow() {
             break;
@@ -335,13 +385,26 @@ impl Session {
         self.refresh_account().await?;
         self.replenish_key_packages().await?;
         self.ensure_self_group().await?;
-        self.sync_self_group_members().await?;
+        self.sync_own_devices().await?;
         self.ensure_dms().await?;
         {
             let mut db = self.sh.db()?;
-            let me = db.ident()?.account_id;
+            let now = self.sh.now();
+            let id = db.ident()?;
+            let me = id.account_id;
+            // Our device's name goes into the account data (AccountData.device_names).
+            db.store.tx(|c| {
+                if selfsync::ensure_own_device_name(c, id)? {
+                    let p = MlsProvider::new(&db.crypto, c);
+                    if selfsync::shared_self_group(&p, c, &me)?.is_some() {
+                        selfsync::changed(&p, c, &me, now)?;
+                    }
+                }
+                Ok::<_, CoreError>(())
+            })?;
             queue_profile_keys(&db)?;
             let mut all = contacts::accepted(db.store.conn())?;
+            all.extend(profile::member_accounts(db.store.conn())?);
             all.push(me);
             db.live.fetch_profiles.extend(all);
         }
@@ -365,10 +428,18 @@ impl Session {
                     }
                     None => return Err(CoreError::network(self.conn.closed_reason().unwrap_or_else(|| "connection lost".into()))),
                 },
-                _ = self.sh.wake.notified() => self.flush_outbox().await?,
+                _ = self.sh.wake.notified() => {
+                    let urgent = self.sh.db()?.live.own_devices_now;
+                    if urgent {
+                        self.sync_own_devices().await?;
+                    }
+                    self.flush_outbox().await?
+                }
                 _ = ack_tick.tick() => {
                     self.flush_acks();
                     self.expire_typing();
+                    flush_notifications(&self.sh)?;
+                    sweep_expired(&self.sh)?;
                     if self.retry_at.is_some_and(|t| t <= Instant::now()) {
                         self.retry_at = None;
                         self.flush_outbox().await?;
@@ -382,7 +453,7 @@ impl Session {
     async fn maintenance(&mut self) -> Result<()> {
         self.replenish_key_packages().await?;
         self.ensure_self_group().await?;
-        self.sync_self_group_members().await?;
+        self.sync_own_devices().await?;
         self.ensure_dms().await?;
         self.self_updates().await?;
         queue_profile_keys(&*self.sh.db()?)?;
@@ -465,6 +536,7 @@ impl Session {
                 self.on_presence(&u)?;
                 Ok(())
             }
+            Some(Body::AccountInfo(info)) => self.apply_account_info(&info),
             Some(Body::ProfileChanged(pc)) => {
                 let Ok(acct) = id_from(&pc.account_id, "account") else {
                     return Ok(());
@@ -536,6 +608,30 @@ impl Session {
         Ok(())
     }
 
+    /// Stores discoverability and email from an AccountInfo (the GetAccount reply
+    /// on connect, or the event msvd pushes after a change on another device).
+    fn apply_account_info(&self, info: &wire::AccountInfo) -> Result<()> {
+        let mut db = self.sh.db()?;
+        storage::kv_set_u64(
+            db.store.conn(),
+            selfsync::KV_DISCOVERABLE,
+            if info.discoverable { 1 } else { 2 },
+        )?;
+        // F005: the email may have been changed on another of our devices.
+        let email = info.email.trim().to_lowercase();
+        let stale = db
+            .identity
+            .as_ref()
+            .is_some_and(|id| !email.is_empty() && id.email != email);
+        if stale {
+            storage::set_email(db.store.conn(), &email)?;
+            if let Some(id) = db.identity.as_mut() {
+                id.email = email;
+            }
+        }
+        Ok(())
+    }
+
     /// GetAccount (discoverable, busy) and our pending presence preferences.
     async fn refresh_account(&mut self) -> Result<()> {
         let Body::AccountInfo(info) = self
@@ -545,13 +641,9 @@ impl Session {
         else {
             return Err(CoreError::network("expected account_info"));
         };
+        self.apply_account_info(&info)?;
         let (state, busy) = {
             let mut db = self.sh.db()?;
-            storage::kv_set_u64(
-                db.store.conn(),
-                selfsync::KV_DISCOVERABLE,
-                if info.discoverable { 1 } else { 2 },
-            )?;
             if db.live.want_busy.is_none() {
                 db.live.busy = info.busy;
             }
@@ -651,8 +743,9 @@ impl Session {
             match res {
                 Ok(evs) => {
                     self.sh.emit_all(evs);
-                    if d.kind == wire::MessageKind::Welcome as i32 {
-                        // Joining may have queued items (e.g. our profile key).
+                    if d.kind != KIND_EPHEMERAL {
+                        // Joining may have queued items (e.g. our profile key); a
+                        // commit or proposal may let group ops proceed.
                         self.sh.wake.notify_one();
                     }
                     break;
@@ -776,7 +869,16 @@ impl Session {
     async fn ensure_dms(&mut self) -> Result<()> {
         let peers = {
             let db = self.sh.db()?;
-            contacts::accepted(db.store.conn())?
+            let c = db.store.conn();
+            // A newly linked device waits to be added to the self group (and then to
+            // the existing DMs) by our other devices instead of racing them.
+            let me = db.ident()?.account_id;
+            if messages::conversation_state(c, &mls::self_group_id(&me))?
+                != Some(messages::STATE_ACTIVE)
+            {
+                return Ok(());
+            }
+            contacts::accepted(c)?
         };
         for p in peers {
             self.ensure_dm(p).await?;
@@ -933,22 +1035,25 @@ impl Session {
         Ok(self.own_devices().await?.len())
     }
 
-    /// Our account's registered devices.
+    /// Our account's registered devices (whose DeviceCerts verify under our AIK).
     async fn own_devices(&self) -> Result<Vec<Id>> {
         match self
             .conn
             .request(Body::ListDevices(wire::ListDevices {}))
             .await?
         {
-            Body::Devices(d) => Ok(d
-                .devices
-                .iter()
-                .filter_map(|i| {
-                    let cert = i.device_cert.as_ref()?;
-                    let tbs = crate::keys::peek_device_cert(cert).ok()?;
-                    id_from(&tbs.device_id, "device").ok()
-                })
-                .collect()),
+            Body::Devices(d) => {
+                let my_aik = self.sh.db()?.my_aik.clone();
+                Ok(d.devices
+                    .iter()
+                    .filter_map(|i| {
+                        let cert = i.device_cert.as_ref()?;
+                        crate::keys::verify_device_cert(&my_aik, cert)
+                            .ok()
+                            .map(|v| v.device_id)
+                    })
+                    .collect())
+            }
             _ => Err(CoreError::network("expected devices")),
         }
     }
@@ -1007,85 +1112,118 @@ impl Session {
         Ok(())
     }
 
-    /// Adds our devices that aren't in the self group yet (linked later, M2) with an
-    /// Add commit; once accepted we send them the full account state.
-    async fn sync_self_group_members(&mut self) -> Result<()> {
-        let (me, my_device, gid, members) = {
-            let db = self.sh.db()?;
-            let id = db.ident()?;
-            let gid = mls::self_group_id(&id.account_id);
-            let c = db.store.conn();
-            if messages::conversation_state(c, &gid)? != Some(messages::STATE_ACTIVE) {
-                return Ok(());
-            }
-            let queued: i64 = c.query_row(
-                "SELECT count(*) FROM outbox WHERE group_id = ? AND kind = ?",
-                params![gid.as_slice(), KIND_COMMIT],
-                |r| r.get(0),
-            )?;
-            let p = MlsProvider::new(&db.crypto, c);
-            let Some(g) = mls::load_group(&p, &gid)? else {
-                return Ok(());
-            };
-            if queued > 0 || g.pending_commit().is_some() {
-                return Ok(());
-            }
-            (id.account_id, id.device_id, gid, mls::member_devices(&g))
-        };
-        let missing: Vec<Id> = self
-            .own_devices()
-            .await?
-            .into_iter()
-            .filter(|d| *d != my_device && !members.iter().any(|(_, m)| m == d))
-            .collect();
-        if missing.is_empty() {
-            return Ok(());
-        }
-        let claimed = self.claim(&me).await?;
-        {
-            let db = self.sh.db()?;
-            let id = db.ident()?;
-            let res = db.store.tx(|c| -> std::result::Result<(), MlsError> {
-                let p = MlsProvider::new(&db.crypto, c);
-                let aiks = Aiks { c, me, my_aik: &db.my_aik };
-                let mut kps = Vec::new();
-                let mut devices = Vec::new();
-                for dk in &claimed.devices {
-                    let Ok(dev) = id_from(&dk.device_id, "device") else { continue };
-                    if !missing.contains(&dev) || dk.key_package.is_empty() {
-                        continue;
-                    }
-                    match mls::validate_key_package(&p, &dk.key_package, &me, &dev, &aiks) {
-                        Ok(kp) => {
-                            kps.push(kp);
-                            devices.push(dev.to_vec());
-                        }
-                        Err(e) => tracing::warn!(device = %hex::encode(dev), error = %e, "skipping invalid key package"),
-                    }
-                }
-                if kps.is_empty() {
-                    return Err(MlsError::Rejected("new devices have no usable key packages".into()));
-                }
-                let mut g = mls::load_group(&p, &gid)?.ok_or_else(|| CoreError::storage("self group vanished"))?;
-                let (commit, welcome) = mls::add_members(&p, &mut g, id, &kps)?;
-                let submit = wire::Submit {
-                    group_id: gid.to_vec(),
-                    epoch: g.epoch().as_u64(),
-                    kind: KIND_COMMIT,
-                    client_msg_id: new_uuid_v7().to_vec(),
-                    mls_message: commit,
-                    routing: Some(wire::Routing { add_devices: devices, remove_devices: vec![] }),
-                    welcome,
+    /// Keeps our own devices in every conversation we're in (self group first):
+    /// adds registered devices that are missing (a newly linked device) and removes
+    /// leaves of devices that are no longer registered (revoked). The designated
+    /// device (lowest device ID among our leaves) does it at once, the others after
+    /// [`OWN_DEVICE_GRACE_MS`], so it never depends on one particular device (F268).
+    async fn sync_own_devices(&mut self) -> Result<()> {
+        let devices = self.own_devices().await?;
+        let now = self.sh.now();
+        let plans: Vec<(Id, Vec<Id>, Vec<Id>)> = {
+            let mut db = self.sh.db()?;
+            let urgent = std::mem::take(&mut db.live.own_devices_now);
+            let Db {
+                store,
+                crypto,
+                identity,
+                live,
+                ..
+            } = &mut *db;
+            let id = identity
+                .as_ref()
+                .ok_or_else(|| CoreError::invalid("no account on this device yet"))?;
+            let c = store.conn();
+            let p = MlsProvider::new(crypto, c);
+            let mut plans = Vec::new();
+            for gid in messages::active_conversations(c, &mls::self_group_id(&id.account_id))? {
+                let Some(g) = mls::load_group(&p, &gid)? else {
+                    continue;
                 };
-                outbox_insert(c, &submit.client_msg_id, &gid, KIND_COMMIT, "self_add", &submit.encode_to_vec(), None)?;
-                Ok(())
-            });
-            match res {
-                Ok(()) => {}
-                Err(MlsError::Core(e)) => return Err(e),
-                Err(e) => {
-                    tracing::warn!(error = %e, "can't add our new devices to the self group yet")
+                if group_ops::has_ops(c, &gid)? {
+                    continue; // one thing at a time
                 }
+                let mine: Vec<mls::Leaf> = mls::leaves(&g)
+                    .into_iter()
+                    .filter(|l| l.account == id.account_id)
+                    .collect();
+                let missing: Vec<Id> = devices
+                    .iter()
+                    .copied()
+                    .filter(|d| *d != id.device_id && !mine.iter().any(|l| l.device == *d))
+                    .collect();
+                let stale: Vec<Id> = mine
+                    .iter()
+                    .map(|l| l.device)
+                    .filter(|d| *d != id.device_id && !devices.contains(d))
+                    .collect();
+                if missing.is_empty() && stale.is_empty() {
+                    live.own_missing_since.remove(&gid);
+                    continue;
+                }
+                let designated = mine
+                    .iter()
+                    .map(|l| l.device)
+                    .filter(|d| devices.contains(d))
+                    .min()
+                    == Some(id.device_id);
+                let since = *live.own_missing_since.entry(gid).or_insert(now);
+                if !(urgent || designated || now - since >= OWN_DEVICE_GRACE_MS) {
+                    continue;
+                }
+                if !missing.is_empty()
+                    && live
+                        .own_claim_at
+                        .get(&gid)
+                        .is_some_and(|t| now - t < OWN_CLAIM_INTERVAL_MS)
+                    && stale.is_empty()
+                {
+                    continue;
+                }
+                plans.push((gid, missing, stale));
+            }
+            plans
+        };
+        let me = self.sh.db()?.ident()?.account_id;
+        for (gid, missing, stale) in plans {
+            let mut ops = Vec::new();
+            if !stale.is_empty() {
+                ops.push(groups::Op::Remove {
+                    devices: stale.iter().map(hex::encode).collect(),
+                    accounts: vec![],
+                });
+            }
+            if !missing.is_empty() {
+                self.sh.db()?.live.own_claim_at.insert(gid, now);
+                let claimed = self.claim(&me).await?;
+                let key_packages: Vec<groups::ClaimedKp> = claimed
+                    .devices
+                    .iter()
+                    .filter(|d| !d.key_package.is_empty())
+                    .filter(|d| {
+                        missing
+                            .iter()
+                            .any(|m| m.as_slice() == d.device_id.as_slice())
+                    })
+                    .map(|d| groups::ClaimedKp {
+                        account: hex::encode(me),
+                        device: hex::encode(&d.device_id),
+                        key_package: hex::encode(&d.key_package),
+                    })
+                    .collect();
+                if !key_packages.is_empty() {
+                    ops.push(groups::Op::Add { key_packages });
+                }
+            }
+            let db = self.sh.db()?;
+            db.store.tx(|c| {
+                for op in &ops {
+                    group_ops::queue_op(c, &gid, op)?;
+                }
+                Ok::<_, CoreError>(())
+            })?;
+            if !ops.is_empty() {
+                tracing::debug!(group = %hex::encode(&gid[..4]), ops = ops.len(), "syncing our devices into a conversation");
             }
         }
         self.flush_outbox().await
@@ -1190,10 +1328,13 @@ impl Session {
     async fn flush_outbox(&mut self) -> Result<()> {
         let mut blocked: HashSet<Id> = HashSet::new();
         loop {
-            let heads = {
-                let db = self.sh.db()?;
-                outbox_heads(db.store.conn(), now_ms())?
+            let now = self.sh.now();
+            let (heads, evs) = {
+                let mut db = self.sh.db()?;
+                let evs = group_ops::plan(&mut db, now)?;
+                (outbox_heads(db.store.conn(), now_ms())?, evs)
             };
+            self.sh.emit_all(evs);
             let heads: Vec<_> = heads
                 .into_iter()
                 .filter(|h| !blocked.contains(&h.group_id))
@@ -1357,13 +1498,19 @@ pub(crate) fn queue_self_update(db: &Db, gid: &Id, force: bool) -> Result<bool> 
             return Ok(false);
         }
         let commit = mls::self_update(&p, &mut g, id)?;
+        // TEST ONLY: a Routing that names a removal the commit doesn't make (msvd
+        // skips removals of non-members, receivers must notice).
+        let routing = db.live.debug_lying_routing.then(|| wire::Routing {
+            add_devices: vec![],
+            remove_devices: vec![random_bytes::<16>().to_vec()],
+        });
         let submit = wire::Submit {
             group_id: gid.to_vec(),
             epoch: g.epoch().as_u64(),
             kind: KIND_COMMIT,
             client_msg_id: new_uuid_v7().to_vec(),
             mls_message: commit,
-            routing: None,
+            routing,
             welcome: vec![],
         };
         outbox_insert(
@@ -1513,6 +1660,12 @@ fn handle_welcome(
             c.execute("DELETE FROM outbox WHERE group_id = ?", [gid.as_slice()])?;
             messages::delete_conversation(c, gid)?;
         }
+        // Re-added to a group we had left.
+        Some(messages::STATE_LEFT) => {
+            if let Some(mut g) = mls::load_group(p, gid)? {
+                mls::delete_group(p, &mut g)?;
+            }
+        }
         Some(_) => {
             return Err(MlsError::Rejected(
                 "welcome for a group we're already in".into(),
@@ -1579,13 +1732,45 @@ fn handle_welcome(
                 &title,
                 messages::STATE_ACTIVE,
             )?;
+            if joined.meta.disappear_after_s > 0 {
+                // Set before this device joined (F056).
+                messages::set_disappear_after(c, gid, joined.meta.disappear_after_s)?;
+            }
             // The new contact gets our profile key inside the DM.
             queue_profile_keys_in(p, c, &id.account_id)?;
         }
+        Ok(content::group_meta::Kind::Group) => {
+            let meta = groups::check_joined_group(&joined.meta_bytes, &accounts, &id.account_id)?;
+            messages::insert_conversation(
+                c,
+                gid,
+                messages::CONV_GROUP,
+                None,
+                &meta.base.name,
+                messages::STATE_ACTIVE,
+            )?;
+            group_ops::refresh_cache(c, gid, &joined.group, &id.account_id)?;
+            // Members who aren't our contacts get our profile key here.
+            queue_profile_keys_in(p, c, &id.account_id)?;
+            if let Some(by) = joined.adder.filter(|a| *a != id.account_id)
+                && let Some(view) = messages::insert_system(
+                    c,
+                    gid,
+                    &by,
+                    &SystemEvent::MemberAdded {
+                        by,
+                        who: id.account_id,
+                    },
+                )?
+            {
+                evs.push(Event::MessageAdded {
+                    conv: *gid,
+                    message: view,
+                });
+            }
+        }
         _ => {
-            return Err(MlsError::Rejected(
-                "only DMs are supported before M2".into(),
-            ));
+            return Err(MlsError::Rejected("unknown conversation kind".into()));
         }
     }
     let kp = storage::kv_get_u64(c, KV_KP_OUTSTANDING)?;
@@ -1622,18 +1807,33 @@ fn handle_group_message(
     }
     let conv_kind = messages::conversation_kind(c, gid)?.unwrap_or(0);
     let peer = messages::dm_peer(c, gid)?;
-    let restricted = peer.is_some() || conv_kind == messages::CONV_SELF;
+    let restriction = match conv_kind {
+        messages::CONV_DM => match peer {
+            Some(peer) => Some(groups::Restriction::Dm { me, peer }),
+            None => return Err(MlsError::Rejected("DM without a peer".into())),
+        },
+        messages::CONV_SELF => Some(groups::Restriction::SelfGroup { me }),
+        messages::CONV_GROUP => None,
+        _ => {
+            return Err(MlsError::Rejected(
+                "message for an unknown conversation".into(),
+            ));
+        }
+    };
+    let restricted = restriction.is_some();
     let allowed = |acct: &Id| *acct == me || Some(*acct) == peer;
-    match mls::process(p, &mut g, &d.mls_message, aiks)? {
-        Processed::Commit { members, .. } => {
-            if restricted && !members.iter().all(|m| allowed(&m.account_id)) {
-                return Err(MlsError::Rejected(if peer.is_some() {
-                    "commit adds a third account to a DM".into()
-                } else {
-                    "commit adds another account to our self group".into()
-                }));
+    let mut policy = |info: &mls::CommitInfo| groups::check_commit(info, restriction);
+    match mls::process_with_policy(p, &mut g, &d.mls_message, aiks, &mut policy)? {
+        Processed::Commit { info, .. } => {
+            cx.live.proposals_seen.remove(gid);
+            check_routing(c, gid, &info, d, cx.evs)?;
+            group_ops::after_commit(p, c, &me, gid, &info, g, cx.evs)?;
+        }
+        Processed::Proposal { stored, sender } => {
+            if stored {
+                tracing::debug!(account = %hex::encode(&sender.account_id[..4]), "member asks to leave");
+                cx.live.proposals_seen.entry(*gid).or_insert(cx.now);
             }
-            cx.evs.push(Event::ConversationsChanged);
         }
         Processed::Application { sender, plaintext } => {
             if restricted && !allowed(&sender.account_id) {
@@ -1646,6 +1846,7 @@ fn handle_group_message(
                 Content::decode(raw).map_err(|e| MlsError::Rejected(format!("content: {e}")))?;
             inbound::application(
                 cx,
+                p,
                 &inbound::Msg {
                     gid: *gid,
                     conv_kind,
@@ -1659,6 +1860,91 @@ fn handle_group_message(
         }
         Processed::Ignored(why) => tracing::debug!(%why, "ignored MLS message"),
     }
+    Ok(())
+}
+
+/// §5.3: the server's Routing of a commit (as the committer submitted it) must
+/// name exactly the devices the commit adds and removes. The commit itself is
+/// authenticated and already passed the commit policy, so a mismatch doesn't
+/// reject it; it's a server (or committer) integrity warning: logged, counted and
+/// surfaced as [`Event::IntegrityWarning`].
+fn check_routing(
+    c: &Sql,
+    gid: &Id,
+    info: &mls::CommitInfo,
+    d: &wire::Delivery,
+    evs: &mut Vec<Event>,
+) -> Result<()> {
+    let empty = wire::Routing::default();
+    let routing = d.routing.as_ref().unwrap_or(&empty);
+    if groups::routing_matches(info, routing) {
+        return Ok(());
+    }
+    let detail = format!(
+        "commit at epoch {} adds {} and removes {} devices, but its routing names {} and {}",
+        d.epoch,
+        info.adds.len(),
+        info.removes.len(),
+        routing.add_devices.len(),
+        routing.remove_devices.len()
+    );
+    tracing::warn!(group = %hex::encode(gid), %detail, "routing doesn't match the commit");
+    let n = storage::kv_get_u64(c, KV_ROUTING_MISMATCHES)?;
+    storage::kv_set_u64(c, KV_ROUTING_MISMATCHES, n + 1)?;
+    evs.push(Event::IntegrityWarning { conv: *gid, detail });
+    Ok(())
+}
+
+/// Emits held-back notifications that are due (F150), unless the message was read
+/// meanwhile (e.g. on one of our ACTIVE devices) or is gone.
+pub(crate) fn flush_notifications(sh: &Shared) -> Result<()> {
+    let now = sh.now();
+    let evs = {
+        let mut db = sh.db()?;
+        if db.live.pending_notify.is_empty() {
+            return Ok(());
+        }
+        let (due, wait): (Vec<_>, Vec<_>) = std::mem::take(&mut db.live.pending_notify)
+            .into_iter()
+            .partition(|p| p.due <= now);
+        db.live.pending_notify = wait;
+        let c = db.store.conn();
+        let mut evs = Vec::new();
+        for p in due {
+            let unread: Option<bool> = c
+                .query_row(
+                    "SELECT unread FROM messages WHERE conv = ? AND id = ? AND deleted = 0",
+                    params![p.conv.as_slice(), p.message.as_slice()],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if unread == Some(true) {
+                evs.push(p.event);
+            }
+        }
+        evs
+    };
+    sh.emit_all(evs);
+    Ok(())
+}
+
+/// F056: deletes messages whose timer ran out (and their index entries).
+pub(crate) fn sweep_expired(sh: &Shared) -> Result<()> {
+    let now = sh.now();
+    let gone = {
+        let db = sh.db()?;
+        if !messages::has_expired(db.store.conn(), now)? {
+            return Ok(());
+        }
+        db.store.tx(|c| messages::expire(c, now))?
+    };
+    if gone.is_empty() {
+        return Ok(());
+    }
+    for (conv, message_id) in gone {
+        sh.emit(Event::MessageRemoved { conv, message_id });
+    }
+    sh.emit(Event::ConversationsChanged);
     Ok(())
 }
 
@@ -1704,7 +1990,12 @@ fn apply_own_profile(c: &Sql, prof: &wire::Profile) -> Result<()> {
 
 /// Pads and queues a Content for `gid` (no local message row).
 pub(crate) fn queue_content(c: &Sql, gid: &Id, content: &Content, intent: &str) -> Result<()> {
-    let padded = messages::pad(&content.encode_to_vec())?;
+    queue_content_bytes(c, gid, &content.encode_to_vec(), intent)
+}
+
+/// [`queue_content`] for an already serialized Content.
+pub(crate) fn queue_content_bytes(c: &Sql, gid: &Id, content: &[u8], intent: &str) -> Result<()> {
+    let padded = messages::pad(content)?;
     outbox_insert(c, &new_uuid_v7(), gid, KIND_APP, intent, &padded, None)
 }
 
@@ -1740,6 +2031,31 @@ pub(crate) fn queue_profile_keys_in(p: &MlsProvider<'_>, c: &Sql, me: &Id) -> Re
             |r| r.get(0),
         )?;
         if (sent as u64) < version {
+            targets.push(gid);
+        }
+    }
+    // Groups we're in, so that members who aren't contacts see our profile. Not
+    // into groups with an account we blocked (blocking rotates the key to keep
+    // them out).
+    let groups: Vec<Id> = {
+        let mut stmt = c.prepare(
+            "SELECT id FROM conversations WHERE kind = 2 AND state = 1 AND profile_key_sent < ?",
+        )?;
+        stmt.query_map([version as i64], |r| r.get::<_, Vec<u8>>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .iter()
+            .filter_map(|g| id_from(g, "group").ok())
+            .collect()
+    };
+    for gid in groups {
+        let Some(g) = mls::load_group(p, &gid)? else {
+            continue;
+        };
+        let mut blocked = false;
+        for l in mls::leaves(&g) {
+            blocked |= contacts::state_of(c, &l.account)? == Some(wire::ContactState::Blocked);
+        }
+        if !blocked {
             targets.push(gid);
         }
     }
@@ -1884,6 +2200,29 @@ fn prepare_submit(db: &Db, item: &OutboxItem) -> Result<Prepared> {
             )?));
         }
         let p = MlsProvider::new(&db.crypto, c);
+        if item.intent == group_ops::INTENT_LEAVE {
+            if mls::load_group(&p, &item.group_id)?.is_some_and(|g| g.pending_commit().is_some()) {
+                return Ok(Prepared::Blocked);
+            }
+            return Ok(
+                match group_ops::leave_proposal(&p, c, id, item.seq, &item.group_id, &item.payload)?
+                {
+                    Some((epoch, msg)) => Prepared::Submit(wire::Submit {
+                        group_id: item.group_id.to_vec(),
+                        epoch,
+                        kind: KIND_APP,
+                        client_msg_id: item.client_msg_id.clone(),
+                        mls_message: msg,
+                        routing: None,
+                        welcome: vec![],
+                    }),
+                    None => {
+                        outbox_delete(c, item.seq)?;
+                        Prepared::Dropped(vec![])
+                    }
+                },
+            );
+        }
         let Some(mut g) = mls::load_group(&p, &item.group_id)? else {
             outbox_delete(c, item.seq)?;
             return Ok(Prepared::Dropped(fail_message(c, item)?));
@@ -1921,30 +2260,42 @@ fn accept_item(db: &Db, item: &OutboxItem, a: &wire::Accepted) -> Result<Vec<Eve
         let mut evs = Vec::new();
         if item.kind == KIND_COMMIT {
             let p = MlsProvider::new(&db.crypto, c);
+            let me = db.ident()?.account_id;
             if let Some(mut g) = mls::load_group(&p, &item.group_id)?
                 && g.pending_commit().is_some()
             {
+                let aiks = Aiks {
+                    c,
+                    me,
+                    my_aik: &db.my_aik,
+                };
+                let info = mls::pending_info(&g, &aiks).map_err(group_ops::mls_core)?;
                 mls::merge_pending(&p, &mut g)?;
+                if let Some(info) = info {
+                    if item.group_id == mls::self_group_id(&me) && !info.adds.is_empty() {
+                        // Our new device(s) get the full account state and profile key.
+                        c.execute(
+                            "UPDATE conversations SET profile_key_sent = 0 WHERE id = ?",
+                            [item.group_id.as_slice()],
+                        )?;
+                        selfsync::queue_full_state(&p, c, &me)?;
+                        queue_profile_keys_in(&p, c, &me)?;
+                    }
+                    group_ops::resend_avatar(c, &item.group_id, &info)?;
+                    group_ops::after_commit(&p, c, &me, &item.group_id, &info, g, &mut evs)?;
+                }
+            }
+            if let Some(seq) = group_ops::op_of_intent(&item.intent)
+                && !group_ops::op_is_leave(c, seq)?
+            {
+                group_ops::delete_op(c, seq)?;
             }
 
             messages::touch_self_update(c, &item.group_id)?;
-            let me = db.ident()?.account_id;
-            match item.intent.as_str() {
-                "dm_create" => {
-                    messages::set_conversation_state(c, &item.group_id, messages::STATE_ACTIVE)?;
-                    queue_profile_keys_in(&p, c, &me)?;
-                    evs.push(Event::ConversationsChanged);
-                }
-                "self_add" => {
-                    // The new device(s) get the full account state and profile key.
-                    c.execute(
-                        "UPDATE conversations SET profile_key_sent = 0 WHERE id = ?",
-                        [item.group_id.as_slice()],
-                    )?;
-                    selfsync::queue_full_state(&p, c, &me)?;
-                    queue_profile_keys_in(&p, c, &me)?;
-                }
-                _ => {}
+            if item.intent == "dm_create" {
+                messages::set_conversation_state(c, &item.group_id, messages::STATE_ACTIVE)?;
+                queue_profile_keys_in(&p, c, &me)?;
+                evs.push(Event::ConversationsChanged);
             }
         } else if let Some(mid) = &item.message_id {
             messages::set_status(
@@ -1982,6 +2333,10 @@ fn fail_message(c: &Sql, item: &OutboxItem) -> Result<Vec<Event>> {
 
 fn fail_item(db: &Db, item: &OutboxItem) -> Result<Vec<Event>> {
     db.store.tx(|c| {
+        if let Some(seq) = group_ops::op_of_intent(&item.intent) {
+            tracing::warn!(intent = %item.intent, "group operation failed permanently");
+            group_ops::delete_op(c, seq)?;
+        }
         if item.kind == KIND_COMMIT {
             let p = MlsProvider::new(&db.crypto, c);
             if let Some(mut g) = mls::load_group(&p, &item.group_id)?
@@ -2071,6 +2426,8 @@ mod tests {
         };
         assert!(!contacts::apply(c, &contact(&aik1)).unwrap().key_changed);
         messages::insert_conversation(c, &conv, messages::CONV_DM, Some(&peer), "", 1).unwrap();
+        assert!(contacts::set_verified(c, &peer, true).unwrap());
+        assert!(contacts::list(c).unwrap()[0].verified);
         // Claimed AIK equal to the pin: fine.
         assert_eq!(
             contacts::check_claimed_aik(c, &peer, &aik1).unwrap(),
@@ -2094,5 +2451,9 @@ mod tests {
             crate::api::types::MessageBody::System(SystemEvent::KeyChanged { who: peer })
         );
         assert!(contacts::list(c).unwrap()[0].key_changed);
+        assert!(
+            !contacts::list(c).unwrap()[0].verified,
+            "a key change clears verified (F171)"
+        );
     }
 }

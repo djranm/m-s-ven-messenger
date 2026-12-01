@@ -1,0 +1,26 @@
+[package]
+name = "msv-bridge"
+description = "flutter_rust_bridge layer between the m-s-ven Flutter app and msv-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+# cdylib: Linux, Windows, Android (loaded with dlopen by the Dart side).
+# staticlib: macOS (force-loaded into the msv_bridge pod framework).
+crate-type = ["cdylib", "staticlib"]
+
+[dependencies]
+# Must match the Dart package version (app/pubspec.yaml) and the codegen used
+# to produce src/frb_generated.rs and app/lib/src/rust.
+flutter_rust_bridge = "=2.13.0"
+msv-core = { path = "../msv-core" }
+msv-proto = { path = "../msv-proto" }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "sync", "time"] }
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+zeroize = "1.9.2"
+
+[lints.rust]
+# frb's generated code (src/frb_generated.rs) uses this cfg.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }

@@ -4158,6 +4158,7 @@ func (x *Profiles) GetProfiles() []*Profile {
 	return nil
 }
 
+// Pushed to the account's devices, accepted contacts and members of shared groups.
 type ProfileChanged struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	AccountId     []byte                 `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
@@ -4342,6 +4343,8 @@ func (x *RedeemInvite) GetCode() string {
 	return ""
 }
 
+// AccountInfo is also pushed (request_id 0) to all of the account's devices after
+// a settings change, so other devices learn a new email or discoverability.
 type GetAccount struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields

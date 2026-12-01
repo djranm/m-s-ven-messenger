@@ -78,6 +78,11 @@ async fn wait_converged(
 async fn t03_dm_survives_server_and_client_restarts() {
     let mut srv = Msvd::start();
     let (mut alice, mut bob, a, b, conv) = befriended_pair(&srv, srv.options()).await;
+    // ACTIVE: notifications aren't held back (F150).
+    bob.core()
+        .set_presence(msv_core::PresenceState::Active)
+        .await
+        .unwrap();
     let (mut sent_a, mut sent_b) = (Vec::<String>::new(), Vec::<String>::new());
 
     async fn send(c: &Client, conv: ConversationId, log: &mut Vec<String>, text: String) {
@@ -148,8 +153,10 @@ async fn t03_dm_survives_server_and_client_restarts() {
         .await;
         assert_eq!(s.rejected, 0, "{} rejected deliveries", c.name);
         let convs = c.core().conversations().await.unwrap();
-        assert_eq!(convs.len(), 1);
-        assert!(convs[0].last_message.is_some());
+        // The DM and "Note to self".
+        assert_eq!(convs.len(), 2, "{convs:?}");
+        let dm = convs.iter().find(|v| v.id == conv).unwrap();
+        assert!(dm.last_message.is_some());
     }
     // A cold restart sees the same history (everything was persisted).
     alice.restart().await;
@@ -165,13 +172,10 @@ async fn t03_dm_survives_server_and_client_restarts() {
         page.iter().map(|m| m.id).collect::<Vec<_>>(),
         ms[5..10].iter().map(|m| m.id).collect::<Vec<_>>()
     );
-    // Stubs answer with a milestone, not a panic.
-    let e = alice
-        .core()
-        .create_group("x".into(), vec![])
-        .await
-        .unwrap_err();
-    assert_eq!(e.kind, ErrorKind::Unimplemented { milestone: "M2" });
+    // The self group can't disappear (nobody to agree with).
+    let note = alice.core().note_to_self().await.unwrap();
+    let e = alice.core().set_disappearing(note, 60).await.unwrap_err();
+    assert_eq!(e.kind, ErrorKind::InvalidInput);
 }
 
 /// Both sides run frequent self-update commits while chatting: commits race

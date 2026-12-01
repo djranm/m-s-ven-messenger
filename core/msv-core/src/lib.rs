@@ -10,18 +10,24 @@
 //! - [`contacts`], [`messages`]: contacts cache; content, padding and message store.
 //! - [`selfsync`]: the self group's account data; [`profile`]: encrypted profiles;
 //!   [`presence`]: presence views and active alerts; [`invite`]: invite links.
+//! - [`groups`]: GroupMeta and the client-side commit policy; [`link`]: device
+//!   linking over an HPKE channel; [`safety`]: safety numbers.
 //! - [`error`]: the [`CoreError`] type.
 
 pub mod api;
 pub mod contacts;
 pub mod error;
+pub(crate) mod group_ops;
+pub mod groups;
 pub(crate) mod inbound;
 pub mod invite;
 pub mod keys;
+pub mod link;
 pub mod messages;
 pub mod mls;
 pub mod presence;
 pub mod profile;
+pub mod safety;
 pub mod selfsync;
 pub mod storage;
 pub(crate) mod sync;

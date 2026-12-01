@@ -176,6 +176,34 @@ pub fn store_contact_key(c: &Connection, account: &Id, key: &[u8], version: u64)
     Ok(n > 0)
 }
 
+/// Stores a group co-member's profile key if newer (they shared it in a group we
+/// are both in). Members who aren't contacts get a hidden placeholder contact row
+/// (state NONE) that holds it. Returns whether it changed.
+pub fn store_member_key(c: &Connection, account: &Id, key: &[u8], version: u64) -> Result<bool> {
+    if key.len() != KEY_LEN {
+        return Ok(false);
+    }
+    c.execute(
+        "INSERT OR IGNORE INTO contacts(account_id, email, state, active_alerts, updated_at)
+         VALUES (?, '', 0, 1, 0)",
+        [account.as_slice()],
+    )?;
+    store_contact_key(c, account, key, version)
+}
+
+/// Accounts that aren't contacts but whose profile key we have (group co-members).
+pub fn member_accounts(c: &Connection) -> Result<Vec<Id>> {
+    let mut stmt =
+        c.prepare("SELECT account_id FROM contacts WHERE state = 0 AND profile_key IS NOT NULL")?;
+    let rows: Vec<Vec<u8>> = stmt
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows
+        .iter()
+        .filter_map(|r| crate::keys::id_from(r, "account").ok())
+        .collect())
+}
+
 /// Stores a fetched profile blob if newer. Returns whether it changed.
 pub fn store_contact_blob(c: &Connection, account: &Id, version: u64, blob: &[u8]) -> Result<bool> {
     let n = c.execute(

@@ -7,7 +7,8 @@ mod common;
 use std::time::Duration;
 
 use common::{
-    Client, ManualClock, Msvd, PASSWORD, befriended_pair, next_event, no_event, register, wait_for,
+    Client, ManualClock, Msvd, PASSWORD, befriended_pair, link_device, next_event, no_event,
+    register, wait_for,
 };
 use msv_core::{
     BuddyGroup, ChatState, ContactState, CoreOptions, DeviceKind, ErrorKind, Event, MessageBody,
@@ -21,9 +22,20 @@ fn now_ms() -> i64 {
         .as_millis() as i64
 }
 
+/// The DM (the only conversation besides "Note to self").
 async fn unread(c: &Client) -> (u32, Option<[u8; 16]>) {
-    let v = c.core().conversations().await.unwrap();
-    (v[0].unread, v[0].read_up_to)
+    let v = dm_view(c).await;
+    (v.unread, v.read_up_to)
+}
+
+async fn dm_view(c: &Client) -> msv_core::ConversationView {
+    c.core()
+        .conversations_filtered(true)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|v| v.kind == msv_core::ConversationKind::Dm)
+        .expect("a DM")
 }
 
 fn with_clock(opts: CoreOptions, clock: &ManualClock) -> CoreOptions {
@@ -660,6 +672,11 @@ async fn message_states_receipts_and_notifications() {
     assert_eq!(m.status, MessageStatus::Delivered, "reciprocal opt-out");
 
     // Notifications: muted chat, Busy, silent messages don't notify.
+    // An ACTIVE device notifies at once (others wait, F150; see tests/m3.rs).
+    bob.core()
+        .set_presence(PresenceState::Active)
+        .await
+        .unwrap();
     let notify = move |e: &Event| matches!(e, Event::Notify { .. });
     let text_added = |t: &'static str| move |e: &Event| matches!(e, Event::MessageAdded { message, .. } if message.body == MessageBody::Text { body: t.into(), markdown: false });
     common::drain(bob.ev());
@@ -780,8 +797,8 @@ async fn message_states_receipts_and_notifications() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn self_group_syncs_devices() {
     let srv = Msvd::start();
-    let alice1 = Client::new("alice1", srv.options()).await;
-    let alice2 = Client::new("alice2", srv.options()).await;
+    let mut alice1 = Client::new("alice1", srv.options()).await;
+    let mut alice2 = Client::new("alice2", srv.options()).await;
     let bob = Client::new("bob", srv.options()).await;
     let a = register(&alice1, &srv, "alice@example.com").await;
     let b = register(&bob, &srv, "bob@example.com").await;
@@ -798,11 +815,7 @@ async fn self_group_syncs_devices() {
     };
     alice1.core().update_settings(custom.clone()).await.unwrap();
 
-    let s2 = alice1
-        .core()
-        .debug_link_device_insecure(alice2.core(), DeviceKind::Phone, "phone")
-        .await
-        .unwrap();
+    let s2 = link_device(&srv, &mut alice1, &mut alice2, DeviceKind::Phone, true).await;
     assert_eq!(s2.account_id, a.account_id);
     assert_ne!(s2.device_id, a.device_id);
     alice2.core().connect().await.unwrap();
@@ -816,10 +829,9 @@ async fn self_group_syncs_devices() {
         (alice2.core().settings().await.unwrap() == custom).then_some(())
     })
     .await;
-    assert!(
-        alice2.core().conversations().await.unwrap().is_empty(),
-        "self group isn't listed"
-    );
+    let v = alice2.core().conversations().await.unwrap();
+    assert_eq!(v.len(), 1, "only note to self: {v:?}");
+    assert_eq!(v[0].kind, msv_core::ConversationKind::SelfGroup);
 
     // Befriend bob: the DM includes both of alice's devices.
     wait_for("request", 20, || async {
@@ -896,15 +908,13 @@ async fn self_group_syncs_devices() {
     }
     for c in [&alice1, &alice2] {
         wait_for("3 unread", 30, || async {
-            let v = c.core().conversations().await.unwrap();
-            (v.first()?.unread == 3).then_some(())
+            (unread(c).await.0 == 3).then_some(())
         })
         .await;
     }
     alice1.core().mark_read(conv, ids[2]).await.unwrap();
     wait_for("read on alice2", 30, || async {
-        let v = alice2.core().conversations().await.unwrap();
-        (v[0].unread == 0 && v[0].read_up_to == Some(ids[2])).then_some(())
+        (unread(&alice2).await == (0, Some(ids[2]))).then_some(())
     })
     .await;
 
@@ -917,10 +927,19 @@ async fn self_group_syncs_devices() {
     };
     alice1.core().set_chat_state(conv, st).await.unwrap();
     wait_for("chat state on alice2", 30, || async {
-        let v = alice2.core().conversations().await.unwrap();
-        (v[0].state == st).then_some(())
+        (dm_view(&alice2).await.state == st).then_some(())
     })
     .await;
+    // Archived: left out of the default list (F131).
+    assert!(
+        !alice2
+            .core()
+            .conversations()
+            .await
+            .unwrap()
+            .iter()
+            .any(|v| v.id == conv)
+    );
 
     // Delete for me, then clear history.
     alice1

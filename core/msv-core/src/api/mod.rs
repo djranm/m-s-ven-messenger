@@ -12,13 +12,22 @@
 //!   `set_typing`, `mark_read` (receipts + read markers), `delete_for_me`,
 //!   `clear_history`, `set_chat_state`, `retry_message`; the self group syncing all
 //!   account data between our devices.
-//! - M2 (stubs): groups (`create_group`, `add_members`, `remove_member`, `leave`,
-//!   `rename_group`, `set_group_avatar`, `set_admin`, `group_members`), `react`,
-//!   devices and linking (`devices`, `revoke_device`, `link_*`), verification
-//!   (`safety_number`, `mark_verified`).
-//! - M3 (stubs): `change_email`, `allow_urgent` (and urgent overrides, see
-//!   `inbound::should_notify`), `edit`, `delete_for_everyone`, `search`,
-//!   `permalink`, `resolve_permalink`, `messages_around`, `set_disappearing`.
+//! - M2: groups (`create_group`, `add_members`, `remove_member`, `leave`,
+//!   `rename_group`, `set_group_avatar`, `set_admin`, `group_members`; commit policy
+//!   in [`crate::groups`]), `react`, devices and linking (`devices`, `revoke_device`,
+//!   `link_*`, see [`crate::link`]), verification (`safety_number`, `mark_verified`,
+//!   see [`crate::safety`]); v1.1 `my_profile`, `busy`.
+//! - M3: replies, mentions, markdown/spoilers (`send_text`), `edit` (+
+//!   `edit_history`), `delete_for_everyone`, urgent/silent and `allow_urgent`,
+//!   the notification policy (`inbound::notify_decision`, delayed on devices that
+//!   aren't ACTIVE, `Event::NotificationCleared`), note to self (the self group is
+//!   listed), archive/pin/mark unread ordering (`conversations`,
+//!   `conversations_filtered`), `search` (SQLite FTS5), `permalink`,
+//!   `resolve_permalink`, `messages_around`, `set_disappearing` (+ expiry sweeper),
+//!   `change_email`, `Event::DeviceRevoked` + `wipe_local_data`, routing
+//!   cross-checks (`Event::IntegrityWarning`), profile keys shared into groups.
+//! - Later milestones: nothing in this API is a stub any more; attachments, backups,
+//!   calls and bots (M4+) add new calls.
 
 pub mod types;
 
@@ -41,18 +50,60 @@ use crate::mls;
 use crate::storage::mls::MlsProvider;
 use crate::storage::{self, Identity, KeyStore, ServerPin, Store, now_ms};
 use crate::sync::{self, Db, Live, Shared};
-use crate::{contacts, invite, messages, profile, selfsync, transport};
+use crate::{
+    contacts, group_ops, groups, invite, link, messages, profile, safety, selfsync, transport,
+};
+use sha2::{Digest, Sha256};
 
 /// Our "started typing" is re-sent at most this often while typing (F026).
 const TYPING_RESEND_MS: i64 = 5_000;
 
 const DB_FILE: &str = "msv.db";
+/// Longest disappearing-messages setting (F056): a year.
+const MAX_DISAPPEAR_S: u32 = 365 * 24 * 3600;
 
 /// The msv client core. Cheap to share behind an `Arc`; all methods take `&self`.
 pub struct Core {
     sh: Arc<Shared>,
     data_dir: PathBuf,
+    /// For reopening an empty database after `wipe_local_data`.
+    keystore: Arc<dyn KeyStore>,
     engine: tokio::sync::Mutex<Option<(watch::Sender<bool>, JoinHandle<()>)>>,
+    /// The device-linking session in progress (one at a time).
+    link: tokio::sync::Mutex<Option<JoinHandle<()>>>,
+}
+
+/// A group as the API checks it.
+struct GroupState {
+    me: Id,
+    meta: groups::Meta,
+    accounts: Vec<Id>,
+    state: i64,
+    unchecked: bool,
+}
+
+impl GroupState {
+    fn require_admin(&self) -> Result<()> {
+        if self.state != messages::STATE_ACTIVE {
+            return Err(CoreError::forbidden("we are leaving this group"));
+        }
+        if self.meta.is_admin(&self.me) || self.unchecked {
+            Ok(())
+        } else {
+            Err(CoreError::forbidden("only group admins can do this"))
+        }
+    }
+}
+
+fn group_name(name: &str) -> Result<String> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > groups::MAX_NAME_CHARS {
+        return Err(CoreError::invalid(format!(
+            "a group name has 1 to {} characters",
+            groups::MAX_NAME_CHARS
+        )));
+    }
+    Ok(name.to_string())
 }
 
 /// The single event subscription (`Core::events`).
@@ -92,13 +143,12 @@ impl Drop for Core {
         {
             let _ = stop.send(true);
         }
+        if let Ok(mut g) = self.link.try_lock()
+            && let Some(task) = g.take()
+        {
+            task.abort();
+        }
     }
-}
-
-macro_rules! stub {
-    ($name:literal, $ms:literal) => {
-        Err(CoreError::unimplemented($name, $ms))
-    };
 }
 
 impl Core {
@@ -141,7 +191,9 @@ impl Core {
         Ok(Self {
             sh,
             data_dir,
+            keystore,
             engine: tokio::sync::Mutex::new(None),
+            link: tokio::sync::Mutex::new(None),
         })
     }
 
@@ -266,9 +318,19 @@ impl Core {
         Ok(zeroize::Zeroizing::new(*db.ident()?.device.seed()))
     }
 
-    /// Starts the sync engine (idempotent).
+    /// Starts the sync engine (idempotent). Fails with `Server(DEVICE_REVOKED)` on a
+    /// device our account revoked (see [`Core::wipe_local_data`]).
     pub async fn connect(&self) -> Result<()> {
-        self.sh.db()?.ident()?;
+        {
+            let db = self.sh.db()?;
+            db.ident()?;
+            if storage::kv_get_u64(db.store.conn(), sync::KV_REVOKED)? != 0 {
+                return Err(CoreError::new(
+                    crate::error::ErrorKind::Server(wire::ErrorCode::DeviceRevoked as i32),
+                    "this device was revoked; its local data can only be wiped",
+                ));
+            }
+        }
         let mut g = self.engine.lock().await;
         if let Some((_, h)) = g.as_ref()
             && !h.is_finished()
@@ -288,6 +350,37 @@ impl Core {
             let _ = stop.send(true);
             let _ = h.await;
         }
+        Ok(())
+    }
+
+    /// M3: deletes everything this device stores (account keys, messages, MLS
+    /// state) and leaves an empty, unregistered core behind, e.g. after
+    /// `Event::DeviceRevoked`. Stops the engine first. Nothing is sent to the
+    /// server; the other devices of the account are unaffected.
+    pub async fn wipe_local_data(&self) -> Result<()> {
+        self.disconnect().await?;
+        if let Some(task) = self.link.lock().await.take() {
+            task.abort();
+        }
+        let mut db = self.sh.db()?;
+        // Close the database before deleting its files.
+        drop(std::mem::replace(&mut db.store, Store::open_memory()?));
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            let path = self.data_dir.join(format!("{DB_FILE}{suffix}"));
+            match std::fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(CoreError::storage(format!("wipe {}: {e}", path.display()))),
+            }
+        }
+        let key = self.keystore.database_key(&self.data_dir)?;
+        db.store = Store::open(&self.data_dir.join(DB_FILE), &key)?;
+        db.identity = None;
+        db.my_aik = Vec::new();
+        db.live = Live::default();
+        drop(db);
+        self.sh.emit(Event::ContactsChanged);
+        self.sh.emit(Event::ConversationsChanged);
         Ok(())
     }
 
@@ -602,6 +695,23 @@ impl Core {
         Ok(())
     }
 
+    /// v1.1: our own profile as last published (by any of our devices).
+    pub async fn my_profile(&self) -> Result<ProfileView> {
+        Ok(profile::my_profile(self.sh.db()?.store.conn())?
+            .map(profile::to_view)
+            .unwrap_or(ProfileView {
+                display_name: String::new(),
+                avatar: None,
+                personal_message: String::new(),
+                away_message: String::new(),
+            }))
+    }
+
+    /// v1.1: whether our account is Busy.
+    pub async fn busy(&self) -> Result<bool> {
+        Ok(self.sh.db()?.live.busy)
+    }
+
     pub async fn settings(&self) -> Result<Settings> {
         selfsync::settings(self.sh.db()?.store.conn())
     }
@@ -629,27 +739,82 @@ impl Core {
         }
         Ok(())
     }
-    pub async fn change_email(&self, _new_email: &str, _password: &str) -> Result<()> {
-        stub!("change_email", "M3")
+    /// F005: changes our account's email (the password confirms it). The account ID
+    /// stays; contacts see the new address (ContactUpdate), our other devices pick
+    /// it up on their next connect.
+    pub async fn change_email(&self, new_email: &str, password: &str) -> Result<()> {
+        let email = new_email.trim().to_lowercase();
+        if email.len() < 3 || !email.contains('@') || email.chars().any(char::is_whitespace) {
+            return Err(CoreError::invalid("not an email address"));
+        }
+        self.sh
+            .connection()?
+            .request_ok(Body::ChangeEmail(wire::ChangeEmail {
+                new_email: email.clone(),
+                password: password.into(),
+            }))
+            .await?;
+        let mut db = self.sh.db()?;
+        storage::set_email(db.store.conn(), &email)?;
+        if let Some(id) = db.identity.as_mut() {
+            id.email = email;
+        }
+        Ok(())
     }
-    pub async fn allow_urgent(&self, _account_id: AccountId, _allow: bool) -> Result<()> {
-        stub!("allow_urgent", "M3")
+
+    /// F051: allows (or stops allowing) `account_id` to send us urgent messages,
+    /// which then notify even when the chat is muted or we're Busy. Synced to our
+    /// devices (AccountData.Settings.urgent_allowed); `ContactView.urgent_allowed`.
+    pub async fn allow_urgent(&self, account_id: AccountId, allow: bool) -> Result<()> {
+        let mut changed = false;
+        self.change_account_data(|c| {
+            changed = selfsync::set_urgent_allowed(c, &account_id, allow)?;
+            Ok(())
+        })?;
+        if changed {
+            self.sh.emit(Event::ContactsChanged);
+        }
+        Ok(())
     }
 
     // -----------------------------------------------------------------------
     // Conversations and messages
 
-    /// DMs and groups (the self group isn't listed), with unread counts (F033), read
-    /// position (F069) and chat state.
+    /// DMs, groups and "Note to self" (the self group, kind `SelfGroup`, F038), with
+    /// unread counts (F033), read position (F069) and chat state: pinned first, then
+    /// by last activity; archived ones are left out (F131, see
+    /// [`Core::conversations_filtered`]).
     pub async fn conversations(&self) -> Result<Vec<ConversationView>> {
+        self.conversations_filtered(false).await
+    }
+
+    /// [`Core::conversations`], with archived conversations if `include_archived`.
+    pub async fn conversations_filtered(
+        &self,
+        include_archived: bool,
+    ) -> Result<Vec<ConversationView>> {
+        sync::sweep_expired(&self.sh)?;
         let db = self.sh.db()?;
-        messages::list_conversations(db.store.conn(), |_| 2)
+        messages::list_conversations_filtered(db.store.conn(), include_archived, |_| 2)
     }
 
     /// The DM with a contact (created automatically on acceptance).
     pub async fn dm_with(&self, account_id: AccountId) -> Result<ConversationId> {
         messages::dm_with(self.sh.db()?.store.conn(), &account_id)?
             .ok_or_else(|| CoreError::not_found("no DM with this account (yet)"))
+    }
+
+    /// M3 (F038): our "Note to self" conversation (the self group); messages sent
+    /// there reach all our devices.
+    pub async fn note_to_self(&self) -> Result<ConversationId> {
+        let db = self.sh.db()?;
+        let gid = mls::self_group_id(&db.ident()?.account_id);
+        if messages::conversation_state(db.store.conn(), &gid)? != Some(messages::STATE_ACTIVE) {
+            return Err(CoreError::not_found(
+                "not ready yet (this device joins the self group after connecting)",
+            ));
+        }
+        Ok(gid)
     }
 
     /// Messages before `before` (exclusive), newest last.
@@ -659,17 +824,45 @@ impl Core {
         before: Option<MessageId>,
         limit: u32,
     ) -> Result<Vec<MessageView>> {
+        sync::sweep_expired(&self.sh)?;
         messages::list_messages(self.sh.db()?.store.conn(), &conv, before.as_ref(), limit)
     }
 
     /// Queues a text message; it's sent (and retried) by the sync engine.
+    ///
+    /// - `markdown`: the body uses content.proto's markdown subset (F039, spoilers
+    ///   F066); the core stores it as is, the app renders it.
+    /// - `reply_to` (F043): a message of this conversation.
+    /// - `mentions` (F045): UTF-8 byte ranges of the body, not overlapping.
+    /// - `urgent`/`silent` (F051): see `inbound::notify_decision`.
+    ///
+    /// The conversation's disappearing setting applies (F056). In "Note to self"
+    /// the message goes to all our devices. Replying from a notification is
+    /// `send_text` (with `reply_to`) followed by `mark_read` (F032).
     pub async fn send_text(&self, conv: ConversationId, text: SendText) -> Result<MessageId> {
         if text.body.is_empty() {
             return Err(CoreError::invalid("empty message"));
         }
+        if text.body.len() > messages::MAX_TEXT_BYTES {
+            return Err(CoreError::invalid(format!(
+                "a message has at most {} bytes",
+                messages::MAX_TEXT_BYTES
+            )));
+        }
+        if text.urgent && text.silent {
+            return Err(CoreError::invalid("a message can't be urgent and silent"));
+        }
+        messages::check_mentions(&text.body, &text.mentions)?;
+        if let Some(r) = &text.reply_to {
+            let db = self.sh.db()?;
+            match messages::target(db.store.conn(), &conv, r)? {
+                Some(t) if !t.system && !t.deleted => {}
+                _ => return Err(CoreError::not_found("the message replied to isn't here")),
+            }
+        }
         let mid = new_uuid_v7();
         let content = messages::text_content(&mid, &text);
-        self.queue_displayed(conv, mid, content).await
+        self.queue_displayed(conv, mid, content, true).await
     }
 
     /// Sends a nudge (F027). Receivers ignore nudges more often than every 10 s.
@@ -681,15 +874,20 @@ impl Core {
             body: Some(content::content::Body::Nudge(content::Nudge {})),
             ..Default::default()
         };
-        self.queue_displayed(conv, mid, content).await.map(|_| ())
+        self.queue_displayed(conv, mid, content, false)
+            .await
+            .map(|_| ())
     }
 
-    /// Stores an outgoing displayed message and queues it.
+    /// Stores an outgoing displayed message and queues it. Text (`note`) may also go
+    /// to the self group (note to self); the conversation's disappearing setting is
+    /// copied into the Content (F056).
     async fn queue_displayed(
         &self,
         conv: ConversationId,
         mid: MessageId,
-        content: content::Content,
+        mut content: content::Content,
+        note: bool,
     ) -> Result<MessageId> {
         let ev = {
             let mut db = self.sh.db()?;
@@ -697,10 +895,11 @@ impl Core {
             let id = db.ident()?;
             let c = db.store.conn();
             if messages::conversation_state(c, &conv)? != Some(messages::STATE_ACTIVE)
-                || messages::conversation_kind(c, &conv)? == Some(messages::CONV_SELF)
+                || (!note && messages::conversation_kind(c, &conv)? == Some(messages::CONV_SELF))
             {
                 return Err(CoreError::not_found("no such conversation"));
             }
+            content.disappear_after_s = messages::disappear_after(c, &conv)?;
             let content = content.encode_to_vec();
             let padded = messages::pad(&content)?;
             db.store.tx(|c| {
@@ -762,20 +961,115 @@ impl Core {
         self.sh.wake.notify_one();
         Ok(())
     }
+
+    /// Checks that we may change one of our messages in `conv` (sent by us, still
+    /// there) and returns it.
+    fn own_target(
+        c: &rusqlite::Connection,
+        me: &Id,
+        conv: &ConversationId,
+        id: &MessageId,
+        window: Option<i64>,
+    ) -> Result<messages::Target> {
+        if messages::conversation_state(c, conv)? != Some(messages::STATE_ACTIVE) {
+            return Err(CoreError::not_found("no such conversation"));
+        }
+        let t = messages::target(c, conv, id)?
+            .ok_or_else(|| CoreError::not_found("no such message"))?;
+        if t.sender != *me || t.system {
+            return Err(CoreError::forbidden("only the sender can do this"));
+        }
+        if window.is_some_and(|w| now_ms() - t.sent_at > w) {
+            return Err(CoreError::forbidden("the message is too old for this"));
+        }
+        Ok(t)
+    }
+
+    /// Edits one of our text messages (F047): everyone gets the new text
+    /// (Content.Edit; receivers accept edits only from the original sender), the
+    /// message shows `edited`, and every version stays in [`Core::edit_history`].
+    /// Mentions move with their text. No time limit yet
+    /// (`messages::EDIT_WINDOW_MS`).
     pub async fn edit(
         &self,
-        _conv: ConversationId,
-        _message_id: MessageId,
-        _new_body: String,
+        conv: ConversationId,
+        message_id: MessageId,
+        new_body: String,
     ) -> Result<()> {
-        stub!("edit", "M3")
+        if new_body.is_empty() || new_body.len() > messages::MAX_TEXT_BYTES {
+            return Err(CoreError::invalid(format!(
+                "a message has 1 to {} bytes",
+                messages::MAX_TEXT_BYTES
+            )));
+        }
+        let view = {
+            let db = self.sh.db()?;
+            let me = db.ident()?.account_id;
+            db.store.tx(|c| {
+                let t = Self::own_target(c, &me, &conv, &message_id, messages::EDIT_WINDOW_MS)?;
+                let Some((old, markdown)) = &t.text else {
+                    return Err(CoreError::invalid("only text messages can be edited"));
+                };
+                if *old == new_body {
+                    return Ok(None);
+                }
+                let mentions = messages::carry_mentions(old, &new_body, &t.mentions);
+                let content = messages::edit_content(&message_id, &new_body, *markdown, &mentions);
+                let raw = content.encode_to_vec();
+                let view = messages::apply_edit(c, &conv, &me, &raw, &content)?;
+                sync::queue_content(c, &conv, &content, "edit")?;
+                Ok(view)
+            })?
+        };
+        if let Some(m) = view {
+            self.sh.emit(Event::MessageUpdated { conv, message: m });
+            self.sh.emit(Event::ConversationsChanged);
+            self.sh.wake.notify_one();
+        }
+        Ok(())
     }
+
+    /// F047: the versions of a message, oldest (the original) first.
+    pub async fn edit_history(
+        &self,
+        conv: ConversationId,
+        message_id: MessageId,
+    ) -> Result<Vec<EditView>> {
+        messages::edit_history(self.sh.db()?.store.conn(), &conv, &message_id)
+    }
+
+    /// Deletes one of our messages for everyone (F048): it becomes a tombstone
+    /// (`deleted`, no body, reactions or edits) here and for every receiver, who
+    /// accept it only from the sender. No time limit yet
+    /// (`messages::DELETE_WINDOW_MS`).
     pub async fn delete_for_everyone(
         &self,
-        _conv: ConversationId,
-        _message_id: MessageId,
+        conv: ConversationId,
+        message_id: MessageId,
     ) -> Result<()> {
-        stub!("delete_for_everyone", "M3")
+        let view = {
+            let db = self.sh.db()?;
+            let me = db.ident()?.account_id;
+            db.store.tx(|c| -> Result<Option<MessageView>> {
+                let t = Self::own_target(c, &me, &conv, &message_id, messages::DELETE_WINDOW_MS)?;
+                if t.deleted {
+                    return Ok(None);
+                }
+                let content =
+                    messages::new_content(content::content::Body::Delete(content::Delete {
+                        target_id: message_id.to_vec(),
+                    }));
+                let view = messages::apply_delete(c, &conv, &me, &message_id, content.sent_at_ms)?;
+                sync::queue_content(c, &conv, &content, "delete")?;
+                Ok(view)
+            })?
+        };
+        if let Some(m) = view {
+            self.sh.emit(Event::MessageUpdated { conv, message: m });
+            self.sh.emit(Event::ConversationsChanged);
+            self.sh.wake.notify_one();
+        }
+        Ok(())
     }
     /// Deletes messages on all our devices only (F049).
     pub async fn delete_for_me(&self, conv: ConversationId, ids: Vec<MessageId>) -> Result<()> {
@@ -799,7 +1093,10 @@ impl Core {
             })?
         };
         for v in views {
-            self.sh.emit(Event::MessageUpdated { conv, message: v });
+            self.sh.emit(Event::MessageRemoved {
+                conv,
+                message_id: v.id,
+            });
         }
         self.sh.emit(Event::ConversationsChanged);
         self.sh.wake.notify_one();
@@ -809,14 +1106,14 @@ impl Core {
     /// Clears a conversation's history on all our devices (F049).
     pub async fn clear_history(&self, conv: ConversationId) -> Result<()> {
         let now = now_ms();
-        {
+        let removed = {
             let db = self.sh.db()?;
             let me = db.ident()?.account_id;
             db.store.tx(|c| {
                 if messages::conversation_state(c, &conv)?.is_none() {
                     return Err(CoreError::not_found("no such conversation"));
                 }
-                messages::clear_history(c, &conv, now)?;
+                let removed = messages::clear_history_ids(c, &conv, now)?;
                 let p = MlsProvider::new(&db.crypto, c);
                 selfsync::send(
                     &p,
@@ -827,21 +1124,16 @@ impl Core {
                         message_ids: vec![],
                         clear_before_ms: now,
                     }),
-                )
-            })?;
+                )?;
+                Ok(removed)
+            })?
+        };
+        for message_id in removed {
+            self.sh.emit(Event::MessageRemoved { conv, message_id });
         }
         self.sh.emit(Event::ConversationsChanged);
         self.sh.wake.notify_one();
         Ok(())
-    }
-    pub async fn react(
-        &self,
-        _conv: ConversationId,
-        _message_id: MessageId,
-        _emoji: String,
-        _remove: bool,
-    ) -> Result<()> {
-        stub!("react", "M2")
     }
     /// Typing indicator (F026): "started" at most every 5 s while typing, "stopped"
     /// once. Ephemeral: only connected devices get it, nothing is queued offline.
@@ -957,98 +1249,755 @@ impl Core {
         }
         Ok(())
     }
+
+    /// F128: local full-text search (SQLite FTS5) over message text, newest first,
+    /// in one conversation or all. Every word of `query` must match (as a prefix);
+    /// the input is never interpreted as FTS syntax. Markdown and spoiler markers
+    /// aren't part of the indexed text; deleted and expired messages aren't found.
     pub async fn search(
         &self,
-        _query: &str,
-        _conv: Option<ConversationId>,
-        _limit: u32,
+        query: &str,
+        conv: Option<ConversationId>,
+        limit: u32,
     ) -> Result<Vec<SearchHit>> {
-        stub!("search", "M3")
+        sync::sweep_expired(&self.sh)?;
+        messages::search(
+            self.sh.db()?.store.conn(),
+            query,
+            conv.as_ref(),
+            limit.min(500),
+        )
     }
-    pub async fn permalink(&self, _conv: ConversationId, _message_id: MessageId) -> Result<String> {
-        stub!("permalink", "M3")
+
+    /// F129: a link to a message, `msv://m/<conversation>/<message>` (base64url).
+    /// Only meaningful to our own devices and the conversation's members.
+    pub async fn permalink(&self, conv: ConversationId, message_id: MessageId) -> Result<String> {
+        if messages::target(self.sh.db()?.store.conn(), &conv, &message_id)?.is_none() {
+            return Err(CoreError::not_found("no such message"));
+        }
+        Ok(messages::permalink(&conv, &message_id))
     }
+
+    /// Parses a permalink: `None` if we don't have that message (InvalidInput if it
+    /// isn't a message link at all). Jump there with `messages_around`.
     pub async fn resolve_permalink(
         &self,
-        _url: &str,
+        url: &str,
     ) -> Result<Option<(ConversationId, MessageId)>> {
-        stub!("resolve_permalink", "M3")
+        let (conv, id) = messages::parse_permalink(url)?;
+        sync::sweep_expired(&self.sh)?;
+        Ok(messages::target(self.sh.db()?.store.conn(), &conv, &id)?.map(|_| (conv, id)))
     }
+
+    /// F129 (jump to date / permalink): up to `limit` messages around a message or
+    /// a time (the first message sent at or after it, else the newest), oldest
+    /// first, about half of them before the anchor. Page on with `messages`.
     pub async fn messages_around(
         &self,
-        _conv: ConversationId,
-        _anchor: Anchor,
-        _limit: u32,
+        conv: ConversationId,
+        anchor: Anchor,
+        limit: u32,
     ) -> Result<Vec<MessageView>> {
-        stub!("messages_around", "M3")
+        sync::sweep_expired(&self.sh)?;
+        let db = self.sh.db()?;
+        let c = db.store.conn();
+        if messages::conversation_state(c, &conv)?.is_none() {
+            return Err(CoreError::not_found("no such conversation"));
+        }
+        messages::messages_around(c, &conv, &anchor, limit)
     }
 
     // -----------------------------------------------------------------------
     // Groups (M2)
 
+    /// Creates a group (F073) with all devices of `members` (accepted contacts) and
+    /// of our own account; we are its first admin. The add commit is sent by the
+    /// engine; the conversation is listed at once.
     pub async fn create_group(
         &self,
-        _name: String,
-        _members: Vec<AccountId>,
+        name: String,
+        members: Vec<AccountId>,
     ) -> Result<ConversationId> {
-        stub!("create_group", "M2")
+        let name = group_name(&name)?;
+        let me = self.sh.db()?.ident()?.account_id;
+        let mut members = members;
+        members.sort();
+        members.dedup();
+        members.retain(|m| *m != me);
+        if members.len() + 1 > groups::MAX_GROUP_ACCOUNTS {
+            return Err(CoreError::invalid(format!(
+                "a group has at most {} members",
+                groups::MAX_GROUP_ACCOUNTS
+            )));
+        }
+        self.check_contacts(&members)?;
+        let conn = self.sh.connection()?;
+        let mut kps = self.claim_accounts(&conn, &members, true).await?;
+        kps.extend(self.claim_own_devices(&conn).await?);
+        let gid: Id = crate::keys::random_bytes::<16>();
+        {
+            let db = self.sh.db()?;
+            let id = db.ident()?;
+            db.store.tx(|c| {
+                let p = MlsProvider::new(&db.crypto, c);
+                let g = mls::create_group_with_meta(
+                    &p,
+                    id,
+                    &gid,
+                    &groups::Meta::new_group(&name, &me).encode(),
+                )?;
+                messages::insert_conversation(
+                    c,
+                    &gid,
+                    messages::CONV_GROUP,
+                    None,
+                    &name,
+                    messages::STATE_ACTIVE,
+                )?;
+                group_ops::refresh_cache(c, &gid, &g, &me)
+            })?;
+        }
+        if let Err(e) = conn
+            .request_ok(Body::CreateGroup(wire::CreateGroup {
+                group_id: gid.to_vec(),
+            }))
+            .await
+        {
+            let db = self.sh.db()?;
+            db.store.tx(|c| {
+                let p = MlsProvider::new(&db.crypto, c);
+                if let Some(mut g) = mls::load_group(&p, &gid)? {
+                    mls::delete_group(&p, &mut g)?;
+                }
+                messages::delete_conversation(c, &gid)
+            })?;
+            return Err(e);
+        }
+        if !kps.is_empty() {
+            self.queue_op(&gid, &groups::Op::Add { key_packages: kps })?;
+        }
+        self.sh.emit(Event::ConversationsChanged);
+        Ok(gid)
     }
-    pub async fn add_members(&self, _conv: ConversationId, _members: Vec<AccountId>) -> Result<()> {
-        stub!("add_members", "M2")
+
+    /// Adds accounts (our accepted contacts) to a group; admins only (F081).
+    pub async fn add_members(&self, conv: ConversationId, members: Vec<AccountId>) -> Result<()> {
+        let g = self.group(&conv)?;
+        g.require_admin()?;
+        let mut members: Vec<Id> = members
+            .into_iter()
+            .filter(|m| !g.accounts.contains(m))
+            .collect();
+        members.sort();
+        members.dedup();
+        if members.is_empty() {
+            return Ok(());
+        }
+        if g.accounts.len() + members.len() > groups::MAX_GROUP_ACCOUNTS {
+            return Err(CoreError::invalid(format!(
+                "a group has at most {} members",
+                groups::MAX_GROUP_ACCOUNTS
+            )));
+        }
+        self.check_contacts(&members)?;
+        let conn = self.sh.connection()?;
+        let kps = self.claim_accounts(&conn, &members, true).await?;
+        self.queue_op(&conv, &groups::Op::Add { key_packages: kps })
     }
-    pub async fn remove_member(&self, _conv: ConversationId, _account_id: AccountId) -> Result<()> {
-        stub!("remove_member", "M2")
+
+    /// Removes an account (all its devices) from a group; admins only (F187).
+    pub async fn remove_member(&self, conv: ConversationId, account_id: AccountId) -> Result<()> {
+        let g = self.group(&conv)?;
+        g.require_admin()?;
+        if account_id == g.me {
+            return Err(CoreError::invalid("use leave() to leave a group"));
+        }
+        if !g.accounts.contains(&account_id) {
+            return Err(CoreError::not_found("not a member of this group"));
+        }
+        self.queue_op(
+            &conv,
+            &groups::Op::Remove {
+                devices: vec![],
+                accounts: vec![hex::encode(account_id)],
+            },
+        )
     }
-    pub async fn leave(&self, _conv: ConversationId) -> Result<()> {
-        stub!("leave", "M2")
+
+    /// Leaves a group (F082): our other devices are removed by our own commit, then
+    /// another member commits our removal proposal. If we were the last admin, the
+    /// longest-standing remaining member becomes admin.
+    pub async fn leave(&self, conv: ConversationId) -> Result<()> {
+        let g = self.group(&conv)?;
+        if g.state != messages::STATE_ACTIVE {
+            return Ok(());
+        }
+        {
+            let db = self.sh.db()?;
+            db.store.tx(|c| {
+                messages::set_conversation_state(c, &conv, messages::STATE_LEAVING)?;
+                group_ops::queue_op(c, &conv, &groups::Op::Leave)
+            })?;
+        }
+        self.sh.emit(Event::ConversationsChanged);
+        self.sh.wake.notify_one();
+        Ok(())
     }
-    pub async fn rename_group(&self, _conv: ConversationId, _name: String) -> Result<()> {
-        stub!("rename_group", "M2")
+
+    /// Renames a group; admins only (F084).
+    pub async fn rename_group(&self, conv: ConversationId, name: String) -> Result<()> {
+        let name = group_name(&name)?;
+        self.group(&conv)?.require_admin()?;
+        self.queue_op(&conv, &groups::Op::Rename { name })
     }
-    pub async fn set_group_avatar(&self, _conv: ConversationId, _image: Vec<u8>) -> Result<()> {
-        stub!("set_group_avatar", "M2")
+
+    /// Sets (or, with an empty image, removes) the group picture; admins only. The
+    /// image travels as GroupAvatar content; GroupMeta names its SHA-256.
+    pub async fn set_group_avatar(&self, conv: ConversationId, image: Vec<u8>) -> Result<()> {
+        self.group(&conv)?.require_admin()?;
+        if image.len() > groups::MAX_AVATAR_BYTES {
+            return Err(CoreError::invalid(format!(
+                "group picture is {} bytes; at most {} are allowed",
+                image.len(),
+                groups::MAX_AVATAR_BYTES
+            )));
+        }
+        let sha = if image.is_empty() {
+            vec![]
+        } else {
+            Sha256::digest(&image).to_vec()
+        };
+        {
+            let db = self.sh.db()?;
+            db.store.tx(|c| {
+                if !image.is_empty() {
+                    messages::store_group_avatar(c, &conv, &sha, &image)?;
+                    let content = messages::new_content(content::content::Body::GroupAvatar(
+                        content::GroupAvatar { image },
+                    ));
+                    sync::queue_content(c, &conv, &content, "group_avatar")?;
+                }
+                group_ops::queue_op(
+                    c,
+                    &conv,
+                    &groups::Op::Avatar {
+                        sha256: hex::encode(&sha),
+                    },
+                )
+            })?;
+        }
+        self.sh.wake.notify_one();
+        Ok(())
     }
+
+    /// Grants or revokes the admin role; admins only. A group keeps at least one admin.
     pub async fn set_admin(
         &self,
-        _conv: ConversationId,
-        _account_id: AccountId,
-        _admin: bool,
+        conv: ConversationId,
+        account_id: AccountId,
+        admin: bool,
     ) -> Result<()> {
-        stub!("set_admin", "M2")
+        let g = self.group(&conv)?;
+        g.require_admin()?;
+        if !g.accounts.contains(&account_id) {
+            return Err(CoreError::not_found("not a member of this group"));
+        }
+        if !admin && g.meta.admins() == [account_id] {
+            return Err(CoreError::invalid("a group needs at least one admin"));
+        }
+        if g.meta.is_admin(&account_id) == admin {
+            return Ok(());
+        }
+        self.queue_op(
+            &conv,
+            &groups::Op::SetAdmin {
+                account: hex::encode(account_id),
+                admin,
+            },
+        )
     }
-    pub async fn set_disappearing(&self, _conv: ConversationId, _seconds: u32) -> Result<()> {
-        stub!("set_disappearing", "M3")
+
+    /// F056: sets how long new messages in `conv` last (0 = off), by a commit that
+    /// changes GroupMeta.disappear_after_s: admins only in groups, either side in
+    /// DMs. Everyone sees a `DisappearingChanged` system line; messages sent from
+    /// then on carry the setting, and every device deletes them once expired
+    /// (timer from the send time, see `messages::disappear_start`).
+    pub async fn set_disappearing(&self, conv: ConversationId, seconds: u32) -> Result<()> {
+        if seconds > MAX_DISAPPEAR_S {
+            return Err(CoreError::invalid(
+                "disappearing messages last at most a year",
+            ));
+        }
+        let (kind, current) = {
+            let db = self.sh.db()?;
+            let c = db.store.conn();
+            (
+                messages::conversation_kind(c, &conv)?,
+                messages::disappear_after(c, &conv)?,
+            )
+        };
+        match kind {
+            Some(messages::CONV_GROUP) => self.group(&conv)?.require_admin()?,
+            Some(messages::CONV_DM) => {
+                let db = self.sh.db()?;
+                if messages::conversation_state(db.store.conn(), &conv)?
+                    != Some(messages::STATE_ACTIVE)
+                {
+                    return Err(CoreError::not_found("no such conversation"));
+                }
+            }
+            Some(_) => {
+                return Err(CoreError::invalid(
+                    "notes to self don't disappear (there's nobody to agree with)",
+                ));
+            }
+            None => return Err(CoreError::not_found("no such conversation")),
+        }
+        if seconds == current {
+            return Ok(());
+        }
+        self.queue_op(&conv, &groups::Op::Disappearing { seconds })
     }
-    pub async fn group_members(&self, _conv: ConversationId) -> Result<Vec<MemberView>> {
-        stub!("group_members", "M2")
+
+    /// Members of a DM or group with their role and devices (by tenure for groups).
+    pub async fn group_members(&self, conv: ConversationId) -> Result<Vec<MemberView>> {
+        let db = self.sh.db()?;
+        let id = db.ident()?;
+        let c = db.store.conn();
+        let kind = messages::conversation_kind(c, &conv)?
+            .filter(|k| *k != messages::CONV_SELF)
+            .ok_or_else(|| CoreError::not_found("no such conversation"))?;
+        let p = MlsProvider::new(&db.crypto, c);
+        let Some(g) = mls::load_group(&p, &conv)? else {
+            return Ok(vec![]); // left
+        };
+        let meta = group_ops::meta_of(&g);
+        let leaves = mls::leaves(&g);
+        let mut accounts: Vec<Id> = meta
+            .tenure
+            .iter()
+            .copied()
+            .filter(|a| leaves.iter().any(|l| l.account == *a))
+            .collect();
+        for l in &leaves {
+            if !accounts.contains(&l.account) {
+                accounts.push(l.account);
+            }
+        }
+        let my_name = profile::my_profile(c)?
+            .map(|p| p.display_name)
+            .filter(|n| !n.trim().is_empty());
+        let mut out = Vec::new();
+        for a in accounts {
+            out.push(MemberView {
+                account_id: a,
+                role: if kind == messages::CONV_DM || meta.is_admin(&a) {
+                    Role::Admin
+                } else {
+                    Role::Member
+                },
+                devices: leaves
+                    .iter()
+                    .filter(|l| l.account == a)
+                    .filter_map(|l| DeviceKind::from_wire(l.kind))
+                    .collect(),
+                display_name: if a == id.account_id {
+                    my_name.clone()
+                } else {
+                    contacts::display_name(c, &a)?.filter(|n| !n.is_empty())
+                },
+            });
+        }
+        Ok(out)
+    }
+
+    fn group(&self, conv: &ConversationId) -> Result<GroupState> {
+        let db = self.sh.db()?;
+        let id = db.ident()?;
+        let c = db.store.conn();
+        if messages::conversation_kind(c, conv)? != Some(messages::CONV_GROUP) {
+            return Err(CoreError::not_found("no such group"));
+        }
+        let state = messages::conversation_state(c, conv)?.unwrap_or(messages::STATE_LEFT);
+        let p = MlsProvider::new(&db.crypto, c);
+        let g = mls::load_group(&p, conv)?.filter(|_| state != messages::STATE_LEFT);
+        let Some(g) = g else {
+            return Err(CoreError::forbidden("we are no longer in this group"));
+        };
+        let mut accounts: Vec<Id> = mls::leaves(&g).iter().map(|l| l.account).collect();
+        accounts.sort();
+        accounts.dedup();
+        Ok(GroupState {
+            me: id.account_id,
+            meta: group_ops::meta_of(&g),
+            accounts,
+            state,
+            unchecked: db.live.debug_unchecked,
+        })
+    }
+
+    fn check_contacts(&self, accounts: &[Id]) -> Result<()> {
+        let db = self.sh.db()?;
+        if db.live.debug_unchecked {
+            return Ok(());
+        }
+        for a in accounts {
+            if contacts::state_of(db.store.conn(), a)? != Some(wire::ContactState::Accepted) {
+                return Err(CoreError::forbidden(format!(
+                    "{} isn't an accepted contact",
+                    hex::encode(a)
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    fn queue_op(&self, conv: &ConversationId, op: &groups::Op) -> Result<()> {
+        group_ops::queue_op(self.sh.db()?.store.conn(), conv, op)?;
+        self.sh.wake.notify_one();
+        Ok(())
+    }
+
+    /// Claims and checks KeyPackages for every device of `accounts` (contacts).
+    async fn claim_accounts(
+        &self,
+        conn: &transport::Connection,
+        accounts: &[Id],
+        required: bool,
+    ) -> Result<Vec<groups::ClaimedKp>> {
+        let mut out = Vec::new();
+        for a in accounts {
+            let Body::ClaimedKeyPackages(claimed) = conn
+                .request(Body::ClaimKeyPackages(wire::ClaimKeyPackages {
+                    account_id: a.to_vec(),
+                }))
+                .await?
+            else {
+                return Err(CoreError::network("expected claimed_key_packages"));
+            };
+            let db = self.sh.db()?;
+            let me = db.ident()?.account_id;
+            let found = db.store.tx(|c| -> Result<Vec<groups::ClaimedKp>> {
+                if *a != me
+                    && let contacts::AikCheck::Changed { .. } =
+                        contacts::check_claimed_aik(c, a, &claimed.account_identity_key)?
+                {
+                    return Err(CoreError::crypto(format!(
+                        "{}'s identity key changed; verify it before adding them",
+                        hex::encode(a)
+                    )));
+                }
+                let p = MlsProvider::new(&db.crypto, c);
+                let aiks = sync::Aiks { c, me, my_aik: &db.my_aik };
+                let mut found = Vec::new();
+                for dk in &claimed.devices {
+                    let Ok(dev) = crate::keys::id_from(&dk.device_id, "device") else {
+                        continue;
+                    };
+                    if dk.key_package.is_empty() {
+                        continue;
+                    }
+                    match mls::validate_key_package(&p, &dk.key_package, a, &dev, &aiks) {
+                        Ok(_) => found.push(groups::ClaimedKp {
+                            account: hex::encode(a),
+                            device: hex::encode(dev),
+                            key_package: hex::encode(&dk.key_package),
+                        }),
+                        Err(mls::MlsError::Core(e)) => return Err(e),
+                        Err(e) => tracing::warn!(device = %hex::encode(dev), error = %e, "skipping invalid key package"),
+                    }
+                }
+                Ok(found)
+            })?;
+            if found.is_empty() && required {
+                return Err(CoreError::not_found(format!(
+                    "{} has no device that can be added right now",
+                    hex::encode(a)
+                )));
+            }
+            out.extend(found);
+        }
+        Ok(out)
+    }
+
+    /// KeyPackages of our other devices (for a new group).
+    async fn claim_own_devices(
+        &self,
+        conn: &transport::Connection,
+    ) -> Result<Vec<groups::ClaimedKp>> {
+        let (me, my_device) = {
+            let db = self.sh.db()?;
+            let id = db.ident()?;
+            (id.account_id, id.device_id)
+        };
+        let Body::Devices(d) = conn
+            .request(Body::ListDevices(wire::ListDevices {}))
+            .await?
+        else {
+            return Err(CoreError::network("expected devices"));
+        };
+        if d.devices.len() <= 1 {
+            return Ok(vec![]);
+        }
+        let mut kps = self.claim_accounts(conn, &[me], false).await?;
+        kps.retain(|k| k.device != hex::encode(my_device));
+        Ok(kps)
+    }
+
+    // -----------------------------------------------------------------------
+    // Reactions (M2)
+
+    /// Adds or removes our reaction to a message (F042).
+    pub async fn react(
+        &self,
+        conv: ConversationId,
+        message_id: MessageId,
+        emoji: String,
+        remove: bool,
+    ) -> Result<()> {
+        let emoji = emoji.trim().to_string();
+        if emoji.is_empty() || emoji.len() > messages::MAX_REACTION_BYTES {
+            return Err(CoreError::invalid("a reaction is 1 to 64 bytes of emoji"));
+        }
+        let view = {
+            let db = self.sh.db()?;
+            let me = db.ident()?.account_id;
+            db.store.tx(|c| {
+                if messages::conversation_state(c, &conv)? != Some(messages::STATE_ACTIVE)
+                    || messages::conversation_kind(c, &conv)? == Some(messages::CONV_SELF)
+                {
+                    return Err(CoreError::not_found("no such conversation"));
+                }
+                match messages::target(c, &conv, &message_id)? {
+                    Some(t) if !t.deleted && !t.system => {}
+                    _ => return Err(CoreError::not_found("no such message")),
+                }
+                let now = now_ms();
+                if !messages::apply_reaction(c, &conv, &message_id, &me, &emoji, remove, now)? {
+                    return Ok(None);
+                }
+                let content = content::Content {
+                    id: new_uuid_v7().to_vec(),
+                    sent_at_ms: now,
+                    body: Some(content::content::Body::Reaction(content::Reaction {
+                        target_id: message_id.to_vec(),
+                        emoji: emoji.clone(),
+                        remove,
+                    })),
+                    ..Default::default()
+                };
+                sync::queue_content(c, &conv, &content, "reaction")?;
+                messages::get_message(c, &conv, &message_id)
+            })?
+        };
+        if let Some(m) = view {
+            self.sh.emit(Event::MessageUpdated { conv, message: m });
+            self.sh.wake.notify_one();
+        }
+        Ok(())
     }
 
     // -----------------------------------------------------------------------
     // Devices and verification (M2)
 
+    /// Our account's devices (DeviceCerts that verify under our AIK).
     pub async fn devices(&self) -> Result<Vec<DeviceView>> {
-        stub!("devices", "M2")
+        let Body::Devices(d) = self
+            .sh
+            .connection()?
+            .request(Body::ListDevices(wire::ListDevices {}))
+            .await?
+        else {
+            return Err(CoreError::network("expected devices"));
+        };
+        let db = self.sh.db()?;
+        let id = db.ident()?;
+        let names = selfsync::device_names(db.store.conn())?;
+        let mut out = Vec::new();
+        for info in &d.devices {
+            let Some(cert) = info.device_cert.as_ref() else {
+                continue;
+            };
+            let Ok(v) = crate::keys::verify_device_cert(&db.my_aik, cert) else {
+                tracing::warn!("server lists a device whose cert doesn't verify; hidden");
+                continue;
+            };
+            let Some(kind) = DeviceKind::from_wire(v.kind) else {
+                continue;
+            };
+            let this = v.device_id == id.device_id;
+            out.push(DeviceView {
+                device_id: v.device_id,
+                kind,
+                created_at: info.created_at_ms,
+                last_seen: info.last_seen_ms,
+                this_device: this,
+                name: if this && !id.device_name.trim().is_empty() {
+                    id.device_name.clone()
+                } else if let Some((_, n)) = names.iter().find(|(d, _)| *d == v.device_id) {
+                    n.clone()
+                } else {
+                    format!("{kind:?}")
+                },
+            });
+        }
+        Ok(out)
     }
-    pub async fn revoke_device(&self, _device_id: DeviceId) -> Result<()> {
-        stub!("revoke_device", "M2")
+
+    /// Revokes another of our devices (AIK-signed): msvd drops its sessions, queue
+    /// and KeyPackages, then we remove its leaf from every conversation (self group
+    /// first). Any remaining device would do the latter too (F268).
+    pub async fn revoke_device(&self, device_id: DeviceId) -> Result<()> {
+        let rev = {
+            let db = self.sh.db()?;
+            let id = db.ident()?;
+            if device_id == id.device_id {
+                return Err(CoreError::invalid(
+                    "revoke this device from another one of your devices",
+                ));
+            }
+            crate::keys::make_revocation(&id.aik, &id.account_id, &device_id, now_ms())?
+        };
+        if !self
+            .devices()
+            .await?
+            .iter()
+            .any(|d| d.device_id == device_id)
+        {
+            return Err(CoreError::not_found("no such device"));
+        }
+        self.sh
+            .connection()?
+            .request_ok(Body::RevokeDevice(rev))
+            .await?;
+        {
+            let mut db = self.sh.db()?;
+            let me = db.ident()?.account_id;
+            db.store.tx(|c| {
+                let p = MlsProvider::new(&db.crypto, c);
+                for gid in messages::active_conversations(c, &mls::self_group_id(&me))? {
+                    if let Some(g) = mls::load_group(&p, &gid)?
+                        && mls::leaves(&g).iter().any(|l| l.device == device_id)
+                    {
+                        group_ops::queue_op(
+                            c,
+                            &gid,
+                            &groups::Op::Remove {
+                                devices: vec![hex::encode(device_id)],
+                                accounts: vec![],
+                            },
+                        )?;
+                    }
+                }
+                Ok::<_, CoreError>(())
+            })?;
+            db.live.own_devices_now = true;
+        }
+        self.sh.wake.notify_one();
+        Ok(())
     }
-    pub async fn link_new_device_show_qr(&self, _server_url: &str) -> Result<LinkSession> {
-        stub!("link_new_device_show_qr", "M2")
+
+    async fn start_link(&self, task: JoinHandle<()>) {
+        if let Some(old) = self.link.lock().await.replace(task) {
+            old.abort();
+        }
     }
-    pub async fn link_existing_scan(&self, _qr: &str) -> Result<LinkSession> {
-        stub!("link_existing_scan", "M2")
+
+    /// On the NEW device: shows a QR for an existing device to scan (§4.3). The
+    /// device registers as the platform's kind; see `link_new_device_show_qr_as`.
+    pub async fn link_new_device_show_qr(&self, server_url: &str) -> Result<LinkSession> {
+        self.link_new_device_show_qr_as(server_url, link::default_kind(), "")
+            .await
     }
+
+    /// [`Core::link_new_device_show_qr`] with an explicit device kind and name.
+    pub async fn link_new_device_show_qr_as(
+        &self,
+        server_url: &str,
+        kind: DeviceKind,
+        name: &str,
+    ) -> Result<LinkSession> {
+        let (qr, task) = link::new_show(
+            self.sh.clone(),
+            server_url,
+            link::NewDevice {
+                kind,
+                name: name.into(),
+            },
+        )
+        .await?;
+        self.start_link(task).await;
+        Ok(LinkSession { qr })
+    }
+
+    /// On the EXISTING device: scans the new device's QR.
+    pub async fn link_existing_scan(&self, qr: &str) -> Result<LinkSession> {
+        let task = link::existing_scan(self.sh.clone(), qr).await?;
+        self.start_link(task).await;
+        Ok(LinkSession { qr: String::new() })
+    }
+
+    /// On the EXISTING device: shows a QR for the new device to scan.
     pub async fn link_existing_show_qr(&self) -> Result<LinkSession> {
-        stub!("link_existing_show_qr", "M2")
+        let (qr, task) = link::existing_show(self.sh.clone()).await?;
+        self.start_link(task).await;
+        Ok(LinkSession { qr })
     }
-    pub async fn link_new_scan(&self, _server_url: &str, _qr: &str) -> Result<LinkSession> {
-        stub!("link_new_scan", "M2")
+
+    /// On the NEW device: scans the existing device's QR (`server_url` may be empty:
+    /// the QR names the server).
+    pub async fn link_new_scan(&self, server_url: &str, qr: &str) -> Result<LinkSession> {
+        self.link_new_scan_as(server_url, qr, link::default_kind(), "")
+            .await
     }
-    pub async fn safety_number(&self, _account_id: AccountId) -> Result<SafetyNumber> {
-        stub!("safety_number", "M2")
+
+    /// [`Core::link_new_scan`] with an explicit device kind and name.
+    pub async fn link_new_scan_as(
+        &self,
+        server_url: &str,
+        qr: &str,
+        kind: DeviceKind,
+        name: &str,
+    ) -> Result<LinkSession> {
+        let task = link::new_scan(
+            self.sh.clone(),
+            server_url,
+            qr,
+            link::NewDevice {
+                kind,
+                name: name.into(),
+            },
+        )
+        .await?;
+        self.start_link(task).await;
+        Ok(LinkSession { qr: String::new() })
     }
-    pub async fn mark_verified(&self, _account_id: AccountId, _verified: bool) -> Result<()> {
-        stub!("mark_verified", "M2")
+
+    /// The safety number with a contact (or group member), see [`crate::safety`].
+    pub async fn safety_number(&self, account_id: AccountId) -> Result<SafetyNumber> {
+        let db = self.sh.db()?;
+        let id = db.ident()?;
+        let theirs = contacts::verified_aik(db.store.conn(), &account_id)?
+            .ok_or_else(|| CoreError::not_found("no identity key known for this account"))?;
+        Ok(safety::safety_number(
+            (&id.account_id, &db.my_aik),
+            (&account_id, &theirs),
+        ))
+    }
+
+    /// Marks a contact verified (safety numbers compared) or not. Display only (F171);
+    /// a key change clears it.
+    pub async fn mark_verified(&self, account_id: AccountId, verified: bool) -> Result<()> {
+        // Synced to our other devices with the AIK it is about (AccountData).
+        let mut changed = false;
+        self.change_account_data(|c| {
+            changed = contacts::set_verified(c, &account_id, verified)?;
+            Ok(())
+        })?;
+        if changed {
+            self.sh.emit(Event::ContactsChanged);
+        }
+        Ok(())
     }
 
     // -----------------------------------------------------------------------
@@ -1099,87 +2048,40 @@ impl Core {
         Ok(())
     }
 
-    /// TEST ONLY: makes `new` (an empty core) another device of this account by
-    /// copying the AIK and profile key in-process, then registering a device with the
-    /// server. M2 replaces this with QR linking over an HPKE channel; the rest (a
-    /// member adds the device to the self group and sends it the account data) is the
-    /// real path.
+    /// TEST ONLY: skip local permission checks (admin, contacts) so that this
+    /// client makes commits that honest receivers must reject.
     #[doc(hidden)]
-    pub async fn debug_link_device_insecure(
-        &self,
-        new: &Core,
-        kind: DeviceKind,
-        name: &str,
-    ) -> Result<AccountSummary> {
-        let (account_id, email, aik_seed, pin, pkey, pver) = {
-            let db = self.sh.db()?;
-            let id = db.ident()?;
-            let c = db.store.conn();
-            let (k, v) = profile::my_key(c)?;
-            (
-                id.account_id,
-                id.email.clone(),
-                zeroize::Zeroizing::new(*id.aik.seed()),
-                storage::load_server_pin(c)?
-                    .ok_or_else(|| CoreError::invalid("no server pinned"))?,
-                k,
-                v,
-            )
-        };
-        if new.sh.db()?.identity.is_some() {
-            return Err(CoreError::invalid("target core already has an account"));
-        }
-        let aik = AccountKey::from_seed(&aik_seed);
-        let device = DeviceKey::generate();
-        let device_id = new_uuid_v7();
-        let cert = make_device_cert(
-            &aik,
-            &account_id,
-            &device_id,
-            &device.public_key(),
-            kind.to_wire(),
-            now_ms(),
-        )?;
-        let (conn, _events) =
-            transport::connect(&pin.url, new.sh.tls.clone(), Some(&pin.public_key)).await?;
-        let Body::Registered(reg) = conn
-            .request(Body::RegisterDevice(wire::RegisterDevice {
-                device_cert: Some(cert.clone()),
-            }))
-            .await?
-        else {
-            return Err(CoreError::network("expected registered"));
-        };
-        if reg.device_id != device_id {
-            return Err(CoreError::network("server registered a different device"));
-        }
-        let identity = Identity {
-            account_id,
-            device_id,
-            email,
-            aik,
-            device,
-            device_kind: kind.to_wire(),
-            device_name: name.into(),
-            cert,
-            display_name: String::new(),
-        };
-        let summary = summary(&identity);
-        {
-            let mut db = new.sh.db()?;
-            db.store.tx(|c| {
-                storage::save_identity(c, &identity)?;
-                storage::save_server_pin(c, &pin)?;
-                profile::set_my_key(c, &pkey, pver)
-            })?;
-            db.my_aik = identity.aik.public_key();
-            db.identity = Some(identity);
-        }
-        let seed = new.device_seed()?;
-        conn.authenticate(&device_id, &DeviceKey::from_seed(&seed), 0)
-            .await?;
-        sync::upload_key_packages(&new.sh, Arc::new(conn)).await?;
-        Ok(summary)
+    pub fn debug_set_unchecked(&self, on: bool) -> Result<()> {
+        self.sh.db()?.live.debug_unchecked = on;
+        Ok(())
+    }
+
+    /// TEST ONLY: our self-update commits carry a Routing that doesn't match them
+    /// (receivers must raise `Event::IntegrityWarning`).
+    #[doc(hidden)]
+    pub fn debug_set_lying_routing(&self, on: bool) -> Result<()> {
+        self.sh.db()?.live.debug_lying_routing = on;
+        Ok(())
+    }
+
+    /// How many received commits had a Routing that didn't match (§5.3).
+    #[doc(hidden)]
+    pub async fn debug_routing_mismatches(&self) -> Result<u64> {
+        storage::kv_get_u64(self.sh.db()?.store.conn(), sync::KV_ROUTING_MISMATCHES)
+    }
+
+    /// Why deliveries were rejected (diagnostics/tests).
+    #[doc(hidden)]
+    pub async fn debug_rejections(&self) -> Result<Vec<String>> {
+        let db = self.sh.db()?;
+        let mut stmt = db
+            .store
+            .conn()
+            .prepare("SELECT reason FROM rejected ORDER BY inbox_seq")?;
+        let rows = stmt
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
     }
 
     /// The account-data version (diagnostics/tests).

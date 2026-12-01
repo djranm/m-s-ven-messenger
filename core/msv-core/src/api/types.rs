@@ -97,6 +97,8 @@ pub struct ContactView {
     pub verified: bool,
     pub key_changed: bool,
     pub active_alerts: bool,
+    /// v1.1 (F051 read side): this contact may send us urgent messages.
+    pub urgent_allowed: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,6 +138,8 @@ pub struct ConversationView {
     /// Read position (F069): the newest message marked read here or on another of
     /// our devices. `None` until something was read.
     pub read_up_to: Option<MessageId>,
+    /// v1.1: the other account of a DM (`None` for groups).
+    pub peer: Option<AccountId>,
 }
 
 /// Outgoing: Queued → Sent (server Accepted) → Delivered → Read, or Failed.
@@ -172,13 +176,42 @@ impl MessageStatus {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SystemEvent {
-    MemberAdded { by: AccountId, who: AccountId },
-    MemberRemoved { by: AccountId, who: AccountId },
-    MemberLeft { who: AccountId },
-    Renamed { by: AccountId, name: String },
-    DeviceAdded { who: AccountId, kind: DeviceKind },
-    KeyChanged { who: AccountId },
-    DisappearingChanged { by: AccountId, seconds: u32 },
+    MemberAdded {
+        by: AccountId,
+        who: AccountId,
+    },
+    MemberRemoved {
+        by: AccountId,
+        who: AccountId,
+    },
+    MemberLeft {
+        who: AccountId,
+    },
+    Renamed {
+        by: AccountId,
+        name: String,
+    },
+    DeviceAdded {
+        who: AccountId,
+        kind: DeviceKind,
+    },
+    KeyChanged {
+        who: AccountId,
+    },
+    DisappearingChanged {
+        by: AccountId,
+        seconds: u32,
+    },
+    /// v1.1: `by` made `who` an admin (`admin`) or took the role away.
+    AdminChanged {
+        by: AccountId,
+        who: AccountId,
+        admin: bool,
+    },
+    /// v1.1: `by` changed the group picture.
+    AvatarChanged {
+        by: AccountId,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -193,11 +226,28 @@ pub enum MessageBody {
     Unsupported,
 }
 
+/// The quoted message of a reply (F043; CORE_API `message_id`, `snippet`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QuotedView {
     pub id: MessageId,
+    /// All zero if `unavailable`.
     pub sender: AccountId,
+    /// A short preview (markdown stripped, spoilers hidden); empty if deleted,
+    /// "Message unavailable" if we don't have the message.
     pub preview: String,
+    /// The quoted message was deleted for everyone.
+    pub deleted: bool,
+    /// We don't have the quoted message (never received, deleted for me, expired).
+    pub unavailable: bool,
+}
+
+/// One version of an edited message (F047), see `Core::edit_history`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditView {
+    pub body: String,
+    pub markdown: bool,
+    /// When this version was sent (sender clock).
+    pub edited_at: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -278,6 +328,11 @@ pub enum Event {
         conv: ConversationId,
         message: MessageView,
     },
+    /// v1.1: a message is gone locally (delete for me, clear history).
+    MessageRemoved {
+        conv: ConversationId,
+        message_id: MessageId,
+    },
     Typing {
         conv: ConversationId,
         account_id: AccountId,
@@ -301,6 +356,22 @@ pub enum Event {
         stage: String,
         done: bool,
         error: Option<String>,
+    },
+    /// M3 (F153): messages up to `up_to` were read on another of our devices; the
+    /// app withdraws notifications for them.
+    NotificationCleared {
+        conv: ConversationId,
+        up_to: MessageId,
+    },
+    /// M3: the server refused this device as revoked (DEVICE_REVOKED). The engine
+    /// stopped and won't reconnect; offer `Core::wipe_local_data`.
+    DeviceRevoked,
+    /// M3 (ARCHITECTURE §5.3): the server's Routing for a commit in `conv` didn't
+    /// match the commit itself. The commit was applied (it is authenticated), but the
+    /// server (or the committer) misroutes this group's messages.
+    IntegrityWarning {
+        conv: ConversationId,
+        detail: String,
     },
 }
 
@@ -355,6 +426,7 @@ impl Default for Settings {
     }
 }
 
+/// A search result (F128). `snippet` is the matching part of the text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchHit {
     pub conv: ConversationId,
@@ -367,19 +439,29 @@ pub struct MemberView {
     pub account_id: AccountId,
     pub role: Role,
     pub devices: Vec<DeviceKind>,
+    /// v1.1: the best name we know (nickname, profile name, email); `None` for
+    /// members who aren't our contacts (their profiles aren't readable to us).
+    pub display_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceView {
     pub device_id: DeviceId,
     pub kind: DeviceKind,
+    /// When the device was linked (CORE_API `linked_at`).
     pub created_at: i64,
+    /// Last activity the server saw, 0 if never (CORE_API `last_active_at`).
     pub last_seen: i64,
+    /// This is the device we run on (CORE_API `current`).
     pub this_device: bool,
+    /// The device's own name (synced between our devices through the self group,
+    /// AccountData.device_names); its kind if it never told us.
+    pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkSession {
+    /// The `msv-link:` QR payload to show; empty on the scanning side.
     pub qr: String,
 }
 

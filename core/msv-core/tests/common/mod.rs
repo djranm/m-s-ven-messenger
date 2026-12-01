@@ -228,7 +228,14 @@ where
     F: FnMut() -> Fut,
     Fut: std::future::Future<Output = Option<T>>,
 {
-    let deadline = Instant::now() + Duration::from_secs(secs);
+    // MSV_TEST_TIMEOUT_SCALE stretches every wait on slow or loaded machines
+    // (several end-to-end tests each run msvd plus PQ crypto in parallel).
+    let scale: u64 = std::env::var("MSV_TEST_TIMEOUT_SCALE")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|&s| s > 0)
+        .unwrap_or(1);
+    let deadline = Instant::now() + Duration::from_secs(secs * scale);
     loop {
         if let Some(v) = f().await {
             return v;
@@ -388,4 +395,45 @@ pub async fn no_event(
     while let Ok(Some(e)) = tokio::time::timeout_at(deadline, ev.recv()).await {
         assert!(!pred(&e), "unexpected {what}: {e:?}");
     }
+}
+
+/// Links `new` (an empty client) to `existing`'s account over the real QR/HPKE
+/// flow (F165): `new` shows the QR if `new_shows_qr`, otherwise `existing` does.
+/// Waits until both sides report the link done; `new` is then connected.
+pub async fn link_device(
+    srv: &Msvd,
+    existing: &mut Client,
+    new: &mut Client,
+    kind: DeviceKind,
+    new_shows_qr: bool,
+) -> AccountSummary {
+    if new_shows_qr {
+        let s = new
+            .core()
+            .link_new_device_show_qr_as(&srv.url(), kind, new.name)
+            .await
+            .unwrap();
+        assert!(s.qr.starts_with("msv-link:"), "{}", s.qr);
+        existing.core().link_existing_scan(&s.qr).await.unwrap();
+    } else {
+        let s = existing.core().link_existing_show_qr().await.unwrap();
+        assert!(s.qr.starts_with("msv-link:"), "{}", s.qr);
+        new.core()
+            .link_new_scan_as("", &s.qr, kind, new.name)
+            .await
+            .unwrap();
+    }
+    for c in [&mut *existing, &mut *new] {
+        let name = c.name;
+        let e = next_event(c.ev(), "link done", 60, |e| {
+            matches!(e, Event::LinkProgress { done: true, .. })
+        })
+        .await;
+        assert!(
+            matches!(&e, Event::LinkProgress { error: None, .. }),
+            "{name}: {e:?}"
+        );
+    }
+    new.core().connect().await.unwrap();
+    new.core().account().await.unwrap().unwrap()
 }

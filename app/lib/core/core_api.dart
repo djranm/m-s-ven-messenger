@@ -1,9 +1,10 @@
-// Dart mirror of docs/CORE_API.md (msv-core v1, M0–M3).
+// Dart mirror of docs/CORE_API.md (msv-core v1.1, M0–M3).
 //
-// The Rust core will be bridged with flutter_rust_bridge; until then the UI is
-// written against this abstraction and exercised with `FakeCore`. Names follow
-// the doc with Dart camelCase. Anything the UI needs that is *not* in
-// CORE_API.md v1 is marked `// GAP:` so it can be raised with the core.
+// The UI is written against this abstraction. `RustCore` (rust_core.dart)
+// implements it over the Rust core via flutter_rust_bridge; `FakeCore` is the
+// in-memory demo/test implementation. Names follow the doc with Dart
+// camelCase. `// GAP:` marks what was missing from CORE_API.md v1 (merged into
+// v1.1).
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -107,6 +108,13 @@ enum CoreErrorKind {
   invalidInput,
   crypto,
   storage,
+
+  /// The call exists ahead of the milestone that implements it
+  /// ([CoreError.milestone]).
+  unimplemented,
+
+  /// This device was revoked from the account (server `DEVICE_REVOKED`).
+  deviceRevoked,
 }
 
 // ---------------------------------------------------------------------------
@@ -114,7 +122,8 @@ enum CoreErrorKind {
 // ---------------------------------------------------------------------------
 
 class CoreError implements Exception {
-  const CoreError(this.kind, this.message, {this.serverCode, this.retryAfterMs});
+  const CoreError(this.kind, this.message,
+      {this.serverCode, this.retryAfterMs, this.milestone});
 
   final CoreErrorKind kind;
   final String message;
@@ -124,6 +133,9 @@ class CoreError implements Exception {
 
   /// Set when [kind] is [CoreErrorKind.rateLimited].
   final int? retryAfterMs;
+
+  /// Set when [kind] is [CoreErrorKind.unimplemented], e.g. `M2`.
+  final String? milestone;
 
   @override
   String toString() => 'CoreError(${kind.name}): $message';
@@ -245,8 +257,8 @@ class ChatState {
       );
 }
 
-/// GAP: `Mention` is referenced but not defined in CORE_API.md. Assumed to be a
-/// UTF-16 range of the body that refers to an account.
+/// A UTF-16 range (Dart string indices) of the body that refers to an account.
+/// The core uses UTF-8 byte offsets; `RustCore` converts.
 @immutable
 class Mention {
   const Mention({required this.accountId, required this.start, required this.length});
@@ -450,6 +462,18 @@ class DisappearingChanged extends SystemEvent {
   const DisappearingChanged({required this.by, required this.seconds});
   final AccountId by;
   final int seconds;
+}
+
+class AdminChanged extends SystemEvent {
+  const AdminChanged({required this.by, required this.who, required this.admin});
+  final AccountId by;
+  final AccountId who;
+  final bool admin;
+}
+
+class AvatarChanged extends SystemEvent {
+  const AvatarChanged({required this.by});
+  final AccountId by;
 }
 
 @immutable

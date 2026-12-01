@@ -63,6 +63,7 @@ jobs:
       - name: Test
         env:
           MSVD_BIN: ${{ runner.temp }}/msvd
+          MSV_TEST_TIMEOUT_SCALE: "3"
         run: cd core && cargo test --all
 
   app:

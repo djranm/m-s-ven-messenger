@@ -1,0 +1,118 @@
+// Android build of the msv_bridge FFI plugin: cargo builds core/msv-bridge for
+// each requested ABI with the NDK's clang as linker, and the libraries are
+// added to the variant's jniLibs (lib/<abi>/libmsv_bridge.so in the APK).
+//
+// Needs a Rust toolchain with the Android targets:
+//   rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+// Overrides: MSV_CARGO / -Pmsv.cargo (cargo executable), MSV_BRIDGE_MANIFEST
+// (Cargo.toml), CARGO_TARGET_DIR. Flutter's -Ptarget-platform selects ABIs.
+
+import javax.inject.Inject
+
+plugins {
+    id 'com.android.library'
+}
+
+group = 'org.msven.msv_bridge'
+version = '0.1.0'
+
+android {
+    namespace = 'org.msven.msv_bridge'
+    compileSdk = flutter.compileSdkVersion
+    ndkVersion = flutter.ndkVersion
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    defaultConfig {
+        minSdk = 24
+    }
+}
+
+// Flutter platform -> (Android ABI, Rust target, NDK clang prefix).
+def abis = [
+    'android-arm64': ['arm64-v8a', 'aarch64-linux-android', 'aarch64-linux-android'],
+    'android-arm'  : ['armeabi-v7a', 'armv7-linux-androideabi', 'armv7a-linux-androideabi'],
+    'android-x64'  : ['x86_64', 'x86_64-linux-android', 'x86_64-linux-android'],
+]
+def requested = (project.findProperty('target-platform') ?: abis.keySet().join(','))
+    .toString().split(',').collect { it.trim() }.findAll { abis.containsKey(it) }
+
+def repoDir = file("${projectDir.canonicalPath}/../../..")
+def manifest = file(System.getenv('MSV_BRIDGE_MANIFEST') ?: "${repoDir}/core/msv-bridge/Cargo.toml")
+def cargoTargetDir = file(System.getenv('CARGO_TARGET_DIR') ?: "${manifest.parentFile}/../target")
+def cargo = (project.findProperty('msv.cargo') ?: System.getenv('MSV_CARGO') ?: 'cargo').toString()
+
+abstract class CargoNdkBuild extends DefaultTask {
+    @Input abstract Property<String> getCargo()
+    @Input abstract Property<String> getManifest()
+    @Input abstract Property<String> getTargetDir()
+    @Input abstract Property<String> getNdkDir()
+    @Input abstract Property<Integer> getApi()
+    @Input abstract Property<Boolean> getRelease()
+    // [abi, rust target, clang prefix]
+    @Input abstract ListProperty<List<String>> getAbis()
+    @OutputDirectory abstract DirectoryProperty getOutputDir()
+    @Inject abstract ExecOperations getExecOps()
+
+    CargoNdkBuild() {
+        // cargo tracks the Rust sources; always ask it.
+        outputs.upToDateWhen { false }
+    }
+
+    @TaskAction
+    void build() {
+        def os = System.getProperty('os.name').toLowerCase()
+        def host = os.contains('mac') ? 'darwin-x86_64' : os.contains('win') ? 'windows-x86_64' : 'linux-x86_64'
+        def bin = new File(ndkDir.get(), "toolchains/llvm/prebuilt/${host}/bin")
+        def ext = os.contains('win') ? '.cmd' : ''
+        def exe = os.contains('win') ? '.exe' : ''
+        def profileDir = release.get() ? 'release' : 'debug'
+        abis.get().each { entry ->
+            def (abi, target, clang) = entry
+            def t = target.replace('-', '_')
+            def cc = new File(bin, "${clang}${api.get()}-clang${ext}").path
+            def cxx = new File(bin, "${clang}${api.get()}-clang++${ext}").path
+            def ar = new File(bin, "llvm-ar${exe}").path
+            def args = [cargo.get(), 'rustc', '--manifest-path', manifest.get(), '--lib',
+                        '--crate-type', 'cdylib', '--target', target, '--target-dir', targetDir.get()]
+            if (release.get()) args << '--release'
+            execOps.exec {
+                commandLine args
+                environment "CARGO_TARGET_${t.toUpperCase()}_LINKER", cc
+                environment "CC_${t}", cc
+                environment "CXX_${t}", cxx
+                environment "AR_${t}", ar
+                environment "RANLIB_${t}", new File(bin, "llvm-ranlib${exe}").path
+                environment 'ANDROID_NDK_HOME', ndkDir.get()
+                environment 'ANDROID_NDK_ROOT', ndkDir.get()
+                environment 'ANDROID_NDK', ndkDir.get()
+            }
+            def dest = outputDir.get().dir(abi).asFile
+            dest.mkdirs()
+            java.nio.file.Files.copy(
+                new File(targetDir.get(), "${target}/${profileDir}/libmsv_bridge.so").toPath(),
+                new File(dest, 'libmsv_bridge.so').toPath(),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+}
+
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        def name = variant.name.capitalize()
+        def task = tasks.register("cargoBuild${name}", CargoNdkBuild) {
+            it.cargo.set(cargo)
+            it.manifest.set(manifest.path)
+            it.targetDir.set(cargoTargetDir.path)
+            it.ndkDir.set(android.ndkDirectory.path)
+            it.api.set(24)
+            it.release.set(variant.buildType != 'debug')
+            it.abis.set(requested.collect { abis[it] })
+            it.outputDir.set(layout.buildDirectory.dir("rust/${variant.name}/jniLibs"))
+        }
+        variant.sources.jniLibs?.addGeneratedSourceDirectory(task, { it.outputDir })
+    }
+}

@@ -440,11 +440,18 @@ func (c *conn) dispatch(ctx context.Context, f *wirepb.Frame, out chan<- *wirepb
 		info, err := c.s.Accounts.GetAccount(ctx, me)
 		return c.reply(f, &wirepb.Frame{Body: &wirepb.Frame_AccountInfo{AccountInfo: info}}, "get account", err)
 	case *wirepb.Frame_SetDiscoverable:
-		return c.reply(f, ok, "set discoverable", c.s.Accounts.SetDiscoverable(ctx, me, b.SetDiscoverable.GetDiscoverable()))
+		err := c.s.Accounts.SetDiscoverable(ctx, me, b.SetDiscoverable.GetDiscoverable())
+		if err == nil {
+			c.pushAccountInfo(ctx)
+		}
+		return c.reply(f, ok, "set discoverable", err)
 	case *wirepb.Frame_ChangeEmail:
 		err := limit(c.s.RateLimits.Email, string(me[:]))
 		if err == nil {
 			err = c.s.Accounts.ChangeEmail(ctx, me, b.ChangeEmail.GetNewEmail(), b.ChangeEmail.GetPassword())
+		}
+		if err == nil {
+			c.pushAccountInfo(ctx)
 		}
 		return c.reply(f, ok, "change email", err)
 
@@ -464,6 +471,20 @@ func (c *conn) dispatch(ctx context.Context, f *wirepb.Frame, out chan<- *wirepb
 		}
 		return errorFrame(f.GetRequestId(), apierr.Unsupported("unsupported request"))
 	}
+}
+
+// pushAccountInfo tells all of the account's connected devices about a settings
+// change (best effort; devices also read AccountInfo on connect).
+func (c *conn) pushAccountInfo(ctx context.Context) {
+	info, err := c.s.Accounts.GetAccount(ctx, c.dev.AccountID)
+	if err != nil {
+		return
+	}
+	devs, err := contacts.DevicesOf(ctx, c.s.Accounts.DB, c.dev.AccountID)
+	if err != nil {
+		return
+	}
+	c.s.Hub.SendEvent(&wirepb.Frame{Body: &wirepb.Frame_AccountInfo{AccountInfo: info}}, devs...)
 }
 
 // linkOp serves the device-linking mailbox, which works with or without

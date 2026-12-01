@@ -58,6 +58,7 @@ fn generate() -> Value {
     let cert = wire::DeviceCert {
         tbs: tbs.clone(),
         signature: aik.sign_deterministic(keys::CTX_DEVICE_CERT, &tbs).unwrap(),
+        account_identity_key: Vec::new(),
     };
     let rev_tbs = wire::DeviceRevocationTbs {
         account_id: account_id.to_vec(),

@@ -30,6 +30,15 @@ dependencies:
   intl: 0.20.3
   # Opening links in messages.
   url_launcher: 6.3.3
+  # Bridge to the Rust core (core/msv-bridge). Must match the Rust crate's
+  # flutter_rust_bridge version and the codegen that produced lib/src/rust.
+  flutter_rust_bridge: 2.13.0
+  # Builds and bundles the msv-bridge native library (rust_builder/).
+  msv_bridge:
+    path: rust_builder
+  # The SQLCipher database key lives in the OS keystore (Android Keystore,
+  # Keychain, DPAPI, libsecret).
+  flutter_secure_storage: 11.2.0
 
 dev_dependencies:
   flutter_test:

@@ -39,32 +39,46 @@ pub fn apply(c: &Connection, contact: &wire::Contact) -> Result<Applied> {
     let accepted = wire::ContactState::Accepted as i32;
     match old {
         None => {
+            // A group member we pinned on first sight keeps that pin.
+            let seen = identity_pin(c, &account)?;
+            let differs = matches!((&seen, &aik), (Some(p), Some(a)) if p != a);
+            let pinned = seen.or_else(|| aik.clone());
             c.execute(
-                "INSERT INTO contacts(account_id, email, state, aik_pinned, aik_latest, active_alerts, updated_at)
-                 VALUES (?, ?, ?, ?, ?, 1, ?)",
+                "INSERT INTO contacts(account_id, email, state, aik_pinned, aik_latest, key_changed, active_alerts, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?, 1, ?)",
                 params![
                     account.as_slice(),
                     contact.email,
                     contact.state,
+                    pinned,
                     aik,
-                    aik,
+                    differs,
                     now_ms()
                 ],
             )?;
             out.changed = true;
+            out.key_changed = differs;
             out.now_accepted = contact.state == accepted;
         }
         Some((email, state, pinned, key_changed)) => {
-            let pinned = pinned.or_else(|| aik.clone());
+            // A placeholder row (group member, synced data) may have no pin of its
+            // own yet: a first-sight pin still wins over the server's AIK.
+            let pinned = match pinned {
+                Some(p) => Some(p),
+                None => identity_pin(c, &account)?,
+            }
+            .or_else(|| aik.clone());
             let differs = matches!((&pinned, &aik), (Some(p), Some(a)) if p != a);
             out.key_changed = differs && key_changed == 0;
             out.changed =
                 email != contact.email || state != contact.state as i64 || out.key_changed;
             out.now_accepted = contact.state == accepted && state != accepted as i64;
+            // F171: a key change clears "verified".
             c.execute(
                 "UPDATE contacts SET email = ?, state = ?, aik_pinned = ?, aik_latest = COALESCE(?, aik_latest),
-                   key_changed = MAX(key_changed, ?), updated_at = ? WHERE account_id = ?",
-                params![contact.email, contact.state, pinned, aik, differs as i64, now_ms(), account.as_slice()],
+                   key_changed = MAX(key_changed, ?), verified = verified AND NOT ?, updated_at = ?
+                 WHERE account_id = ?",
+                params![contact.email, contact.state, pinned, aik, differs as i64, differs, now_ms(), account.as_slice()],
             )?;
         }
     }
@@ -184,7 +198,7 @@ pub fn check_claimed_aik(c: &Connection, account: &Id, aik: &[u8]) -> Result<Aik
         Some(p) if p == aik => Ok(AikCheck::Ok),
         _ => {
             c.execute(
-                "UPDATE contacts SET key_changed = 1, aik_latest = ? WHERE account_id = ?",
+                "UPDATE contacts SET key_changed = 1, verified = 0, aik_latest = ? WHERE account_id = ?",
                 params![aik, account.as_slice()],
             )?;
             Ok(AikCheck::Changed { newly: !flagged })
@@ -229,6 +243,46 @@ pub fn alerts_enabled(c: &Connection, account: &Id) -> Result<bool> {
     .unwrap_or(false))
 }
 
+/// The AIK pinned on first sight for an account that isn't (or wasn't then) a
+/// contact: a group member, from its leaf credential.
+pub fn identity_pin(c: &Connection, account: &Id) -> Result<Option<Vec<u8>>> {
+    Ok(c.query_row(
+        "SELECT aik FROM identities WHERE account_id = ?",
+        [account.as_slice()],
+        |r| r.get(0),
+    )
+    .optional()?)
+}
+
+/// Pins a group member's AIK on first sight (never replaces a pin).
+pub fn pin_identity(c: &Connection, account: &Id, aik: &[u8]) -> Result<()> {
+    c.execute(
+        "INSERT OR IGNORE INTO identities(account_id, aik, pinned_at) VALUES (?, ?, ?)",
+        params![account.as_slice(), aik, now_ms()],
+    )?;
+    Ok(())
+}
+
+/// The AIK we verify `account` with: the contact pin, else the first-sight pin.
+pub fn verified_aik(c: &Connection, account: &Id) -> Result<Option<Vec<u8>>> {
+    Ok(match pinned_aik(c, account)? {
+        Some(a) => Some(a),
+        None => identity_pin(c, account)?,
+    })
+}
+
+/// F162: marks a contact verified (or not) after comparing safety numbers.
+pub fn set_verified(c: &Connection, account: &Id, verified: bool) -> Result<bool> {
+    let n = c.execute(
+        "UPDATE contacts SET verified = ? WHERE account_id = ? AND state != 0 AND verified != ?",
+        params![verified, account.as_slice(), verified],
+    )?;
+    if n == 0 && state_of(c, account)?.is_none_or(|s| s == wire::ContactState::None) {
+        return Err(CoreError::not_found("no such contact"));
+    }
+    Ok(n > 0)
+}
+
 /// All contacts with a relationship, for `Core::contacts()`. Presence is filled in
 /// by the caller (it lives in memory).
 pub fn list(c: &Connection) -> Result<Vec<ContactView>> {
@@ -248,6 +302,7 @@ pub fn list(c: &Connection) -> Result<Vec<ContactView>> {
             r.get::<_, Option<Vec<u8>>>(7)?,
         ))
     })?;
+    let urgent = crate::selfsync::content_settings(c)?.urgent_allowed;
     let mut out = Vec::new();
     for row in rows {
         let (id, email, state, nickname, verified, key_changed, active_alerts, profile) = row?;
@@ -273,6 +328,7 @@ pub fn list(c: &Connection) -> Result<Vec<ContactView>> {
             verified,
             key_changed,
             active_alerts,
+            urgent_allowed: urgent.iter().any(|u| u.as_slice() == id.as_slice()),
         });
     }
     Ok(out)

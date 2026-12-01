@@ -33,6 +33,9 @@ func TestAccountSettings(t *testing.T) {
 
 	// Undiscoverable accounts can't be found by email.
 	must(t, bob, &wirepb.Frame{Body: &wirepb.Frame_SetDiscoverable{SetDiscoverable: &wirepb.SetDiscoverable{}}})
+	if ai := nextEvent(t, bob).GetAccountInfo(); ai == nil || ai.GetDiscoverable() { // pushed to own devices
+		t.Fatalf("account info event after SetDiscoverable: %v", ai)
+	}
 	if getAccount(t, bob).GetDiscoverable() {
 		t.Fatal("still discoverable")
 	}
@@ -40,6 +43,9 @@ func TestAccountSettings(t *testing.T) {
 		t.Fatalf("request to undiscoverable: %v", err)
 	}
 	must(t, bob, &wirepb.Frame{Body: &wirepb.Frame_SetDiscoverable{SetDiscoverable: &wirepb.SetDiscoverable{Discoverable: true}}})
+	if ai := nextEvent(t, bob).GetAccountInfo(); !ai.GetDiscoverable() {
+		t.Fatalf("account info event after re-enabling discovery: %v", ai)
+	}
 
 	// Relationships in every state; each side is told the new email as it sees alice.
 	befriend(t, aliceID, alice, bobID, bob, "bob@example.org")
@@ -73,7 +79,11 @@ func TestAccountSettings(t *testing.T) {
 			t.Fatalf("email in update: %q", ct.GetEmail())
 		}
 	}
-	if err := alice.ExpectNoEvent(100 * time.Millisecond); err != nil { // alice isn't her own contact
+	// Alice's own devices learn the new email (she isn't her own contact).
+	if ai := nextEvent(t, alice).GetAccountInfo(); ai.GetEmail() != "new@example.org" {
+		t.Fatalf("account info event after email change: %v", ai)
+	}
+	if err := alice.ExpectNoEvent(100 * time.Millisecond); err != nil {
 		t.Fatal(err)
 	}
 	if got := getAccount(t, alice).GetEmail(); got != "new@example.org" {
@@ -167,6 +177,10 @@ func TestProfilesForGroupMembers(t *testing.T) {
 	newDM(t, carol, bobID, bob) // any group: carol adds bob's device
 	if get(bob, carolID.AccountID) != 1 {
 		t.Fatal("group member couldn't read the profile")
+	}
+	must(t, carol, &wirepb.Frame{Body: &wirepb.Frame_PutProfile{PutProfile: &wirepb.PutProfile{Version: 2, Blob: []byte("carol v2")}}})
+	if pc := nextEvent(t, bob).GetProfileChanged(); pc.GetVersion() != 2 {
+		t.Fatalf("group member not told about the profile change: %v", pc)
 	}
 	must(t, bob, &wirepb.Frame{Body: &wirepb.Frame_BlockAccount{BlockAccount: &wirepb.BlockAccount{AccountId: carolID.AccountID[:]}}})
 	if get(bob, carolID.AccountID) != 0 {

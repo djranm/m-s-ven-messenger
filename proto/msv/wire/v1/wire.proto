@@ -476,6 +476,7 @@ message Profiles {
   repeated Profile profiles = 1;   // omits accounts without a profile or access
 }
 
+// Pushed to the account's devices, accepted contacts and members of shared groups.
 message ProfileChanged {
   bytes account_id = 1;
   uint64 version = 2;
@@ -500,6 +501,8 @@ message RedeemInvite {
 // ---------------------------------------------------------------------------
 // Account settings.
 
+// AccountInfo is also pushed (request_id 0) to all of the account's devices after
+// a settings change, so other devices learn a new email or discoverability.
 message GetAccount {}
 
 message AccountInfo {

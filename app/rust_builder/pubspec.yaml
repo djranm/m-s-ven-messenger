@@ -1,0 +1,24 @@
+name: msv_bridge
+description: "Builds core/msv-bridge (Rust, flutter_rust_bridge) and bundles it into the app on Linux, Windows, macOS and Android."
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.14.0
+  flutter: '>=3.38.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        ffiPlugin: true
+      linux:
+        ffiPlugin: true
+      macos:
+        ffiPlugin: true
+      windows:
+        ffiPlugin: true

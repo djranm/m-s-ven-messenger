@@ -29,7 +29,7 @@ type Service struct {
 }
 
 // Put replaces acct's profile if version is newer, then pushes ProfileChanged
-// to acct's devices and its accepted contacts' devices.
+// to acct's devices, its accepted contacts' devices and members of shared groups.
 func (s *Service) Put(ctx context.Context, acct AccountID, version uint64, blob []byte) error {
 	if len(blob) > s.MaxBytes {
 		return apierr.TooLarge("profile too large")
@@ -59,8 +59,18 @@ func (s *Service) Put(ctx context.Context, acct AccountID, version uint64, blob 
 	if err != nil {
 		return nil
 	}
+	peers, err := groupPeers(ctx, s.DB, acct)
+	if err != nil {
+		return nil
+	}
+	watchers = append(watchers, peers...)
 	var devs []hub.DeviceID
+	seen := map[AccountID]bool{}
 	for _, a := range append(watchers, acct) {
+		if seen[a] {
+			continue
+		}
+		seen[a] = true
 		d, err := contacts.DevicesOf(ctx, s.DB, a)
 		if err != nil {
 			return nil
@@ -125,4 +135,28 @@ func canRead(ctx context.Context, q store.Querier, me, target AccountID) (bool, 
 		AND NOT EXISTS (SELECT 1 FROM blocks WHERE (blocker = ? AND blocked = ?) OR (blocker = ? AND blocked = ?))`,
 		me[:], target[:], me[:], target[:], target[:], me[:]).Scan(&shared)
 	return shared, err
+}
+
+// groupPeers lists accounts sharing at least one group with acct, excluding
+// blocks in either direction (and acct itself).
+func groupPeers(ctx context.Context, q store.Querier, acct AccountID) ([]AccountID, error) {
+	rows, err := q.QueryContext(ctx, `
+		SELECT DISTINCT d2.account_id FROM group_members g1 JOIN devices d1 ON d1.id = g1.queue_id
+		JOIN group_members g2 ON g2.group_id = g1.group_id JOIN devices d2 ON d2.id = g2.queue_id
+		WHERE d1.account_id = ?1 AND d2.account_id != ?1
+		  AND NOT EXISTS (SELECT 1 FROM blocks WHERE (blocker = ?1 AND blocked = d2.account_id) OR (blocker = d2.account_id AND blocked = ?1))`,
+		acct[:])
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AccountID
+	for rows.Next() {
+		var b []byte
+		if err := rows.Scan(&b); err != nil {
+			return nil, err
+		}
+		out = append(out, AccountID(b))
+	}
+	return out, rows.Err()
 }

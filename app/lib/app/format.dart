@@ -91,6 +91,10 @@ String systemEventText(SystemEvent e, String Function(AccountId) nm) => switch (
       DisappearingChanged(:final by, :final seconds) => seconds == 0
           ? '${nm(by)} turned off disappearing messages'
           : '${nm(by)} set messages to disappear after ${disappearingLabel(seconds)}',
+      AdminChanged(:final by, :final who, :final admin) => admin
+          ? '${nm(by)} made ${nm(who)} an admin'
+          : '${nm(by)} removed ${nm(who)} as admin',
+      AvatarChanged(:final by) => '${nm(by)} changed the group picture',
     };
 
 /// One-line preview of a message for lists and notifications.

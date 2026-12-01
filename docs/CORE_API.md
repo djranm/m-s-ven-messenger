@@ -1,6 +1,7 @@
 # msv-core API (contract between the Rust core and the Flutter app)
 
-Status: v1.1 for M0–M3 (v1 plus the gaps found while building the app and core M1). The Rust crate `core/msv-core` implements this surface. The
+Status: v1.2 for M0–M3 (v1.1 plus the core's M3 notes at the end; every call here is
+implemented, none is a stub any more). The Rust crate `core/msv-core` implements this surface. The
 Flutter app consumes it through flutter_rust_bridge, and tests use a Dart fake with
 the same shape. Names are given in Rust; flutter_rust_bridge maps them to Dart
 camelCase.
@@ -68,7 +69,7 @@ core.allow_urgent(account_id, bool)                // M3, F051
 ## Conversations and messages (M0–M3)
 
 ```rust
-core.conversations() -> Vec<ConversationView>      // DMs and groups (not the self group), with unread count, read position, last message, chat state
+core.conversations() -> Vec<ConversationView>      // DMs, groups and "Note to self", with unread count, read position, last message, chat state; pinned first, archived left out (M3 notes)
 core.dm_with(account_id) -> ConversationId         // the DM is created automatically on contact acceptance
 core.messages(conv, before: Option<MessageId>, limit: u32) -> Vec<MessageView>  // newest last
 core.send_text(conv, SendText { body, markdown: bool, reply_to: Option<MessageId>,
@@ -146,7 +147,109 @@ core.retry_message(conv, message_id)              // re-queue a Failed message
 // ContactView gains: urgent_allowed: bool (F051 read side)
 // ConversationView gains: peer: Option<AccountId> (DMs), read_up_to: Option<MessageId>
 // MemberView gains: display_name: Option<String> (members who aren't contacts)
-// The self group is never listed in conversations().
+// (v1.2: the self group IS listed, as "Note to self"; see the M3 notes.)
+```
+
+Notes from the core's M2 implementation (Rust names; the bridge maps them):
+
+```rust
+// Linking: the plain calls register the new device with the platform's kind
+// (Phone on Android/iOS, else Desktop) and a name derived from it; these set both.
+core.link_new_device_show_qr_as(server_url, kind: DeviceKind, name)
+core.link_new_scan_as(server_url, qr, kind, name)
+// LinkSession.qr is "" on the scanning side. LinkProgress stages: waiting_for_device |
+// connecting, connected, identity_sent | identity_received, registered,
+// adding_to_conversations, then done (or "failed" with error). On the new device the
+// app calls connect() after done. A 6th device fails with Server(TOO_LARGE)
+// "device limit reached ...", checked before linking starts.
+// DeviceView (Rust): created_at = linked_at, last_seen = last_active_at (0 = never),
+//   this_device = current, name (own device: its name; others: their kind).
+// ReactionView (Rust): accounts = by. Reactions are per (account, emoji).
+// Event::MessageRemoved (not MessageUpdated) for delete_for_me / clear_history.
+// Groups: a group we left or were removed from stays listed with members = 0
+//   (history read-only); sending there fails. Group-changing calls return once the
+//   change is queued; the commit follows (MessageAdded system lines when merged).
+// safety_number derivation: see msv_core::safety (SHA-512 x5200 per side, 30+30 digits).
+```
+
+Notes from the core's M3 implementation (v1.2; Rust names):
+
+```rust
+// Conversations (F038, F131)
+core.conversations()                               // pinned first, then last activity; archived left out
+core.conversations_filtered(include_archived: bool) // the same, optionally with archived ones
+core.note_to_self() -> ConversationId              // the self group; NotFound until this device joined it
+// The self group is listed as kind SelfGroup ("Self"), title "Note to self", members 1,
+// my_role Admin. Text sent there (send_text, edit, delete_for_everyone, delete_for_me)
+// reaches all our devices; nudges, typing, reactions and set_disappearing aren't
+// allowed there. Sync items (account data, read markers, ...) never show.
+// An incoming message un-archives an archived chat unless it is muted.
+
+// Messages (F043, F045, F047, F048, F039/F066)
+core.edit_history(conv, message_id) -> Vec<EditView>   // EditView { body, markdown, edited_at }, original first
+// send_text: body <= 64 KiB; urgent and silent together is InvalidInput; reply_to must be
+//   a message of this conversation (NotFound otherwise); mentions must be non-empty,
+//   non-overlapping UTF-8 byte ranges inside the body (InvalidInput). Received
+//   mentions that aren't well-formed are dropped (the message is kept).
+// edit / delete_for_everyone: our own messages only (Forbidden otherwise); receivers
+//   accept them only from the MLS-authenticated original sender. No time limit yet
+//   (msv_core::messages::EDIT_WINDOW_MS / DELETE_WINDOW_MS = None). Edits keep the
+//   original's markdown flag; mentions move with their text. A deleted message stays
+//   as a tombstone: deleted = true, body Text { body: "", markdown: false }, no
+//   reactions, mentions or edits, not searchable. Both arrive as MessageUpdated.
+// QuotedView (Rust): { id, sender, preview, deleted, unavailable } (CORE_API
+//   message_id/snippet = id/preview). preview: markdown stripped, spoilers shown as
+//   "▒▒▒", <= 100 chars; "" if deleted; "Message unavailable" (sender all zero,
+//   unavailable = true) if we don't have the message.
+// Markdown: stored as sent (body + markdown flag); the app renders. Notification
+//   bodies and quotes strip it and hide spoilers.
+
+// Search, permalinks, jumping (F128, F129)
+// search(query, conv, limit <= 500) -> Vec<SearchHit>; SearchHit (Rust) =
+//   { conv, message: MessageView, snippet }. Newest first. Every word of the query
+//   must match as a prefix; the input is never FTS syntax. Indexed: text with
+//   markdown/spoiler markers stripped; edits re-index, deletes/expiry remove.
+// permalink -> "msv://m/<conv>/<msg>" (unpadded base64url IDs). resolve_permalink:
+//   InvalidInput if it isn't such a link, None if we don't have the message.
+// messages_around(conv, Anchor::Message(id) | Anchor::Time(ms), limit): oldest first,
+//   about half before the anchor; Time = first message sent at or after it (else the
+//   newest).
+
+// Disappearing messages (F056)
+// set_disappearing(conv, seconds <= 1 year; 0 = off): groups admins only (Forbidden),
+//   DMs either side; returns once queued, the commit adds a DisappearingChanged line
+//   on every device and ConversationView.disappear_after_s follows. Messages sent
+//   afterwards carry the setting; MessageView.expires_at = start + seconds, where start
+//   is the send time (sender clock, never later than receipt; "after read" is still
+//   open). Expired messages are deleted on every device -> MessageRemoved.
+
+// Settings and account (F005, F051)
+// change_email(new, password): lower-cased; contacts get it via ContactUpdate, our other
+//   devices on their next connect. allow_urgent(account, bool) -> ContactView.urgent_allowed
+//   (synced).
+
+// Notifications (F032, F051, F150, F153): Event::Notify is decided by the core:
+// - silent: never; urgent from an account we allow_urgent'ed: always (also muted/Busy),
+//   then Notify.urgent = true; urgent from others counts as normal;
+// - Busy: nothing else; muted chat: only messages that mention us (simple
+//   "mentions only" mute).
+// - A device that isn't ACTIVE (set_presence) holds a Notify ~3 s and drops it if the
+//   message was read meanwhile (e.g. on our ACTIVE phone/desktop).
+// - Replying from a notification = send_text (reply_to optional) + mark_read.
+Event::NotificationCleared { conv, up_to }     // read on another of our devices: withdraw notifications up to it
+
+// Devices and security
+Event::DeviceRevoked                           // the server refused this device as revoked; the engine stopped
+core.wipe_local_data()                         // deletes this device's database; afterwards account() is None
+// connect() on a revoked device fails with Server(DEVICE_REVOKED).
+Event::IntegrityWarning { conv, detail }       // a commit's server Routing didn't match the commit (§5.3);
+                                               // the commit was applied; show as a warning
+// DeviceView.name: every device's own name (synced through the self group); its kind
+//   if unknown. mark_verified and pins sync to our devices, and a newly linked device
+//   starts with them.
+// Group members who aren't contacts: we share our profile key into groups (not into
+//   groups with an account we blocked), so MemberView.display_name shows their
+//   profile name.
 ```
 
 Shapes referenced above:

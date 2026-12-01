@@ -187,7 +187,13 @@ pub fn make_device_cert(
     }
     .encode_to_vec();
     let signature = aik.sign(CTX_DEVICE_CERT, &tbs)?;
-    Ok(wire::DeviceCert { tbs, signature })
+    Ok(wire::DeviceCert {
+        tbs,
+        signature,
+        // Only MLS leaf credentials carry the AIK ([`leaf_credential`]); the server
+        // gets it separately (RegisterAccount) or already has it.
+        account_identity_key: Vec::new(),
+    })
 }
 
 /// Builds an AIK-signed device revocation.
@@ -205,6 +211,17 @@ pub fn make_revocation(
     .encode_to_vec();
     let signature = aik.sign(CTX_DEVICE_REVOKE, &tbs)?;
     Ok(wire::RevokeDevice { tbs, signature })
+}
+
+/// The MLS BasicCredential identity of a device: its serialized `DeviceCert` with
+/// `account_identity_key` set to the account's AIK (not covered by the signature),
+/// so that group members who aren't contacts can verify it (pinned on first sight).
+pub fn leaf_credential(cert: &wire::DeviceCert, aik_public_key: &[u8]) -> Vec<u8> {
+    wire::DeviceCert {
+        account_identity_key: aik_public_key.to_vec(),
+        ..cert.clone()
+    }
+    .encode_to_vec()
 }
 
 /// The content of a DeviceCert whose AIK signature checked out.
@@ -302,5 +319,12 @@ mod tests {
         let mut tampered = cert.clone();
         tampered.tbs[3] ^= 1;
         assert!(verify_device_cert(&aik.public_key(), &tampered).is_err());
+        // Leaf credentials carry the AIK in DeviceCert.account_identity_key; it
+        // isn't signed, so the cert still verifies (under that key).
+        let leaf =
+            wire::DeviceCert::decode(leaf_credential(&cert, &aik.public_key()).as_slice()).unwrap();
+        assert_eq!(leaf.account_identity_key, aik.public_key());
+        assert_eq!((&leaf.tbs, &leaf.signature), (&cert.tbs, &cert.signature));
+        verify_device_cert(&leaf.account_identity_key, &leaf).unwrap();
     }
 }

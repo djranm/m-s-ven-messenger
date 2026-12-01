@@ -162,7 +162,91 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE conversations ADD COLUMN profile_key_sent INTEGER NOT NULL DEFAULT 0; -- our profile key version sent here
     ALTER TABLE messages ADD COLUMN system TEXT;                 -- JSON SystemEvent for local system lines
     "#,
+    // v3: M2 devices and groups.
+    r#"
+    -- AIKs of accounts that aren't contacts (group members), pinned on first sight
+    -- from the AIK their MLS leaf credentials carry (TOFU, like contacts).
+    CREATE TABLE identities (
+        account_id BLOB PRIMARY KEY,
+        aik        BLOB NOT NULL,
+        pinned_at  INTEGER NOT NULL
+    );
+    -- Group operations waiting to be committed (re-planned after an epoch conflict).
+    CREATE TABLE group_ops (
+        seq        INTEGER PRIMARY KEY AUTOINCREMENT,
+        group_id   BLOB NOT NULL,
+        op         TEXT NOT NULL,          -- JSON groups::Op
+        created_at INTEGER NOT NULL
+    );
+    CREATE INDEX group_ops_group ON group_ops(group_id, seq);
+    -- Reactions (F042): one row per (message, account, emoji).
+    CREATE TABLE reactions (
+        conv       BLOB NOT NULL,
+        target     BLOB NOT NULL,
+        account    BLOB NOT NULL,
+        emoji      TEXT NOT NULL,
+        at         INTEGER NOT NULL,
+        PRIMARY KEY (conv, target, account, emoji)
+    );
+    -- Group avatars by SHA-256; the one named by GroupMeta.avatar_sha256 is shown.
+    CREATE TABLE group_avatars (
+        conv   BLOB NOT NULL,
+        sha256 BLOB NOT NULL,
+        image  BLOB NOT NULL,
+        PRIMARY KEY (conv, sha256)
+    );
+    -- Conversation states gain 3 = leaving (our removal proposal is pending).
+    ALTER TABLE conversations ADD COLUMN avatar_sha256 BLOB;     -- groups: from GroupMeta
+    -- Cached from the MLS group after every change (for conversation lists).
+    ALTER TABLE conversations ADD COLUMN member_count INTEGER NOT NULL DEFAULT 0; -- accounts
+    ALTER TABLE conversations ADD COLUMN my_admin INTEGER NOT NULL DEFAULT 0;
+    "#,
+    // v4: M3 messaging essentials (edits, delete for everyone, disappearing, search).
+    r#"
+    ALTER TABLE messages ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;  -- F048 tombstone
+    ALTER TABLE messages ADD COLUMN expires_at INTEGER;                  -- F056 (local clock ms)
+    ALTER TABLE messages ADD COLUMN plain TEXT;                          -- F128 searchable text
+    CREATE INDEX messages_expiry ON messages(expires_at) WHERE expires_at IS NOT NULL;
+    CREATE INDEX messages_sent ON messages(conv, sent_at);
+    -- F047: every accepted edit (the raw Edit Content), oldest first; the newest is shown.
+    CREATE TABLE message_edits (
+        seq         INTEGER PRIMARY KEY AUTOINCREMENT,
+        conv        BLOB NOT NULL,
+        target      BLOB NOT NULL,
+        id          BLOB NOT NULL,                   -- the Edit Content's own id
+        content     BLOB NOT NULL,
+        sent_at     INTEGER NOT NULL,
+        received_at INTEGER NOT NULL,
+        UNIQUE (conv, id)
+    );
+    CREATE INDEX message_edits_target ON message_edits(conv, target, seq);
+    -- F128: full-text index over messages.plain (markdown and spoiler markers stripped),
+    -- kept in sync by triggers (insert, edit, tombstone, delete, expiry, cascades).
+    CREATE VIRTUAL TABLE messages_fts USING fts5(
+        plain, content = 'messages', content_rowid = 'seq',
+        tokenize = 'unicode61 remove_diacritics 2'
+    );
+    CREATE TRIGGER messages_fts_ai AFTER INSERT ON messages WHEN new.plain IS NOT NULL BEGIN
+        INSERT INTO messages_fts(rowid, plain) VALUES (new.seq, new.plain);
+    END;
+    CREATE TRIGGER messages_fts_ad AFTER DELETE ON messages WHEN old.plain IS NOT NULL BEGIN
+        INSERT INTO messages_fts(messages_fts, rowid, plain) VALUES ('delete', old.seq, old.plain);
+    END;
+    CREATE TRIGGER messages_fts_au AFTER UPDATE OF plain ON messages BEGIN
+        INSERT INTO messages_fts(messages_fts, rowid, plain)
+            SELECT 'delete', old.seq, old.plain WHERE old.plain IS NOT NULL;
+        INSERT INTO messages_fts(rowid, plain) SELECT new.seq, new.plain WHERE new.plain IS NOT NULL;
+    END;
+    -- A message's reactions and edits go with it.
+    CREATE TRIGGER messages_related_ad AFTER DELETE ON messages BEGIN
+        DELETE FROM reactions WHERE conv = old.conv AND target = old.id;
+        DELETE FROM message_edits WHERE conv = old.conv AND target = old.id;
+    END;
+    "#,
 ];
+
+/// The schema version that introduced `messages.plain` (backfilled in Rust).
+const V_PLAIN: usize = 4;
 
 /// The local database.
 pub struct Store {
@@ -186,6 +270,12 @@ impl Identity {
     /// Serialized DeviceCert: the identity bytes of our MLS BasicCredential.
     pub fn cert_bytes(&self) -> Vec<u8> {
         self.cert.encode_to_vec()
+    }
+
+    /// Our MLS leaf credential identity: the DeviceCert plus our AIK
+    /// ([`crate::keys::leaf_credential`]).
+    pub fn credential_bytes(&self) -> Vec<u8> {
+        crate::keys::leaf_credential(&self.cert, &self.aik.public_key())
     }
 }
 
@@ -237,10 +327,19 @@ impl Store {
         for (i, sql) in MIGRATIONS.iter().enumerate().skip(have) {
             let tx = conn.transaction()?;
             tx.execute_batch(sql)?;
+            if i + 1 == V_PLAIN {
+                crate::messages::backfill_plain(&tx)?;
+            }
             tx.execute_batch(&format!("PRAGMA user_version = {}", i + 1))?;
             tx.commit()?;
         }
         Ok(())
+    }
+
+    /// An empty in-memory database (placeholder while the real one is wiped).
+    pub(crate) fn open_memory() -> Result<Self> {
+        let conn = Connection::open_in_memory()?;
+        Ok(Self { conn })
     }
 
     pub fn conn(&self) -> &Connection {
@@ -375,6 +474,12 @@ pub fn load_identity(c: &Connection) -> Result<Option<Identity>> {
         cert: wire::DeviceCert::decode(cert.as_slice())?,
         display_name,
     }))
+}
+
+/// F005: our account's email changed (on the server).
+pub fn set_email(c: &Connection, email: &str) -> Result<()> {
+    c.execute("UPDATE identity SET email = ? WHERE id = 1", [email])?;
+    Ok(())
 }
 
 pub fn save_server_pin(c: &Connection, pin: &ServerPin) -> Result<()> {
