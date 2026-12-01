@@ -110,6 +110,12 @@ message AccountData {
   repeated ReadMarker read_markers = 3; // unused; read markers travel as SelfSync.read_marker
   uint64 version = 4;
   Settings settings = 5;
+  repeated DeviceName device_names = 6; // names of our own devices (kept from the server)
+
+  message DeviceName {
+    bytes device_id = 1;
+    string name = 2;
+  }
 
   message Settings {
     bool read_receipts = 1;       // F070, reciprocal
@@ -124,6 +130,8 @@ message AccountData {
     string nickname = 2;
     bool active_alerts = 3;
     bool muted = 4;
+    bytes aik = 5;                // pinned account identity key
+    bool verified = 6;            // safety number verified (F162)
   }
   message BuddyGroup {
     bytes id = 1;
@@ -215,6 +223,7 @@ message GroupMeta {
   uint32 disappear_after_s = 3;   // F056 default for new messages; 0 = off
   bytes avatar_sha256 = 4;        // matches the latest GroupAvatar
   Kind kind = 5;
+  repeated bytes members_by_tenure = 6; // account IDs, oldest member first (admin succession)
   enum Kind {
     KIND_GROUP = 0;
     KIND_DM = 1;
@@ -272,6 +281,7 @@ message LinkIdentity {
   AccountData account_data = 4;
   bytes server_public_key = 5;    // pinned msvd key
   string email = 6;
+  uint64 profile_key_version = 7;
 }
 
 message LinkDone {

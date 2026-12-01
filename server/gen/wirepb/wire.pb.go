@@ -256,6 +256,7 @@ const (
 	ErrorCode_ERROR_CODE_QUEUE_EXPIRED   ErrorCode = 9
 	ErrorCode_ERROR_CODE_UNSUPPORTED     ErrorCode = 10
 	ErrorCode_ERROR_CODE_INTERNAL        ErrorCode = 11
+	ErrorCode_ERROR_CODE_DEVICE_REVOKED  ErrorCode = 12 // Authenticate by a device whose key verifies but which was revoked
 )
 
 // Enum value maps for ErrorCode.
@@ -273,6 +274,7 @@ var (
 		9:  "ERROR_CODE_QUEUE_EXPIRED",
 		10: "ERROR_CODE_UNSUPPORTED",
 		11: "ERROR_CODE_INTERNAL",
+		12: "ERROR_CODE_DEVICE_REVOKED",
 	}
 	ErrorCode_value = map[string]int32{
 		"ERROR_CODE_UNSPECIFIED":     0,
@@ -287,6 +289,7 @@ var (
 		"ERROR_CODE_QUEUE_EXPIRED":   9,
 		"ERROR_CODE_UNSUPPORTED":     10,
 		"ERROR_CODE_INTERNAL":        11,
+		"ERROR_CODE_DEVICE_REVOKED":  12,
 	}
 )
 
@@ -1624,11 +1627,15 @@ func (x *Authenticated) GetDeviceId() []byte {
 // Signed by the account identity key (ML-DSA-65), context "msv/device-cert/v1".
 // The signature covers the exact `tbs` bytes, which are a serialized DeviceCertTBS.
 type DeviceCert struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Tbs           []byte                 `protobuf:"bytes,1,opt,name=tbs,proto3" json:"tbs,omitempty"`
-	Signature     []byte                 `protobuf:"bytes,2,opt,name=signature,proto3" json:"signature,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Tbs       []byte                 `protobuf:"bytes,1,opt,name=tbs,proto3" json:"tbs,omitempty"`
+	Signature []byte                 `protobuf:"bytes,2,opt,name=signature,proto3" json:"signature,omitempty"`
+	// Carried inside MLS leaf credentials so members who aren't contacts can verify
+	// the cert; it is pinned on first sight when no pin exists (contacts are pinned
+	// from the server's contact data instead). Not covered by the signature.
+	AccountIdentityKey []byte `protobuf:"bytes,3,opt,name=account_identity_key,json=accountIdentityKey,proto3" json:"account_identity_key,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *DeviceCert) Reset() {
@@ -1671,6 +1678,13 @@ func (x *DeviceCert) GetTbs() []byte {
 func (x *DeviceCert) GetSignature() []byte {
 	if x != nil {
 		return x.Signature
+	}
+	return nil
+}
+
+func (x *DeviceCert) GetAccountIdentityKey() []byte {
+	if x != nil {
+		return x.AccountIdentityKey
 	}
 	return nil
 }
@@ -3534,6 +3548,7 @@ type Delivery struct {
 	Epoch         uint64                 `protobuf:"varint,4,opt,name=epoch,proto3" json:"epoch,omitempty"`
 	Kind          MessageKind            `protobuf:"varint,5,opt,name=kind,proto3,enum=msv.wire.v1.MessageKind" json:"kind,omitempty"`
 	MlsMessage    []byte                 `protobuf:"bytes,6,opt,name=mls_message,json=mlsMessage,proto3" json:"mls_message,omitempty"`
+	Routing       *Routing               `protobuf:"bytes,7,opt,name=routing,proto3" json:"routing,omitempty"` // COMMIT only: as submitted, for receivers to cross-check
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3606,6 +3621,13 @@ func (x *Delivery) GetKind() MessageKind {
 func (x *Delivery) GetMlsMessage() []byte {
 	if x != nil {
 		return x.MlsMessage
+	}
+	return nil
+}
+
+func (x *Delivery) GetRouting() *Routing {
+	if x != nil {
+		return x.Routing
 	}
 	return nil
 }
@@ -4679,11 +4701,12 @@ const file_msv_wire_v1_wire_proto_rawDesc = "" +
 	"\rAuthenticated\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\fR\taccountId\x12\x1b\n" +
-	"\tdevice_id\x18\x02 \x01(\fR\bdeviceId\"<\n" +
+	"\tdevice_id\x18\x02 \x01(\fR\bdeviceId\"n\n" +
 	"\n" +
 	"DeviceCert\x12\x10\n" +
 	"\x03tbs\x18\x01 \x01(\fR\x03tbs\x12\x1c\n" +
-	"\tsignature\x18\x02 \x01(\fR\tsignature\"\xc8\x01\n" +
+	"\tsignature\x18\x02 \x01(\fR\tsignature\x120\n" +
+	"\x14account_identity_key\x18\x03 \x01(\fR\x12accountIdentityKey\"\xc8\x01\n" +
 	"\rDeviceCertTBS\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\fR\taccountId\x12\x1b\n" +
@@ -4816,7 +4839,7 @@ const file_msv_wire_v1_wire_proto_rawDesc = "" +
 	"\awelcome\x18\a \x01(\fR\awelcome\"=\n" +
 	"\bAccepted\x12\x1b\n" +
 	"\tgroup_seq\x18\x01 \x01(\x04R\bgroupSeq\x12\x14\n" +
-	"\x05epoch\x18\x02 \x01(\x04R\x05epoch\"\xc4\x01\n" +
+	"\x05epoch\x18\x02 \x01(\x04R\x05epoch\"\xf4\x01\n" +
 	"\bDelivery\x12\x1b\n" +
 	"\tinbox_seq\x18\x01 \x01(\x04R\binboxSeq\x12\x19\n" +
 	"\bgroup_id\x18\x02 \x01(\fR\agroupId\x12\x1b\n" +
@@ -4824,7 +4847,8 @@ const file_msv_wire_v1_wire_proto_rawDesc = "" +
 	"\x05epoch\x18\x04 \x01(\x04R\x05epoch\x12,\n" +
 	"\x04kind\x18\x05 \x01(\x0e2\x18.msv.wire.v1.MessageKindR\x04kind\x12\x1f\n" +
 	"\vmls_message\x18\x06 \x01(\fR\n" +
-	"mlsMessage\"\"\n" +
+	"mlsMessage\x12.\n" +
+	"\arouting\x18\a \x01(\v2\x14.msv.wire.v1.RoutingR\arouting\"\"\n" +
 	"\x03Ack\x12\x1b\n" +
 	"\tinbox_seq\x18\x01 \x01(\x04R\binboxSeq\"\x04\n" +
 	"\x02Ok\"\x98\x01\n" +
@@ -4909,7 +4933,7 @@ const file_msv_wire_v1_wire_proto_rawDesc = "" +
 	"\x18MESSAGE_KIND_APPLICATION\x10\x01\x12\x17\n" +
 	"\x13MESSAGE_KIND_COMMIT\x10\x02\x12\x18\n" +
 	"\x14MESSAGE_KIND_WELCOME\x10\x03\x12\x1a\n" +
-	"\x16MESSAGE_KIND_EPHEMERAL\x10\x04*\xd9\x02\n" +
+	"\x16MESSAGE_KIND_EPHEMERAL\x10\x04*\xf8\x02\n" +
 	"\tErrorCode\x12\x1a\n" +
 	"\x16ERROR_CODE_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16ERROR_CODE_BAD_REQUEST\x10\x01\x12\x1e\n" +
@@ -4923,7 +4947,8 @@ const file_msv_wire_v1_wire_proto_rawDesc = "" +
 	"\x18ERROR_CODE_QUEUE_EXPIRED\x10\t\x12\x1a\n" +
 	"\x16ERROR_CODE_UNSUPPORTED\x10\n" +
 	"\x12\x17\n" +
-	"\x13ERROR_CODE_INTERNAL\x10\v*c\n" +
+	"\x13ERROR_CODE_INTERNAL\x10\v\x12\x1d\n" +
+	"\x19ERROR_CODE_DEVICE_REVOKED\x10\f*c\n" +
 	"\rPresenceState\x12\x1e\n" +
 	"\x1aPRESENCE_STATE_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15PRESENCE_STATE_ACTIVE\x10\x01\x12\x17\n" +
@@ -5080,17 +5105,18 @@ var file_msv_wire_v1_wire_proto_depIdxs = []int32{
 	3,  // 63: msv.wire.v1.Submit.kind:type_name -> msv.wire.v1.MessageKind
 	45, // 64: msv.wire.v1.Submit.routing:type_name -> msv.wire.v1.Routing
 	3,  // 65: msv.wire.v1.Delivery.kind:type_name -> msv.wire.v1.MessageKind
-	4,  // 66: msv.wire.v1.Error.code:type_name -> msv.wire.v1.ErrorCode
-	5,  // 67: msv.wire.v1.SetPresence.state:type_name -> msv.wire.v1.PresenceState
-	1,  // 68: msv.wire.v1.DevicePresence.kind:type_name -> msv.wire.v1.DeviceKind
-	5,  // 69: msv.wire.v1.DevicePresence.state:type_name -> msv.wire.v1.PresenceState
-	53, // 70: msv.wire.v1.PresenceUpdate.devices:type_name -> msv.wire.v1.DevicePresence
-	57, // 71: msv.wire.v1.Profiles.profiles:type_name -> msv.wire.v1.Profile
-	72, // [72:72] is the sub-list for method output_type
-	72, // [72:72] is the sub-list for method input_type
-	72, // [72:72] is the sub-list for extension type_name
-	72, // [72:72] is the sub-list for extension extendee
-	0,  // [0:72] is the sub-list for field type_name
+	45, // 66: msv.wire.v1.Delivery.routing:type_name -> msv.wire.v1.Routing
+	4,  // 67: msv.wire.v1.Error.code:type_name -> msv.wire.v1.ErrorCode
+	5,  // 68: msv.wire.v1.SetPresence.state:type_name -> msv.wire.v1.PresenceState
+	1,  // 69: msv.wire.v1.DevicePresence.kind:type_name -> msv.wire.v1.DeviceKind
+	5,  // 70: msv.wire.v1.DevicePresence.state:type_name -> msv.wire.v1.PresenceState
+	53, // 71: msv.wire.v1.PresenceUpdate.devices:type_name -> msv.wire.v1.DevicePresence
+	57, // 72: msv.wire.v1.Profiles.profiles:type_name -> msv.wire.v1.Profile
+	73, // [73:73] is the sub-list for method output_type
+	73, // [73:73] is the sub-list for method input_type
+	73, // [73:73] is the sub-list for extension type_name
+	73, // [73:73] is the sub-list for extension extendee
+	0,  // [0:73] is the sub-list for field type_name
 }
 
 func init() { file_msv_wire_v1_wire_proto_init() }

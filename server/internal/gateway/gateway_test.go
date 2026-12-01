@@ -314,7 +314,11 @@ func TestCommitRemovesDevice(t *testing.T) {
 		Routing: &wirepb.Routing{RemoveDevices: [][]byte{bobID.DeviceID[:]}}}); err != nil {
 		t.Fatal(err)
 	}
-	checkDelivery(t, next(t, bob), commit, 2, 2, 1, "remove-bob") // removed device learns of it
+	d := next(t, bob)
+	checkDelivery(t, d, commit, 2, 2, 1, "remove-bob") // removed device learns of it
+	if rm := d.GetRouting().GetRemoveDevices(); len(rm) != 1 || [16]byte(rm[0]) != bobID.DeviceID {
+		t.Fatalf("commit delivered without its routing: %v", d.GetRouting())
+	}
 	if _, err := submit(alice, ctx, &wirepb.Submit{GroupId: g, Epoch: 2, Kind: app_, MlsMessage: []byte("secret")}); err != nil {
 		t.Fatal(err)
 	}

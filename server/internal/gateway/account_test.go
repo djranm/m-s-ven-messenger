@@ -149,3 +149,27 @@ func TestProfiles(t *testing.T) {
 		t.Fatalf("65 ids: %v", err)
 	}
 }
+
+// Members of a shared group may read each other's (encrypted) profiles even if
+// they aren't contacts, so groups can show display names.
+func TestProfilesForGroupMembers(t *testing.T) {
+	e := newEnv(t)
+	bobID, bob := e.user("bob")
+	carolID, carol := e.user("carol")
+	get := func(c *tc.Client, id [16]byte) int {
+		t.Helper()
+		return len(must(t, c, &wirepb.Frame{Body: &wirepb.Frame_GetProfiles{GetProfiles: &wirepb.GetProfiles{AccountIds: [][]byte{id[:]}}}}).GetProfileList().GetProfiles())
+	}
+	must(t, carol, &wirepb.Frame{Body: &wirepb.Frame_PutProfile{PutProfile: &wirepb.PutProfile{Version: 1, Blob: []byte("carol")}}})
+	if get(bob, carolID.AccountID) != 0 {
+		t.Fatal("stranger could read the profile")
+	}
+	newDM(t, carol, bobID, bob) // any group: carol adds bob's device
+	if get(bob, carolID.AccountID) != 1 {
+		t.Fatal("group member couldn't read the profile")
+	}
+	must(t, bob, &wirepb.Frame{Body: &wirepb.Frame_BlockAccount{BlockAccount: &wirepb.BlockAccount{AccountId: carolID.AccountID[:]}}})
+	if get(bob, carolID.AccountID) != 0 {
+		t.Fatal("blocked account's profile still readable")
+	}
+}

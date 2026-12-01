@@ -50,6 +50,9 @@ type Device struct {
 	AccountID [16]byte
 	Kind      wirepb.DeviceKind
 	PublicKey []byte
+	// Revoked is set for a revoked device's tombstone: it must never be logged in,
+	// but a valid signature earns it ERROR_CODE_DEVICE_REVOKED instead of a generic failure.
+	Revoked bool
 }
 
 // CreateInvite creates a single-use admin registration invite code.
@@ -274,12 +277,25 @@ func (s *Service) RevokeDevice(ctx context.Context, acct [16]byte, req *wirepb.R
 	if [16]byte(tbs.GetAccountId()) != acct {
 		return [16]byte{}, apierr.Forbidden("revocation for another account")
 	}
-	res, err := s.DB.ExecContext(ctx, `DELETE FROM devices WHERE id = ? AND account_id = ?`, tbs.GetDeviceId(), acct[:])
+	err := s.DB.Tx(ctx, func(tx *sql.Tx) error {
+		var pub []byte
+		err := tx.QueryRowContext(ctx, `SELECT device_pub FROM devices WHERE id = ? AND account_id = ?`, tbs.GetDeviceId(), acct[:]).Scan(&pub)
+		if errors.Is(err, sql.ErrNoRows) {
+			return apierr.NotFound("no such device")
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO revoked_devices(id, account_id, device_pub, revoked_at) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+			tbs.GetDeviceId(), acct[:], pub, s.Now().UnixMilli()); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `DELETE FROM devices WHERE id = ?`, tbs.GetDeviceId())
+		return err
+	})
 	if err != nil {
 		return [16]byte{}, err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return [16]byte{}, apierr.NotFound("no such device")
 	}
 	return [16]byte(tbs.GetDeviceId()), nil
 }
@@ -295,9 +311,17 @@ func (s *Service) LookupDevice(ctx context.Context, id []byte) (*Device, error) 
 		`SELECT d.account_id, d.kind, d.device_pub FROM devices d JOIN accounts a ON a.id = d.account_id
 		 WHERE d.id = ? AND a.disabled = 0`, id).Scan(&acct, &d.Kind, &d.PublicKey)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, apierr.Unauthenticated("unknown device")
-	}
-	if err != nil {
+		// A revoked device is reported as such only once it proves possession of its
+		// key (see Device.Revoked); everyone else just sees an unknown device.
+		err = s.DB.QueryRowContext(ctx, `SELECT account_id, device_pub FROM revoked_devices WHERE id = ?`, id).Scan(&acct, &d.PublicKey)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, apierr.Unauthenticated("unknown device")
+		}
+		if err != nil {
+			return nil, err
+		}
+		d.Revoked = true
+	} else if err != nil {
 		return nil, err
 	}
 	d.ID, d.AccountID = [16]byte(id), [16]byte(acct)

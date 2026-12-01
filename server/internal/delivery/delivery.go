@@ -10,6 +10,8 @@ import (
 	"slices"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/djranm/m-s-ven-messenger/server/gen/wirepb"
 	"github.com/djranm/m-s-ven-messenger/server/internal/apierr"
 	"github.com/djranm/m-s-ven-messenger/server/internal/hub"
@@ -124,6 +126,12 @@ func (s *Service) Submit(ctx context.Context, dev DeviceID, req *wirepb.Submit) 
 			newEpoch++
 		}
 		now := s.Now()
+		var routing []byte
+		if isCommit && req.GetRouting() != nil {
+			if routing, err = proto.Marshal(req.GetRouting()); err != nil {
+				return err
+			}
+		}
 		// Fan out to every member but the sender; on commits that includes devices
 		// being removed, so they learn about their removal.
 		targets := slices.DeleteFunc(slices.Clone(members), func(d DeviceID) bool { return d == dev })
@@ -132,7 +140,7 @@ func (s *Service) Submit(ctx context.Context, dev DeviceID, req *wirepb.Submit) 
 				return err
 			}
 		}
-		if err := s.enqueue(ctx, tx, now, req.GetGroupId(), seq, req.GetEpoch(), req.GetKind(), req.GetMlsMessage(), sender, targets); err != nil {
+		if err := s.enqueue(ctx, tx, now, req.GetGroupId(), seq, req.GetEpoch(), req.GetKind(), req.GetMlsMessage(), sender, routing, targets); err != nil {
 			return err
 		}
 		poke = targets
@@ -149,7 +157,7 @@ func (s *Service) Submit(ctx context.Context, dev DeviceID, req *wirepb.Submit) 
 				}
 			}
 			if len(adds) > 0 {
-				if err := s.enqueue(ctx, tx, now, req.GetGroupId(), seq, newEpoch, wirepb.MessageKind_MESSAGE_KIND_WELCOME, req.GetWelcome(), nil, adds); err != nil {
+				if err := s.enqueue(ctx, tx, now, req.GetGroupId(), seq, newEpoch, wirepb.MessageKind_MESSAGE_KIND_WELCOME, req.GetWelcome(), nil, nil, adds); err != nil {
 					return err
 				}
 				poke = append(poke, adds...)
@@ -306,15 +314,15 @@ func (s *Service) checkRouting(ctx context.Context, tx *sql.Tx, members []Device
 // enqueue stores one ciphertext and gives each target an inbox row for it.
 // sender (an account ID) is used for Delivered events.
 func (s *Service) enqueue(ctx context.Context, tx *sql.Tx, now time.Time, groupID []byte, seq, epoch uint64,
-	kind wirepb.MessageKind, body, sender []byte, targets []DeviceID) error {
+	kind wirepb.MessageKind, body, sender, routing []byte, targets []DeviceID) error {
 	if len(targets) == 0 {
 		return nil
 	}
 	var msgID int64
 	if err := tx.QueryRowContext(ctx,
-		`INSERT INTO messages(group_id, group_seq, epoch, kind, body, sender_account, created_at, expires_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-		groupID, seq, epoch, int(kind), body, sender, now.UnixMilli(), now.Add(s.QueueTTL).UnixMilli()).Scan(&msgID); err != nil {
+		`INSERT INTO messages(group_id, group_seq, epoch, kind, body, sender_account, routing, created_at, expires_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+		groupID, seq, epoch, int(kind), body, sender, routing, now.UnixMilli(), now.Add(s.QueueTTL).UnixMilli()).Scan(&msgID); err != nil {
 		return err
 	}
 	for _, d := range targets {
@@ -333,7 +341,7 @@ func (s *Service) enqueue(ctx context.Context, tx *sql.Tx, now time.Time, groupI
 // Fetch returns up to limit deliveries for dev with inbox_seq > after, in order.
 func (s *Service) Fetch(ctx context.Context, dev DeviceID, after uint64, limit int) ([]*wirepb.Delivery, error) {
 	rows, err := s.DB.QueryContext(ctx,
-		`SELECT i.seq, m.group_id, m.group_seq, m.epoch, m.kind, m.body
+		`SELECT i.seq, m.group_id, m.group_seq, m.epoch, m.kind, m.body, m.routing
 		 FROM inbox i JOIN messages m ON m.id = i.message_id
 		 WHERE i.queue_id = ? AND i.seq > ? ORDER BY i.seq LIMIT ?`, dev[:], after, limit)
 	if err != nil {
@@ -344,10 +352,17 @@ func (s *Service) Fetch(ctx context.Context, dev DeviceID, after uint64, limit i
 	for rows.Next() {
 		d := &wirepb.Delivery{}
 		var kind int
-		if err := rows.Scan(&d.InboxSeq, &d.GroupId, &d.GroupSeq, &d.Epoch, &kind, &d.MlsMessage); err != nil {
+		var routing []byte
+		if err := rows.Scan(&d.InboxSeq, &d.GroupId, &d.GroupSeq, &d.Epoch, &kind, &d.MlsMessage, &routing); err != nil {
 			return nil, err
 		}
 		d.Kind = wirepb.MessageKind(kind)
+		if len(routing) > 0 {
+			d.Routing = &wirepb.Routing{}
+			if err := proto.Unmarshal(routing, d.Routing); err != nil {
+				return nil, err
+			}
+		}
 		out = append(out, d)
 	}
 	return out, rows.Err()

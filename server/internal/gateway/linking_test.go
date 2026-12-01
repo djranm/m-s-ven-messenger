@@ -137,8 +137,15 @@ func TestDeviceLinking(t *testing.T) {
 		Routing: &wirepb.Routing{RemoveDevices: [][]byte{nID.DeviceID[:]}}}); err != nil {
 		t.Fatalf("remove after revoke: %v", err)
 	}
-	if err := e.dial().Authenticate(ctx, nID, 0); !tc.IsCode(err, wirepb.ErrorCode_ERROR_CODE_UNAUTHENTICATED) {
+	// The revoked device learns why (it proves its key); an impostor using the
+	// same device ID with another key learns nothing.
+	if err := e.dial().Authenticate(ctx, nID, 0); !tc.IsCode(err, wirepb.ErrorCode_ERROR_CODE_DEVICE_REVOKED) {
 		t.Fatalf("revoked device login: %v", err)
+	}
+	impostor, _ := aliceID.LinkedDevice(wirepb.DeviceKind_DEVICE_KIND_PHONE)
+	impostor.DeviceID = nID.DeviceID
+	if err := e.dial().Authenticate(ctx, impostor, 0); !tc.IsCode(err, wirepb.ErrorCode_ERROR_CODE_UNAUTHENTICATED) {
+		t.Fatalf("impostor of revoked device: %v", err)
 	}
 }
 

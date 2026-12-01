@@ -163,6 +163,10 @@ enum DeviceKind {
 message DeviceCert {
   bytes tbs = 1;
   bytes signature = 2;
+  // Carried inside MLS leaf credentials so members who aren't contacts can verify
+  // the cert; it is pinned on first sight when no pin exists (contacts are pinned
+  // from the server's contact data instead). Not covered by the signature.
+  bytes account_identity_key = 3;
 }
 
 message DeviceCertTBS {
@@ -384,6 +388,7 @@ message Delivery {
   uint64 epoch = 4;
   MessageKind kind = 5;
   bytes mls_message = 6;
+  Routing routing = 7;             // COMMIT only: as submitted, for receivers to cross-check
 }
 
 // Everything up to and including inbox_seq has been durably processed.
@@ -406,6 +411,7 @@ enum ErrorCode {
   ERROR_CODE_QUEUE_EXPIRED = 9;
   ERROR_CODE_UNSUPPORTED = 10;
   ERROR_CODE_INTERNAL = 11;
+  ERROR_CODE_DEVICE_REVOKED = 12;  // Authenticate by a device whose key verifies but which was revoked
 }
 
 message Error {

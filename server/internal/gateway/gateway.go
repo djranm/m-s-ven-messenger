@@ -287,6 +287,10 @@ func (c *conn) handshake(parent context.Context, binding []byte, mode wirepb.Cha
 			if err == nil {
 				err = pq.Verify(pq.DeviceKeyParams, dev.PublicKey, pq.CtxAuth, transcript, b.Authenticate.GetSignature())
 			}
+			if err == nil && dev.Revoked {
+				c.write(parent, errorFrame(f.GetRequestId(), apierr.New(wirepb.ErrorCode_ERROR_CODE_DEVICE_REVOKED, "this device was revoked")))
+				return nil, 0, errors.New("authenticate: revoked device")
+			}
 			if err != nil {
 				c.write(parent, errorFrame(f.GetRequestId(), apierr.Unauthenticated("authentication failed")))
 				return nil, 0, fmt.Errorf("authenticate: %w", err)

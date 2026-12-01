@@ -27,8 +27,11 @@ jobs:
         run: go vet ./...
       - name: Generated code is up to date
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq protobuf-compiler
-          go install google.golang.org/protobuf/cmd/protoc-gen-go@latest
+          # Same protoc as the generated files (header records the version) and
+          # the protoc-gen-go version pinned in go.mod.
+          curl -fsSL -o /tmp/protoc.zip https://github.com/protocolbuffers/protobuf/releases/download/v35.1/protoc-35.1-linux-x86_64.zip
+          sudo unzip -q -o /tmp/protoc.zip -d /usr/local bin/protoc 'include/*'
+          go install google.golang.org/protobuf/cmd/protoc-gen-go
           PATH="$PATH:$(go env GOPATH)/bin" go generate ./gen
           git diff --exit-code -- gen
       - name: Test (race, goroutine-leak gate)
@@ -74,6 +77,8 @@ jobs:
         with:
           channel: stable
           cache: true
+      - name: Native build dependencies (tray/window plugins)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq clang cmake ninja-build pkg-config libgtk-3-dev libx11-dev libxi-dev libsecret-1-dev
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test

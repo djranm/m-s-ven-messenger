@@ -90,7 +90,7 @@ func (s *Service) Get(ctx context.Context, me AccountID, ids [][]byte) ([]*wirep
 			continue
 		}
 		seen[id] = true
-		if ok, err := contacts.CanSee(ctx, s.DB, me, id); err != nil {
+		if ok, err := canRead(ctx, s.DB, me, id); err != nil {
 			return nil, err
 		} else if !ok {
 			continue
@@ -106,4 +106,23 @@ func (s *Service) Get(ctx context.Context, me AccountID, ids [][]byte) ([]*wirep
 		}
 	}
 	return out, nil
+}
+
+// canRead allows reading target's profile for the account itself, accepted
+// unblocked contacts, and members of a shared group (who need display names for
+// people they aren't contacts with). The blob is ciphertext either way; this only
+// limits who learns profile versions and sizes.
+func canRead(ctx context.Context, q store.Querier, me, target AccountID) (bool, error) {
+	if ok, err := contacts.CanSee(ctx, q, me, target); ok || err != nil {
+		return ok, err
+	}
+	var shared bool
+	err := q.QueryRowContext(ctx, `
+		SELECT EXISTS (
+		  SELECT 1 FROM group_members g1 JOIN devices d1 ON d1.id = g1.queue_id
+		  JOIN group_members g2 ON g2.group_id = g1.group_id JOIN devices d2 ON d2.id = g2.queue_id
+		  WHERE d1.account_id = ? AND d2.account_id = ?)
+		AND NOT EXISTS (SELECT 1 FROM blocks WHERE (blocker = ? AND blocked = ?) OR (blocker = ? AND blocked = ?))`,
+		me[:], target[:], me[:], target[:], target[:], me[:]).Scan(&shared)
+	return shared, err
 }
