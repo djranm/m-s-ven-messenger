@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * *" # nightly platform builds
 
 permissions:
   contents: read
@@ -103,12 +106,15 @@ jobs:
   app-platforms:
     name: App build (${{ matrix.build }})
     needs: app
+    # Expensive (Windows ~35 min, macOS minutes count 10x on private repos):
+    # nightly and on demand only.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
         include:
           - { os: ubuntu-latest, build: linux, targets: "" }
-          - { os: ubuntu-latest, build: apk, targets: "aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android" }
+          - { os: ubuntu-latest, build: apk, targets: "aarch64-linux-android" }
           - { os: windows-latest, build: windows, targets: "" }
           - { os: macos-latest, build: macos, targets: "aarch64-apple-darwin,x86_64-apple-darwin" }
     runs-on: ${{ matrix.os }}
@@ -133,6 +139,10 @@ jobs:
         with:
           version: "35.1"
           repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Free disk space (Android builds fill the runner)
+        if: matrix.build == 'apk'
+        working-directory: /
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/.ghcup /opt/hostedtoolcache/CodeQL && df -h /
       - name: Linux build dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq clang cmake ninja-build pkg-config libgtk-3-dev libx11-dev libxi-dev libsecret-1-dev
@@ -147,4 +157,6 @@ jobs:
           # The vendored OpenSSL (SQLCipher) needs a full Perl on Windows; Git's
           # bundled perl can't configure it. (Must stay unset elsewhere.)
           if [ "$RUNNER_OS" = Windows ]; then export OPENSSL_SRC_PERL=C:/Strawberry/perl/bin/perl.exe; fi
-          flutter build ${{ matrix.build }} --debug
+          extra=""
+          if [ "${{ matrix.build }}" = apk ]; then extra="--target-platform android-arm64"; fi
+          flutter build ${{ matrix.build }} --debug $extra
