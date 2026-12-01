@@ -11,16 +11,17 @@ import '../../app/theme.dart';
 import '../../app/widgets.dart';
 import '../../core/core_api.dart';
 import '../devices/qr_scan.dart';
+import '../../l10n/l10n.dart';
 
 DeviceKind get _thisDeviceKind =>
     defaultTargetPlatform == TargetPlatform.android ? DeviceKind.phone : DeviceKind.desktop;
 
-String get _defaultDeviceName => switch (defaultTargetPlatform) {
-      TargetPlatform.android => 'Android phone',
-      TargetPlatform.windows => 'Windows PC',
-      TargetPlatform.macOS => 'Mac',
-      TargetPlatform.linux => 'Linux desktop',
-      _ => 'This device',
+String _defaultDeviceName(AppLocalizations l) => switch (defaultTargetPlatform) {
+      TargetPlatform.android => l.deviceNameAndroid,
+      TargetPlatform.windows => l.deviceNameWindows,
+      TargetPlatform.macOS => l.deviceNameMac,
+      TargetPlatform.linux => l.deviceNameLinux,
+      _ => l.deviceNameOther,
     };
 
 /// Parses `msv://invite?s=<host>&c=<code>&k=…` into (server URL, code).
@@ -55,11 +56,11 @@ class OnboardingScreen extends StatelessWidget {
                       child: Column(children: [
                         const Icon(Icons.people_alt_rounded, size: 56),
                         const SizedBox(height: 8),
-                        Text('m-s-ven',
+                        Text(context.l10n.appName,
                             style: t.textTheme.headlineMedium
                                 ?.copyWith(color: MsvPalette.of(context).onHeader)),
                         const SizedBox(height: 4),
-                        const Text('Your buddy list, end-to-end encrypted.',
+                        Text(context.l10n.tagline,
                             textAlign: TextAlign.center),
                       ]),
                     ),
@@ -67,21 +68,20 @@ class OnboardingScreen extends StatelessWidget {
                   const SizedBox(height: 32),
                   FilledButton.icon(
                     icon: const Icon(Icons.person_add),
-                    label: const Text('Create an account'),
+                    label: Text(context.l10n.createAnAccount),
                     onPressed: () => Navigator.of(context).push(
                         MaterialPageRoute(builder: (_) => const RegisterScreen())),
                   ),
                   const SizedBox(height: 12),
                   OutlinedButton.icon(
                     icon: const Icon(Icons.qr_code_2),
-                    label: const Text('Link this device to my account'),
+                    label: Text(context.l10n.linkThisDeviceToAccount),
                     onPressed: () => Navigator.of(context).push(
                         MaterialPageRoute(builder: (_) => const LinkThisDeviceScreen())),
                   ),
                   const SizedBox(height: 16),
                   Text(
-                    'Registration is by invite. Ask whoever runs your server for an '
-                    'invite code or link.',
+                    context.l10n.registrationByInvite,
                     textAlign: TextAlign.center,
                     style: t.textTheme.bodySmall,
                   ),
@@ -108,7 +108,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   final _invite = TextEditingController();
   final _email = TextEditingController();
   final _password = TextEditingController();
-  final _device = TextEditingController(text: _defaultDeviceName);
+  final _device = TextEditingController(text: _defaultDeviceName(platformL10n()));
   bool _busy = false;
   bool _showPassword = false;
   String? _error;
@@ -155,7 +155,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Create an account')),
+      appBar: AppBar(title: Text(context.l10n.createAnAccount)),
       body: Constrained(
         maxWidth: 480,
         child: Form(
@@ -165,27 +165,27 @@ class _RegisterScreenState extends State<RegisterScreen> {
             children: [
               TextFormField(
                 controller: _invite,
-                decoration: const InputDecoration(
-                  labelText: 'Invite code or link',
-                  helperText: 'Pasting an msv://invite link fills in the server too',
-                  prefixIcon: Icon(Icons.confirmation_number_outlined),
+                decoration: InputDecoration(
+                  labelText: context.l10n.inviteCodeOrLink,
+                  helperText: context.l10n.inviteCodeHelper,
+                  prefixIcon: const Icon(Icons.confirmation_number_outlined),
                 ),
                 onChanged: _maybeExpandInvite,
-                validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
+                validator: (v) => (v == null || v.trim().isEmpty) ? context.l10n.required : null,
               ),
               const SizedBox(height: 12),
               TextFormField(
                 controller: _server,
                 keyboardType: TextInputType.url,
-                decoration: const InputDecoration(
-                  labelText: 'Server',
+                decoration: InputDecoration(
+                  labelText: context.l10n.server,
                   hintText: 'wss://chat.example.org/v1/stream',
-                  prefixIcon: Icon(Icons.dns_outlined),
+                  prefixIcon: const Icon(Icons.dns_outlined),
                 ),
                 validator: (v) {
                   final s = v?.trim() ?? '';
                   if (!s.startsWith('wss://') || s.length <= 6) {
-                    return 'Use a wss:// address';
+                    return context.l10n.useWssAddress;
                   }
                   return null;
                 },
@@ -195,11 +195,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 controller: _email,
                 keyboardType: TextInputType.emailAddress,
                 autofillHints: const [AutofillHints.email],
-                decoration: const InputDecoration(
-                  labelText: 'Email',
-                  prefixIcon: Icon(Icons.alternate_email),
+                decoration: InputDecoration(
+                  labelText: context.l10n.email,
+                  prefixIcon: const Icon(Icons.alternate_email),
                 ),
-                validator: (v) => (v == null || !v.contains('@')) ? 'Enter your email' : null,
+                validator: (v) => (v == null || !v.contains('@')) ? context.l10n.enterYourEmail : null,
               ),
               const SizedBox(height: 12),
               TextFormField(
@@ -207,25 +207,25 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 obscureText: !_showPassword,
                 autofillHints: const [AutofillHints.newPassword],
                 decoration: InputDecoration(
-                  labelText: 'Password',
+                  labelText: context.l10n.password,
                   prefixIcon: const Icon(Icons.lock_outline),
                   suffixIcon: IconButton(
-                    tooltip: _showPassword ? 'Hide password' : 'Show password',
+                    tooltip: _showPassword ? context.l10n.hidePassword : context.l10n.showPassword,
                     icon: Icon(_showPassword ? Icons.visibility_off : Icons.visibility),
                     onPressed: () => setState(() => _showPassword = !_showPassword),
                   ),
                 ),
                 validator: (v) =>
-                    (v == null || v.length < 8) ? 'At least 8 characters' : null,
+                    (v == null || v.length < 8) ? context.l10n.atLeast8Chars : null,
               ),
               const SizedBox(height: 12),
               TextFormField(
                 controller: _device,
-                decoration: const InputDecoration(
-                  labelText: 'Name for this device',
-                  prefixIcon: Icon(Icons.devices),
+                decoration: InputDecoration(
+                  labelText: context.l10n.deviceNameLabel,
+                  prefixIcon: const Icon(Icons.devices),
                 ),
-                validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
+                validator: (v) => (v == null || v.trim().isEmpty) ? context.l10n.required : null,
               ),
               if (_error != null) ...[
                 const SizedBox(height: 12),
@@ -237,7 +237,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 child: _busy
                     ? const SizedBox.square(
                         dimension: 20, child: CircularProgressIndicator(strokeWidth: 2))
-                    : const Text('Create account'),
+                    : Text(context.l10n.createAccount),
               ),
             ],
           ),
@@ -290,7 +290,7 @@ class _LinkThisDeviceScreenState extends State<LinkThisDeviceScreen> {
 
   Future<void> _showQr() async {
     if (!_serverOk) {
-      setState(() => _error = 'Enter your server address first');
+      setState(() => _error = context.l10n.enterServerFirst);
       return;
     }
     setState(() {
@@ -309,14 +309,13 @@ class _LinkThisDeviceScreenState extends State<LinkThisDeviceScreen> {
 
   Future<void> _scan() async {
     if (!_serverOk) {
-      setState(() => _error = 'Enter your server address first');
+      setState(() => _error = context.l10n.enterServerFirst);
       return;
     }
     final core = context.read<AppController>().core;
     final code = await scanOrPasteCode(context,
-        title: 'Code from your other device',
-        hint: 'On a device that is already signed in, open Devices → Link a new device → '
-            'Show a code, then copy the code and paste it here.');
+        title: context.l10n.codeFromOtherDevice,
+        hint: context.l10n.codeFromOtherDeviceHint);
     if (code == null || !mounted) return;
     setState(() {
       _working = true;
@@ -324,7 +323,7 @@ class _LinkThisDeviceScreenState extends State<LinkThisDeviceScreen> {
     });
     try {
       await core.linkNewScan(_server.text.trim(), code);
-      setState(() => _stage = 'Waiting for your other device…');
+      setState(() => _stage = context.l10n.waitingForOtherDevice);
     } on CoreError catch (e) {
       setState(() => _error = e.message);
     } finally {
@@ -336,24 +335,21 @@ class _LinkThisDeviceScreenState extends State<LinkThisDeviceScreen> {
   Widget build(BuildContext context) {
     final t = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(title: const Text('Link this device')),
+      appBar: AppBar(title: Text(context.l10n.linkThisDevice)),
       body: Constrained(
         maxWidth: 480,
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            const Text(
-              'Every device is equal. Link this one from a device that is already '
-              'signed in: open Devices → Link a new device there.',
-            ),
+            Text(context.l10n.linkThisDeviceIntro),
             const SizedBox(height: 16),
             TextField(
               controller: _server,
               keyboardType: TextInputType.url,
-              decoration: const InputDecoration(
-                labelText: 'Server',
+              decoration: InputDecoration(
+                labelText: context.l10n.server,
                 hintText: 'wss://chat.example.org/v1/stream',
-                prefixIcon: Icon(Icons.dns_outlined),
+                prefixIcon: const Icon(Icons.dns_outlined),
               ),
               onChanged: (_) => setState(() {}),
             ),
@@ -361,23 +357,22 @@ class _LinkThisDeviceScreenState extends State<LinkThisDeviceScreen> {
             if (_qr == null) ...[
               FilledButton.icon(
                 icon: const Icon(Icons.qr_code_2),
-                label: const Text('Show a QR code to scan'),
+                label: Text(context.l10n.showQrToScan),
                 onPressed: _working ? null : _showQr,
               ),
               const SizedBox(height: 12),
               OutlinedButton.icon(
                 icon: Icon(canScanQr ? Icons.qr_code_scanner : Icons.content_paste),
                 label: Text(canScanQr
-                    ? "Scan the other device's code"
-                    : "Paste the other device's code"),
+                    ? context.l10n.scanOtherDeviceCode
+                    : context.l10n.pasteOtherDeviceCode),
                 onPressed: _working ? null : _scan,
               ),
             ] else
               Center(
                 child: QrWithCopy(
                   data: _qr!,
-                  caption: 'Scan this with your signed-in device\n'
-                      '(or copy the code and paste it there)',
+                  caption: context.l10n.scanThisWithSignedInDevice,
                 ),
               ),
             if (_stage != null) ...[

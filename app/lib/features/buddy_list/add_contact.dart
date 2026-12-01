@@ -7,6 +7,7 @@ import '../../app/app_controller.dart';
 import '../../app/format.dart';
 import '../../core/core_api.dart';
 import '../devices/qr_scan.dart';
+import '../../l10n/l10n.dart';
 
 Future<void> showAddContact(BuildContext context) => showDialog<void>(
       context: context,
@@ -50,8 +51,8 @@ class _AddContactDialogState extends State<AddContactDialog> {
       Navigator.pop(context);
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(v.startsWith('msv://')
-            ? 'Invite accepted'
-            : 'Request sent. They need to accept before you can chat.'),
+            ? context.l10n.inviteAccepted
+            : context.l10n.requestSent),
       ));
     } on CoreError catch (e) {
       setState(() => _error = e.message);
@@ -62,7 +63,7 @@ class _AddContactDialogState extends State<AddContactDialog> {
 
   Future<void> _scan() async {
     final code = await scanOrPasteCode(context,
-        title: 'Invite link', hint: 'Paste an msv://invite link you were sent.');
+        title: context.l10n.inviteLink, hint: context.l10n.inviteLinkHint);
     if (code != null) {
       _input.text = code;
       await _submit();
@@ -84,14 +85,14 @@ class _AddContactDialogState extends State<AddContactDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Add a contact'),
+      title: Text(context.l10n.addContact),
       content: SizedBox(
         width: 400,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Enter their email address, or paste an invite link they sent you.'),
+            Text(context.l10n.addContactIntro),
             const SizedBox(height: 12),
             TextField(
               key: const ValueKey('add-contact-field'),
@@ -99,10 +100,10 @@ class _AddContactDialogState extends State<AddContactDialog> {
               autofocus: true,
               keyboardType: TextInputType.emailAddress,
               decoration: InputDecoration(
-                labelText: 'Email or invite link',
+                labelText: context.l10n.emailOrInviteLink,
                 errorText: _error,
                 suffixIcon: IconButton(
-                  tooltip: canScanQr ? 'Scan invite QR' : 'Paste invite link',
+                  tooltip: canScanQr ? context.l10n.scanInviteQr : context.l10n.pasteInviteLink,
                   icon: Icon(canScanQr ? Icons.qr_code_scanner : Icons.content_paste),
                   onPressed: _scan,
                 ),
@@ -112,17 +113,17 @@ class _AddContactDialogState extends State<AddContactDialog> {
             const SizedBox(height: 16),
             TextButton.icon(
               icon: const Icon(Icons.link),
-              label: const Text('Invite someone new instead'),
+              label: Text(context.l10n.inviteSomeoneNew),
               onPressed: _createInvite,
             ),
           ],
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(context.l10n.cancel)),
         FilledButton(
           onPressed: _busy ? null : _submit,
-          child: const Text('Add'),
+          child: Text(context.l10n.add),
         ),
       ],
     );
@@ -133,7 +134,7 @@ class _AddContactDialogState extends State<AddContactDialog> {
 Future<void> showInviteLink(BuildContext context, InviteLink link) => showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Invite link'),
+        title: Text(context.l10n.inviteLink),
         content: SizedBox(
           width: 360,
           child: SingleChildScrollView(
@@ -145,8 +146,7 @@ Future<void> showInviteLink(BuildContext context, InviteLink link) => showDialog
                 SelectableText(link.url, textAlign: TextAlign.center),
                 const SizedBox(height: 8),
                 Text(
-                  'Works once. Expires ${formatFull(link.expiresAt)}. '
-                  'Whoever uses it can register on your server and is added as your contact.',
+                  ctx.l10n.inviteLinkNote(formatFull(link.expiresAt)),
                   textAlign: TextAlign.center,
                   style: Theme.of(ctx).textTheme.bodySmall,
                 ),
@@ -159,11 +159,11 @@ Future<void> showInviteLink(BuildContext context, InviteLink link) => showDialog
             onPressed: () {
               Clipboard.setData(ClipboardData(text: link.url));
               ScaffoldMessenger.of(ctx)
-                  .showSnackBar(const SnackBar(content: Text('Link copied')));
+                  .showSnackBar(SnackBar(content: Text(context.l10n.linkCopied)));
             },
-            child: const Text('Copy link'),
+            child: Text(context.l10n.copyLink),
           ),
-          FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('Done')),
+          FilledButton(onPressed: () => Navigator.pop(ctx), child: Text(context.l10n.done)),
         ],
       ),
     );

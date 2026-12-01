@@ -13,6 +13,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
 import '../src/rust/api/msv.dart' as rs;
 import '../src/rust/api/types.dart' as rs;
 import '../src/rust/frb_generated.dart' show RustLib;
+import '../l10n/l10n.dart';
 import 'core_api.dart';
 
 class RustCore implements MsvCore {
@@ -531,10 +532,11 @@ rs.DeviceKind _toDeviceKind(DeviceKind k) => switch (k) {
       DeviceKind.bot => rs.DeviceKind.bot,
     };
 
+/// Shown for a device that has no name.
 String _deviceKindName(rs.DeviceKind k) => switch (k) {
-      rs.DeviceKind.desktop => 'Desktop',
-      rs.DeviceKind.phone => 'Phone',
-      rs.DeviceKind.bot => 'Bot',
+      rs.DeviceKind.desktop => platformL10n().deviceKindDesktop,
+      rs.DeviceKind.phone => platformL10n().deviceKindPhone,
+      rs.DeviceKind.bot => platformL10n().deviceKindBot,
     };
 
 GroupRole _role(rs.Role r) => switch (r) {

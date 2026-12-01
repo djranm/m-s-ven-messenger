@@ -125,23 +125,53 @@ class NoWindow implements WindowController {
   Future<void> quit() async {}
 }
 
+/// OS-wide user idle time (desktop): seconds since the last keyboard/mouse
+/// input anywhere in the session, not just in the app's window.
+abstract interface class IdleMonitor {
+  /// Null when the platform cannot tell; the app then falls back to input in
+  /// its own window.
+  Future<int?> idleSeconds();
+}
+
+class NoIdleMonitor implements IdleMonitor {
+  const NoIdleMonitor();
+  @override
+  Future<int?> idleSeconds() async => null;
+}
+
+/// Test double: reports whatever [seconds] is set to.
+class FakeIdleMonitor implements IdleMonitor {
+  FakeIdleMonitor([this.seconds]);
+  int? seconds;
+  int polls = 0;
+
+  @override
+  Future<int?> idleSeconds() async {
+    polls++;
+    return seconds;
+  }
+}
+
 class AppServices {
   const AppServices({
     required this.sound,
     required this.notifier,
     required this.tray,
     required this.window,
+    this.idle = const NoIdleMonitor(),
   });
 
-  factory AppServices.silent() => AppServices(
+  factory AppServices.silent({IdleMonitor idle = const NoIdleMonitor()}) => AppServices(
         sound: SilentSoundPlayer(),
         notifier: SilentNotifier(),
         tray: NoTray(),
         window: NoWindow(),
+        idle: idle,
       );
 
   final SoundPlayer sound;
   final Notifier notifier;
   final TrayController tray;
   final WindowController window;
+  final IdleMonitor idle;
 }

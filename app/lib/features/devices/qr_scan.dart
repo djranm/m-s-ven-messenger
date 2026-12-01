@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import '../../l10n/l10n.dart';
 
 bool get canScanQr => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
@@ -31,8 +32,7 @@ Future<String?> _pasteDialog(BuildContext context, {required String title, Strin
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(hint ??
-              'On the other device choose "Copy code" under its QR code, then paste it here.'),
+          Text(hint ?? ctx.l10n.pasteCodeHint),
           const SizedBox(height: 12),
           TextField(
             controller: ctrl,
@@ -40,9 +40,9 @@ Future<String?> _pasteDialog(BuildContext context, {required String title, Strin
             minLines: 1,
             maxLines: 3,
             decoration: InputDecoration(
-              labelText: 'Code',
+              labelText: context.l10n.code,
               suffixIcon: IconButton(
-                tooltip: 'Paste',
+                tooltip: context.l10n.paste,
                 icon: const Icon(Icons.content_paste),
                 onPressed: () async {
                   final d = await Clipboard.getData(Clipboard.kTextPlain);
@@ -54,13 +54,13 @@ Future<String?> _pasteDialog(BuildContext context, {required String title, Strin
         ],
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+        TextButton(onPressed: () => Navigator.pop(ctx), child: Text(context.l10n.cancel)),
         FilledButton(
           onPressed: () {
             final t = ctrl.text.trim();
             if (t.isNotEmpty) Navigator.pop(ctx, t);
           },
-          child: const Text('Continue'),
+          child: Text(context.l10n.continueAction),
         ),
       ],
     ),
@@ -86,7 +86,7 @@ class _ScanPageState extends State<_ScanPage> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Paste instead'),
+            child: Text(context.l10n.pasteInstead),
           ),
         ],
       ),
@@ -130,7 +130,7 @@ class QrWithCopy extends StatelessWidget {
             data: data,
             size: size,
             backgroundColor: Colors.white,
-            semanticsLabel: caption ?? 'QR code',
+            semanticsLabel: caption ?? context.l10n.qrCode,
           ),
         ),
         if (caption != null) ...[
@@ -139,11 +139,11 @@ class QrWithCopy extends StatelessWidget {
         ],
         TextButton.icon(
           icon: const Icon(Icons.copy, size: 18),
-          label: const Text('Copy code'),
+          label: Text(context.l10n.copyCode),
           onPressed: () {
             Clipboard.setData(ClipboardData(text: data));
             ScaffoldMessenger.of(context)
-                .showSnackBar(const SnackBar(content: Text('Code copied')));
+                .showSnackBar(SnackBar(content: Text(context.l10n.codeCopied)));
           },
         ),
       ],

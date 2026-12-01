@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import '../../app/app_controller.dart';
 import '../../app/widgets.dart';
 import '../../core/core_api.dart';
+import '../../l10n/l10n.dart';
 
 PresenceView myPresenceView(AppController app) => PresenceView(
       overall: app.connection.kind == ConnectionKind.offline
@@ -18,10 +19,10 @@ PresenceView myPresenceView(AppController app) => PresenceView(
       busy: app.busy,
     );
 
-String myStatusLabel(AppController app) {
-  if (app.connection.kind == ConnectionKind.offline) return 'Offline';
-  if (app.busy) return 'Busy';
-  return app.presence == PresenceState.idle ? 'Idle (automatic)' : 'Active';
+String myStatusLabel(AppLocalizations l, AppController app) {
+  if (app.connection.kind == ConnectionKind.offline) return l.presenceOffline;
+  if (app.busy) return l.presenceBusy;
+  return app.presence == PresenceState.idle ? l.idleAutomatic : l.presenceActive;
 }
 
 class MyStatusHeader extends StatelessWidget {
@@ -64,7 +65,9 @@ class MyStatusHeader extends StatelessWidget {
                   child: Padding(
                     padding: const EdgeInsets.symmetric(vertical: 2),
                     child: Text(
-                      pm.isEmpty ? 'Share a personal message…' : pm,
+                      pm.isEmpty ? context.l10n.sharePersonalMessage : pm,
+                      textDirection: pm.isEmpty ? null : contentDirection(pm),
+                      textAlign: layoutStart(context),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: t.textTheme.bodySmall?.copyWith(
@@ -75,7 +78,7 @@ class MyStatusHeader extends StatelessWidget {
                   ),
                 ),
                 if (app.busy && app.profile.awayMessage.isNotEmpty)
-                  Text('Away: ${app.profile.awayMessage}',
+                  Text(context.l10n.awayPrefix(app.profile.awayMessage),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: t.textTheme.bodySmall?.copyWith(fontStyle: FontStyle.italic)),
@@ -96,7 +99,7 @@ class StatusMenuButton extends StatelessWidget {
     final app = context.watch<AppController>();
     return PopupMenuButton<String>(
       key: const ValueKey('status-menu'),
-      tooltip: 'Change status',
+      tooltip: context.l10n.changeStatus,
       onSelected: (v) async {
         switch (v) {
           case 'active':
@@ -116,19 +119,19 @@ class StatusMenuButton extends StatelessWidget {
           value: 'active',
           checked: !app.busy,
           child: Text(app.presence == PresenceState.idle && !app.busy
-              ? 'Active (idle: automatic)'
-              : 'Active'),
+              ? context.l10n.activeIdleAutomatic
+              : context.l10n.presenceActive),
         ),
-        CheckedPopupMenuItem(value: 'busy', checked: app.busy, child: const Text('Busy')),
+        CheckedPopupMenuItem(value: 'busy', checked: app.busy, child: Text(context.l10n.presenceBusy)),
         const PopupMenuDivider(),
-        const PopupMenuItem(value: 'away', child: Text('Away message…')),
-        const PopupMenuItem(value: 'pm', child: Text('Personal message…')),
-        const PopupMenuItem(value: 'profile', child: Text('Name and picture…')),
+        PopupMenuItem(value: 'away', child: Text(context.l10n.awayMessageMenu)),
+        PopupMenuItem(value: 'pm', child: Text(context.l10n.personalMessageMenu)),
+        PopupMenuItem(value: 'profile', child: Text(context.l10n.nameAndPicture)),
       ],
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Text('(${myStatusLabel(app)})', style: Theme.of(context).textTheme.bodySmall),
+          Text(context.l10n.statusInParens(myStatusLabel(context.l10n, app)), style: Theme.of(context).textTheme.bodySmall),
           const Icon(Icons.arrow_drop_down, size: 18),
         ]),
       ),
@@ -139,9 +142,9 @@ class StatusMenuButton extends StatelessWidget {
 Future<void> editPersonalMessage(BuildContext context) async {
   final app = context.read<AppController>();
   final v = await promptText(context,
-      title: 'Personal message',
+      title: context.l10n.personalMessage,
       initial: app.profile.personalMessage,
-      hint: "What's on your mind?",
+      hint: context.l10n.personalMessageHint,
       maxLength: 140,
       allowEmpty: true);
   if (v != null && context.mounted) {
@@ -152,9 +155,9 @@ Future<void> editPersonalMessage(BuildContext context) async {
 Future<void> editAwayMessage(BuildContext context) async {
   final app = context.read<AppController>();
   final v = await promptText(context,
-      title: 'Away message',
+      title: context.l10n.awayMessage,
       initial: app.profile.awayMessage,
-      hint: 'Shown while you are busy, idle or offline',
+      hint: context.l10n.awayMessageHint,
       maxLength: 140,
       allowEmpty: true);
   if (v != null && context.mounted) {
@@ -189,14 +192,14 @@ class _EditProfileDialogState extends State<_EditProfileDialog> {
   }
 
   Future<void> _pick() async {
-    const types = XTypeGroup(label: 'Images', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp']);
+    final types = XTypeGroup(label: context.l10n.images, extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp']);
     final f = await openFile(acceptedTypeGroups: [types]);
     if (f == null) return;
     final bytes = await f.readAsBytes();
     if (bytes.length > 2 * 1024 * 1024) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('Pick an image under 2 MB')));
+            .showSnackBar(SnackBar(content: Text(context.l10n.imageTooLarge)));
       }
       return;
     }
@@ -209,7 +212,7 @@ class _EditProfileDialogState extends State<_EditProfileDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Your profile'),
+      title: Text(context.l10n.yourProfile),
       content: SizedBox(
         width: 380,
         child: SingleChildScrollView(
@@ -218,34 +221,34 @@ class _EditProfileDialogState extends State<_EditProfileDialog> {
             children: [
               Avatar(name: _name.text, image: _clearAvatar ? null : _avatar, size: 72),
               Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                TextButton(onPressed: _pick, child: const Text('Change picture')),
+                TextButton(onPressed: _pick, child: Text(context.l10n.changePicture)),
                 if (_avatar != null && !_clearAvatar)
                   TextButton(
                     onPressed: () => setState(() => _clearAvatar = true),
-                    child: const Text('Remove'),
+                    child: Text(context.l10n.remove),
                   ),
               ]),
               TextField(
                 controller: _name,
-                decoration: const InputDecoration(labelText: 'Display name'),
+                decoration: InputDecoration(labelText: context.l10n.displayName),
                 onChanged: (_) => setState(() {}),
               ),
               TextField(
                 controller: _pm,
                 maxLength: 140,
-                decoration: const InputDecoration(labelText: 'Personal message'),
+                decoration: InputDecoration(labelText: context.l10n.personalMessage),
               ),
               TextField(
                 controller: _away,
                 maxLength: 140,
-                decoration: const InputDecoration(
-                  labelText: 'Away message',
-                  helperText: 'Shown while you are busy, idle or offline',
+                decoration: InputDecoration(
+                  labelText: context.l10n.awayMessage,
+                  helperText: context.l10n.awayMessageHint,
                 ),
               ),
               const SizedBox(height: 8),
               Text(
-                'Your profile is end-to-end encrypted: only your contacts can see it.',
+                context.l10n.profileEncryptedNote,
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ],
@@ -253,7 +256,7 @@ class _EditProfileDialogState extends State<_EditProfileDialog> {
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(context.l10n.cancel)),
         FilledButton(
           onPressed: () async {
             final ok = await guard(context, () async {
@@ -268,7 +271,7 @@ class _EditProfileDialogState extends State<_EditProfileDialog> {
             });
             if (ok == true && context.mounted) Navigator.pop(context);
           },
-          child: const Text('Save'),
+          child: Text(context.l10n.save),
         ),
       ],
     );

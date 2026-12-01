@@ -8,6 +8,7 @@ import '../../app/format.dart';
 import '../../app/routing.dart';
 import '../../app/widgets.dart';
 import '../../core/core_api.dart';
+import '../../l10n/l10n.dart';
 
 class SearchScreen extends StatefulWidget {
   const SearchScreen({super.key});
@@ -61,8 +62,8 @@ class _SearchScreenState extends State<SearchScreen> {
           key: const ValueKey('global-search'),
           controller: _q,
           autofocus: true,
-          decoration: const InputDecoration(
-            hintText: 'Search messages, buddies, or paste a message link',
+          decoration: InputDecoration(
+            hintText: context.l10n.searchHint,
             border: InputBorder.none,
           ),
           onChanged: (v) {
@@ -76,7 +77,7 @@ class _SearchScreenState extends State<SearchScreen> {
         actions: [
           if (q.isNotEmpty)
             IconButton(
-              tooltip: 'Clear',
+              tooltip: context.l10n.clear,
               icon: const Icon(Icons.clear),
               onPressed: () {
                 _q.clear();
@@ -92,54 +93,54 @@ class _SearchScreenState extends State<SearchScreen> {
             if (isLink)
               ListTile(
                 leading: const Icon(Icons.link),
-                title: const Text('Open message link'),
+                title: Text(context.l10n.openMessageLink),
                 subtitle: Text(q, maxLines: 1, overflow: TextOverflow.ellipsis),
                 onTap: () => AppNav.openPermalink(context, q),
               ),
             if (buddies.isNotEmpty) ...[
-              const SectionHeader('Buddies'),
+              SectionHeader(context.l10n.buddies),
               for (final c in buddies)
                 ListTile(
                   leading: Avatar(name: c.displayName, image: c.profile?.avatar, presence: c.presence),
                   title: Text(c.displayName),
-                  subtitle: Text(presenceLabel(c.presence)),
+                  subtitle: Text(presenceLabel(context.l10n, c.presence)),
                   onTap: () => AppNav.openDm(context, c.accountId),
                 ),
             ],
             if (groups.isNotEmpty) ...[
-              const SectionHeader('Groups'),
+              SectionHeader(context.l10n.groups),
               for (final g in groups)
                 ListTile(
                   leading: Avatar(name: g.title, image: g.avatar, icon: Icons.group),
                   title: Text(g.title),
-                  subtitle: Text('${g.members} members'),
+                  subtitle: Text(context.l10n.memberCount(g.members)),
                   onTap: () => AppNav.openChat(context, g.id),
                 ),
             ],
             if (_hits.isNotEmpty) ...[
-              SectionHeader('Messages (${_hits.length})'),
+              SectionHeader(context.l10n.searchMessagesSection(_hits.length)),
               for (final h in _hits)
                 ListTile(
                   leading: const Icon(Icons.chat_bubble_outline),
                   title: _Highlighted(text: h.snippet, query: q),
                   subtitle: Text(
-                    '${app.conversation(h.conv)?.title ?? 'Chat'} · ${app.nameOf(h.sender)} · '
-                    '${formatListTime(h.sentAt)}',
+                    '${app.conversation(h.conv)?.title ?? context.l10n.chat} · '
+                    '${app.nameOf(h.sender)} · ${formatListTime(context.l10n, h.sentAt)}',
                   ),
                   onTap: () => AppNav.openChat(context, h.conv, at: h.messageId),
                 ),
             ],
             if (q.isNotEmpty && !isLink && _hits.isEmpty && buddies.isEmpty && groups.isEmpty)
-              const Padding(
-                padding: EdgeInsets.all(32),
-                child: Center(child: Text('Nothing found on this device')),
+              Padding(
+                padding: const EdgeInsets.all(32),
+                child: Center(child: Text(context.l10n.searchNothingFound)),
               ),
             if (q.isEmpty)
-              const Padding(
-                padding: EdgeInsets.all(32),
+              Padding(
+                padding: const EdgeInsets.all(32),
                 child: Center(
                   child: Text(
-                    'Search runs on this device only. Your server never sees your messages.',
+                    context.l10n.searchPrivacyNote,
                     textAlign: TextAlign.center,
                   ),
                 ),
@@ -161,7 +162,14 @@ class _Highlighted extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = Theme.of(context);
     final i = query.isEmpty ? -1 : text.toLowerCase().indexOf(query.toLowerCase());
-    if (i < 0) return Text(text, maxLines: 2, overflow: TextOverflow.ellipsis);
+    final dir = contentDirection(text);
+    if (i < 0) {
+      return Text(text,
+          textDirection: dir,
+          textAlign: layoutStart(context),
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis);
+    }
     return Text.rich(
       TextSpan(children: [
         TextSpan(text: text.substring(0, i)),
@@ -174,6 +182,8 @@ class _Highlighted extends StatelessWidget {
         ),
         TextSpan(text: text.substring(i + query.length)),
       ]),
+      textDirection: dir,
+      textAlign: layoutStart(context),
       maxLines: 2,
       overflow: TextOverflow.ellipsis,
     );

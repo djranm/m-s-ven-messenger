@@ -9,8 +9,22 @@ project(runner LANGUAGES CXX)
 add_executable(${BINARY_NAME}
   "main.cc"
   "my_application.cc"
+  "idle_monitor.cc"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
 )
+
+# OS-wide idle time on Wayland (idle_monitor.cc) via ext-idle-notify-v1. The
+# protocol glue was generated with wayland-scanner 1.26 from wayland-protocols'
+# staging/ext-idle-notify/ext-idle-notify-v1.xml and is checked in, so neither
+# the scanner nor a recent wayland-protocols is needed to build.
+pkg_check_modules(WAYLAND_CLIENT IMPORTED_TARGET wayland-client)
+pkg_check_modules(GDK_WAYLAND gdk-wayland-3.0)
+if(WAYLAND_CLIENT_FOUND AND GDK_WAYLAND_FOUND)
+  enable_language(C)
+  target_sources(${BINARY_NAME} PRIVATE "ext-idle-notify-v1-protocol.c")
+  target_compile_definitions(${BINARY_NAME} PRIVATE MSV_HAVE_WAYLAND_IDLE)
+  target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::WAYLAND_CLIENT)
+endif()
 
 # Apply the standard set of build settings. This can be removed for applications
 # that need different build settings.

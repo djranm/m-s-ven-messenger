@@ -3,16 +3,18 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/routing.dart';
+import '../../l10n/l10n.dart';
 import 'emoticons.dart';
 
 const quickReactions = ['👍', '❤️', '😂', '😮', '😢', '🎉'];
 
+/// Emoji per category; keys name the tab (see [_categoryLabel]).
 const _categories = <String, String>{
-  'Smileys': '😀 😃 😄 😁 😆 😅 🤣 😂 🙂 🙃 😉 😊 😇 🥰 😍 🤩 😘 😗 😚 😋 😛 😜 🤪 😝 🤗 🤭 🤫 🤔 🤐 🤨 😐 😑 😶 😏 😒 🙄 😬 😌 😔 😪 🤤 😴 😷 🤒 🤕 🤢 🥵 🥶 😵 🤯 🤠 🥳 😎 🤓 🧐 😕 😟 🙁 😮 😯 😲 😳 🥺 😦 😧 😨 😰 😥 😢 😭 😱 😖 😣 😞 😓 😩 😫 🥱 😤 😡 😠 🤬 😈 💀 💩 🤡 👻 👽 🤖',
-  'People': '👋 🤚 ✋ 🖖 👌 🤌 🤏 ✌️ 🤞 🤟 🤘 🤙 👈 👉 👆 👇 ☝️ 👍 👎 ✊ 👊 🤛 🤜 👏 🙌 👐 🤲 🤝 🙏 💪 🫶 👀 🧠 🫡 🤷 🤦 🙋 🙇 💃 🕺 👪 👶 🧒 👵 👴',
-  'Hearts': '❤️ 🧡 💛 💚 💙 💜 🖤 🤍 🤎 💔 ❣️ 💕 💞 💓 💗 💖 💘 💝 💋 💯 💢 💥 💫 💦 💨 🔥 ✨ ⭐ 🌟',
-  'Nature & food': '🐶 🐱 🐭 🐹 🐰 🦊 🐻 🐼 🐨 🐯 🦁 🐮 🐷 🐸 🐵 🐔 🐧 🐦 🦆 🦉 🐝 🦋 🐌 🐢 🐍 🐙 🐟 🐬 🐳 🌸 🌷 🌹 🌻 🌼 🌲 🌴 🍀 🍁 🌈 ☀️ 🌙 ⛄ 🍎 🍌 🍉 🍇 🍓 🍒 🍑 🥑 🍕 🍔 🍟 🌭 🌮 🍣 🍜 🍰 🎂 🍪 🍫 🍿 ☕ 🍵 🍺 🍷 🥂',
-  'Activities & objects': '⚽ 🏀 🏈 🎾 🏐 🎱 🏓 🎯 🎮 🎲 🧩 🎨 🎬 🎤 🎧 🎵 🎶 🎸 🎹 🎁 🎈 🎉 🎊 🏆 🥇 🚗 🚲 ✈️ 🚀 🏠 🏖️ ⛺ 📱 💻 ⌨️ 📷 📚 ✏️ 📌 📎 🔒 🔑 🔔 💡 ⏰ 📅 ✅ ❌ ❓ ❗ ⚡',
+  'smileys': '😀 😃 😄 😁 😆 😅 🤣 😂 🙂 🙃 😉 😊 😇 🥰 😍 🤩 😘 😗 😚 😋 😛 😜 🤪 😝 🤗 🤭 🤫 🤔 🤐 🤨 😐 😑 😶 😏 😒 🙄 😬 😌 😔 😪 🤤 😴 😷 🤒 🤕 🤢 🥵 🥶 😵 🤯 🤠 🥳 😎 🤓 🧐 😕 😟 🙁 😮 😯 😲 😳 🥺 😦 😧 😨 😰 😥 😢 😭 😱 😖 😣 😞 😓 😩 😫 🥱 😤 😡 😠 🤬 😈 💀 💩 🤡 👻 👽 🤖',
+  'people': '👋 🤚 ✋ 🖖 👌 🤌 🤏 ✌️ 🤞 🤟 🤘 🤙 👈 👉 👆 👇 ☝️ 👍 👎 ✊ 👊 🤛 🤜 👏 🙌 👐 🤲 🤝 🙏 💪 🫶 👀 🧠 🫡 🤷 🤦 🙋 🙇 💃 🕺 👪 👶 🧒 👵 👴',
+  'hearts': '❤️ 🧡 💛 💚 💙 💜 🖤 🤍 🤎 💔 ❣️ 💕 💞 💓 💗 💖 💘 💝 💋 💯 💢 💥 💫 💦 💨 🔥 ✨ ⭐ 🌟',
+  'nature': '🐶 🐱 🐭 🐹 🐰 🦊 🐻 🐼 🐨 🐯 🦁 🐮 🐷 🐸 🐵 🐔 🐧 🐦 🦆 🦉 🐝 🦋 🐌 🐢 🐍 🐙 🐟 🐬 🐳 🌸 🌷 🌹 🌻 🌼 🌲 🌴 🍀 🍁 🌈 ☀️ 🌙 ⛄ 🍎 🍌 🍉 🍇 🍓 🍒 🍑 🥑 🍕 🍔 🍟 🌭 🌮 🍣 🍜 🍰 🎂 🍪 🍫 🍿 ☕ 🍵 🍺 🍷 🥂',
+  'activities': '⚽ 🏀 🏈 🎾 🏐 🎱 🏓 🎯 🎮 🎲 🧩 🎨 🎬 🎤 🎧 🎵 🎶 🎸 🎹 🎁 🎈 🎉 🎊 🏆 🥇 🚗 🚲 ✈️ 🚀 🏠 🏖️ ⛺ 📱 💻 ⌨️ 📷 📚 ✏️ 📌 📎 🔒 🔑 🔔 💡 ⏰ 📅 ✅ ❌ ❓ ❗ ⚡',
 };
 
 /// Picks an emoji. Bottom sheet on phones, dialog on desktop.
@@ -33,6 +35,14 @@ Future<String?> showEmojiPicker(BuildContext context, {bool includeEmoticons = t
   );
 }
 
+String _categoryLabel(AppLocalizations l, String key) => switch (key) {
+      'smileys' => l.emojiSmileys,
+      'people' => l.emojiPeople,
+      'hearts' => l.emojiHearts,
+      'nature' => l.emojiNature,
+      _ => l.emojiActivities,
+    };
+
 class _EmojiPicker extends StatelessWidget {
   const _EmojiPicker({required this.includeEmoticons});
 
@@ -40,9 +50,10 @@ class _EmojiPicker extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     final tabs = [
-      ..._categories.keys,
-      if (includeEmoticons) 'Classic',
+      for (final k in _categories.keys) _categoryLabel(l, k),
+      if (includeEmoticons) l.emojiClassic,
     ];
     return DefaultTabController(
       length: tabs.length,

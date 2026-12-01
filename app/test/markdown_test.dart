@@ -1,8 +1,11 @@
+import 'dart:ui' show Locale;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:msv/app/format.dart';
 import 'package:msv/core/core_api.dart';
 import 'package:msv/features/chat/emoticons.dart';
 import 'package:msv/features/chat/markdown.dart';
+import 'package:msv/l10n/l10n.dart';
 
 void main() {
   test('inline markdown subset', () {
@@ -49,12 +52,15 @@ void main() {
   });
 
   test('presence labels name the device', () {
-    expect(presenceLabel(const PresenceView(overall: OverallPresence.active, device: DeviceKind.desktop)),
+    final l = lookupAppLocalizations(const Locale('en'));
+    expect(presenceLabel(l, const PresenceView(overall: OverallPresence.active, device: DeviceKind.desktop)),
         'Active on desktop');
-    expect(presenceLabel(const PresenceView(overall: OverallPresence.idle, device: DeviceKind.phone)),
+    expect(presenceLabel(l, const PresenceView(overall: OverallPresence.idle, device: DeviceKind.phone)),
         'Idle · phone');
-    expect(presenceLabel(PresenceView.offline), 'Offline');
-    expect(disappearingLabel(604800), '1 week');
-    expect(disappearingLabel(300), '5 minutes');
+    expect(presenceLabel(l, PresenceView.offline), 'Offline');
+    expect(disappearingLabel(l, 604800), '1 week');
+    expect(disappearingLabel(l, 1209600), '2 weeks');
+    expect(disappearingLabel(l, 300), '5 minutes');
+    expect(disappearingLabel(l, 60), '1 minute');
   });
 }

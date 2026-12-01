@@ -4,13 +4,10 @@ import '../core/core_api.dart';
 
 /// Visual skins. Each has a light and dark variant.
 enum Skin {
-  modern('Modern'),
+  modern,
 
   /// Retro-inspired: glossy blue title bars, compact lists, square-ish bubbles.
-  classic('Classic');
-
-  const Skin(this.label);
-  final String label;
+  classic,
 }
 
 /// App-specific colours that Material's ColorScheme doesn't cover.

@@ -8,6 +8,7 @@ import '../../app/format.dart';
 import '../../app/routing.dart';
 import '../../app/widgets.dart';
 import '../../core/core_api.dart';
+import '../../l10n/l10n.dart';
 
 class ConversationList extends StatefulWidget {
   const ConversationList({super.key});
@@ -41,19 +42,20 @@ class _ConversationListState extends State<ConversationList> {
         if (_archived)
           ListTile(
             leading: const Icon(Icons.arrow_back),
-            title: const Text('Archived chats'),
+            title: Text(context.l10n.archivedChats),
             onTap: () => setState(() => _archived = false),
           )
         else if (archivedCount > 0)
           ListTile(
             leading: const Icon(Icons.archive_outlined),
-            title: Text('Archived ($archivedCount)'),
+            title: Text(context.l10n.archivedCount(archivedCount)),
             onTap: () => setState(() => _archived = true),
           ),
         if (list.isEmpty)
           Padding(
             padding: const EdgeInsets.all(24),
-            child: Center(child: Text(_archived ? 'No archived chats' : 'No conversations yet')),
+            child: Center(
+                child: Text(_archived ? context.l10n.noArchivedChats : context.l10n.noConversations)),
           ),
         for (final c in list)
           ConversationTile(
@@ -80,18 +82,26 @@ class ConversationTile extends StatelessWidget {
     final peer = c.peer == null ? null : app.contact(c.peer!);
     final typing = app.typing[c.id];
     final last = c.lastMessage;
+    final l = context.l10n;
     final String preview;
+    // Direction of the preview line: the message's own when it is shown
+    // alone, else the UI's (with the message isolated inside it).
+    TextDirection? previewDir;
     if (typing != null && typing.isNotEmpty) {
-      preview = typing.length == 1 ? '${app.nameOf(typing.first)} is typing…' : 'Several people are typing…';
+      preview = typing.length == 1 ? l.typingOne(app.nameOf(typing.first)) : l.typingSeveral;
     } else if (last == null) {
-      preview = c.kind == ConversationKind.self ? 'Notes synced to your devices' : 'Say hi!';
+      preview = c.kind == ConversationKind.self ? l.previewNoteToSelf : l.previewSayHi;
     } else {
-      final who = last.sender == app.me
-          ? 'You: '
-          : c.kind == ConversationKind.group && last.body is TextBody
-              ? '${app.nameOf(last.sender)}: '
-              : '';
-      preview = '$who${messagePreview(last, app.nameOf)}';
+      final body = messagePreview(l, last, app.nameOf);
+      if (last.sender == app.me) {
+        preview = l.previewFromMe(isolateIfForeign(body, Directionality.of(context)));
+      } else if (c.kind == ConversationKind.group && last.body is TextBody) {
+        preview = l.previewFrom(
+            app.nameOf(last.sender), isolateIfForeign(body, Directionality.of(context)));
+      } else {
+        preview = body;
+        previewDir = contentDirection(body);
+      }
     }
     final unread = c.unread > 0;
 
@@ -116,6 +126,8 @@ class ConversationTile extends StatelessWidget {
         Expanded(
           child: Text(
             c.title,
+            textDirection: contentDirection(c.title),
+            textAlign: layoutStart(context),
             overflow: TextOverflow.ellipsis,
             style: TextStyle(fontWeight: unread ? FontWeight.w700 : null),
           ),
@@ -134,13 +146,15 @@ class ConversationTile extends StatelessWidget {
         if (last != null)
           Padding(
             padding: const EdgeInsets.only(left: 8),
-            child: Text(formatListTime(last.sentAt), style: t.textTheme.bodySmall),
+            child: Text(formatListTime(context.l10n, last.sentAt), style: t.textTheme.bodySmall),
           ),
       ]),
       subtitle: Row(children: [
         Expanded(
           child: Text(
             preview,
+            textDirection: previewDir,
+            textAlign: layoutStart(context),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
@@ -164,22 +178,22 @@ class ConversationTile extends StatelessWidget {
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           ListTile(
             leading: Icon(s.pinned ? Icons.push_pin_outlined : Icons.push_pin),
-            title: Text(s.pinned ? 'Unpin' : 'Pin'),
+            title: Text(s.pinned ? context.l10n.unpin : context.l10n.pin),
             onTap: () => Navigator.pop(ctx, 'pin'),
           ),
           ListTile(
             leading: const Icon(Icons.archive_outlined),
-            title: Text(s.archived ? 'Unarchive' : 'Archive'),
+            title: Text(s.archived ? context.l10n.unarchive : context.l10n.archive),
             onTap: () => Navigator.pop(ctx, 'archive'),
           ),
           ListTile(
             leading: const Icon(Icons.mark_chat_unread_outlined),
-            title: const Text('Mark as unread'),
+            title: Text(context.l10n.markAsUnread),
             onTap: () => Navigator.pop(ctx, 'unread'),
           ),
           ListTile(
             leading: Icon(s.muted ? Icons.notifications : Icons.notifications_off_outlined),
-            title: Text(s.muted ? 'Unmute' : 'Mute'),
+            title: Text(s.muted ? context.l10n.unmute : context.l10n.mute),
             onTap: () => Navigator.pop(ctx, 'mute'),
           ),
         ]),

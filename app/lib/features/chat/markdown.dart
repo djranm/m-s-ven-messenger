@@ -6,6 +6,7 @@ import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/core_api.dart';
+import '../../l10n/l10n.dart';
 import 'emoticons.dart';
 
 sealed class MdNode {
@@ -291,7 +292,7 @@ class _MessageTextState extends State<MessageText> {
                 text: plainText,
                 recognizer: r,
                 mouseCursor: SystemMouseCursors.click,
-                semanticsLabel: 'Spoiler, tap to reveal',
+                semanticsLabel: context.l10n.spoilerHidden,
                 style: style.copyWith(
                   color: fg.withValues(alpha: 0.0),
                   background: Paint()..color = fg.withValues(alpha: 0.55),
@@ -315,6 +316,8 @@ class _MessageTextState extends State<MessageText> {
     final jumbo = isJumboEmoji(emo(widget.body));
     return Text.rich(
       TextSpan(children: spans),
+      // From the message itself, not the app locale (first strong character).
+      textDirection: contentDirection(widget.body),
       style: jumbo ? base.copyWith(fontSize: (base.fontSize ?? 14) * 2.2) : base,
     );
   }

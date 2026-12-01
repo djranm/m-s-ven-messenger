@@ -13,6 +13,7 @@ import '../../core/fake_core.dart';
 import '../buddy_list/add_contact.dart';
 import '../buddy_list/my_status.dart';
 import '../devices/devices_screen.dart';
+import '../../l10n/l10n.dart';
 import 'debug_menu.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -29,7 +30,7 @@ class SettingsScreen extends StatelessWidget {
     void set(Settings n) => guard(context, () => app.updateSettings(n));
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Settings'), automaticallyImplyLeading: !embedded),
+      appBar: AppBar(title: Text(context.l10n.settings), automaticallyImplyLeading: !embedded),
       body: Constrained(
         child: ListView(
           children: [
@@ -43,93 +44,93 @@ class SettingsScreen extends StatelessWidget {
             ),
             ListTile(
               leading: const Icon(Icons.chat_outlined),
-              title: const Text('Personal message'),
+              title: Text(context.l10n.personalMessage),
               subtitle: Text(app.profile.personalMessage.isEmpty
-                  ? 'Not set'
+                  ? context.l10n.notSet
                   : app.profile.personalMessage),
               onTap: () => editPersonalMessage(context),
             ),
             ListTile(
               leading: const Icon(Icons.do_not_disturb_on_outlined),
-              title: const Text('Away message'),
+              title: Text(context.l10n.awayMessage),
               subtitle: Text(
-                  app.profile.awayMessage.isEmpty ? 'Not set' : app.profile.awayMessage),
+                  app.profile.awayMessage.isEmpty ? context.l10n.notSet : app.profile.awayMessage),
               onTap: () => editAwayMessage(context),
             ),
             SwitchListTile(
               secondary: const Icon(Icons.remove_circle_outline),
-              title: const Text('Busy'),
-              subtitle: const Text('Silences alerts; contacts see you as Busy'),
+              title: Text(context.l10n.presenceBusy),
+              subtitle: Text(context.l10n.busySubtitle),
               value: app.busy,
               onChanged: (v) => guard(context, () => app.setBusy(v)),
             ),
 
-            const SectionHeader('Account'),
+            SectionHeader(context.l10n.sectionAccount),
             ListTile(
               leading: const Icon(Icons.alternate_email),
-              title: const Text('Email'),
+              title: Text(context.l10n.email),
               subtitle: Text(app.account?.email ?? ''),
-              trailing: const Text('Change'),
+              trailing: Text(context.l10n.change),
               onTap: () => _changeEmail(context, app),
             ),
             ListTile(
               leading: const Icon(Icons.devices),
-              title: const Text('Devices'),
-              subtitle: const Text('Link or remove devices'),
+              title: Text(context.l10n.devices),
+              subtitle: Text(context.l10n.devicesSubtitle),
               onTap: () => AppNav.push(context, const DevicesScreen(), name: '/devices'),
             ),
             ListTile(
               leading: const Icon(Icons.link),
-              title: const Text('Create an invite link'),
-              subtitle: const Text('Invite a friend to your server and your buddy list'),
+              title: Text(context.l10n.createInviteLink),
+              subtitle: Text(context.l10n.createInviteLinkSubtitle),
               onTap: () async {
                 final link = await guard(context, () => app.core.createInvite());
                 if (link != null && context.mounted) await showInviteLink(context, link);
               },
             ),
 
-            const SectionHeader('Privacy'),
+            SectionHeader(context.l10n.sectionPrivacy),
             SwitchListTile(
               key: const ValueKey('set-read-receipts'),
-              title: const Text('Read receipts'),
-              subtitle: const Text("If off, you won't see others' either"),
+              title: Text(context.l10n.readReceipts),
+              subtitle: Text(context.l10n.reciprocalSettingHint),
               value: s.readReceipts,
               onChanged: (v) => set(s.copyWith(readReceipts: v)),
             ),
             SwitchListTile(
               key: const ValueKey('set-typing'),
-              title: const Text('Typing indicators'),
-              subtitle: const Text("If off, you won't see others' either"),
+              title: Text(context.l10n.typingIndicators),
+              subtitle: Text(context.l10n.reciprocalSettingHint),
               value: s.typingIndicators,
               onChanged: (v) => set(s.copyWith(typingIndicators: v)),
             ),
             SwitchListTile(
               key: const ValueKey('set-discoverable'),
-              title: const Text('Discoverable by email'),
-              subtitle: const Text('People who know your email can send you a contact request'),
+              title: Text(context.l10n.discoverable),
+              subtitle: Text(context.l10n.discoverableSubtitle),
               value: s.discoverable,
               onChanged: (v) => set(s.copyWith(discoverable: v)),
             ),
             ListTile(
-              title: const Text('Urgent messages allowed from'),
-              subtitle: Text(_urgentSummary(app)),
+              title: Text(context.l10n.urgentAllowedFrom),
+              subtitle: Text(_urgentSummary(context, app)),
               trailing: const Icon(Icons.chevron_right),
               onTap: () =>
                   AppNav.push(context, const UrgentAllowlistScreen(), name: '/settings/urgent'),
             ),
 
-            const SectionHeader('Alerts'),
+            SectionHeader(context.l10n.sectionAlerts),
             SwitchListTile(
               key: const ValueKey('set-nudges'),
-              title: const Text('Accept nudges'),
-              subtitle: const Text('Shakes the window and plays a buzz'),
+              title: Text(context.l10n.acceptNudges),
+              subtitle: Text(context.l10n.acceptNudgesSubtitle),
               value: s.nudges,
               onChanged: (v) => set(s.copyWith(nudges: v)),
             ),
             SwitchListTile(
               key: const ValueKey('set-sounds'),
-              title: const Text('Sounds'),
-              subtitle: const Text('Sign-in alert, new message and nudge'),
+              title: Text(context.l10n.sounds),
+              subtitle: Text(context.l10n.soundsSubtitle),
               value: s.sounds,
               onChanged: (v) => set(s.copyWith(sounds: v)),
             ),
@@ -141,38 +142,45 @@ class SettingsScreen extends StatelessWidget {
                     ActionChip(
                       avatar: const Icon(Icons.play_arrow, size: 18),
                       label: Text(switch (k) {
-                        SoundKind.signIn => 'Sign-in',
-                        SoundKind.message => 'Message',
-                        SoundKind.nudge => 'Nudge',
+                        SoundKind.signIn => context.l10n.soundSignIn,
+                        SoundKind.message => context.l10n.soundMessage,
+                        SoundKind.nudge => context.l10n.soundNudge,
                       }),
                       onPressed: () => app.services.sound.play(k),
                     ),
                 ]),
               ),
 
-            const SectionHeader('Appearance'),
+            SectionHeader(context.l10n.sectionAppearance),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('Theme'),
+                  Text(context.l10n.theme),
                   const SizedBox(height: 8),
                   SegmentedButton<ThemeMode>(
-                    segments: const [
-                      ButtonSegment(value: ThemeMode.system, label: Text('System')),
-                      ButtonSegment(value: ThemeMode.light, label: Text('Light')),
-                      ButtonSegment(value: ThemeMode.dark, label: Text('Dark')),
+                    segments: [
+                      ButtonSegment(value: ThemeMode.system, label: Text(context.l10n.themeSystem)),
+                      ButtonSegment(value: ThemeMode.light, label: Text(context.l10n.themeLight)),
+                      ButtonSegment(value: ThemeMode.dark, label: Text(context.l10n.themeDark)),
                     ],
                     selected: {prefs.themeMode},
                     onSelectionChanged: (v) => prefs.update(themeMode: v.first),
                   ),
                   const SizedBox(height: 16),
-                  const Text('Skin'),
+                  Text(context.l10n.skin),
                   const SizedBox(height: 8),
                   SegmentedButton<Skin>(
                     segments: [
-                      for (final k in Skin.values) ButtonSegment(value: k, label: Text(k.label)),
+                      for (final k in Skin.values)
+                        ButtonSegment(
+                          value: k,
+                          label: Text(switch (k) {
+                            Skin.modern => context.l10n.skinModern,
+                            Skin.classic => context.l10n.skinClassic,
+                          }),
+                        ),
                     ],
                     selected: {prefs.skin},
                     onSelectionChanged: (v) => prefs.update(skin: v.first),
@@ -181,43 +189,42 @@ class SettingsScreen extends StatelessWidget {
               ),
             ),
             SwitchListTile(
-              title: const Text('Show text emoticons as emoji'),
-              subtitle: const Text(':) becomes 🙂, (y) becomes 👍'),
+              title: Text(context.l10n.emoticonsSetting),
+              subtitle: Text(context.l10n.emoticonsSettingSubtitle),
               value: prefs.emoticons,
               onChanged: (v) => prefs.update(emoticons: v),
             ),
             SwitchListTile(
-              title: const Text('Enter sends'),
-              subtitle: const Text('Shift+Enter for a new line'),
+              title: Text(context.l10n.enterSends),
+              subtitle: Text(context.l10n.enterSendsSubtitle),
               value: prefs.enterSends,
               onChanged: (v) => prefs.update(enterSends: v),
             ),
-            const ListTile(
+            ListTile(
               dense: true,
-              leading: Icon(Icons.accessibility_new),
-              title: Text('Text size and reduced motion follow your system settings'),
+              leading: const Icon(Icons.accessibility_new),
+              title: Text(context.l10n.settingsAccessibilityNote),
             ),
 
             if (app.hasTray) ...[
-              const SectionHeader('Desktop'),
+              SectionHeader(context.l10n.sectionDesktop),
               SwitchListTile(
-                title: const Text('Keep running in the tray when closed'),
+                title: Text(context.l10n.closeToTray),
                 value: prefs.closeToTray,
                 onChanged: (v) => prefs.update(closeToTray: v),
               ),
             ],
 
-            const SectionHeader('About'),
-            const ListTile(
-              title: Text('m-s-ven 0.1.0'),
-              subtitle: Text('GNU AGPL-3.0. Sounds and tray icons are generated by '
-                  'tool/gen_assets.dart (no third-party assets).'),
+            SectionHeader(context.l10n.sectionAbout),
+            ListTile(
+              title: Text(context.l10n.aboutVersion('0.1.0')),
+              subtitle: Text(context.l10n.aboutLicense),
             ),
             if (app.core is FakeCore)
               ListTile(
                 leading: const Icon(Icons.science_outlined),
-                title: const Text('Demo mode: simulate events'),
-                subtitle: const Text('Running against the in-memory fake core'),
+                title: Text(context.l10n.demoMode),
+                subtitle: Text(context.l10n.demoModeSubtitle),
                 onTap: () => showDebugMenu(context),
               ),
             const SizedBox(height: 24),
@@ -227,9 +234,9 @@ class SettingsScreen extends StatelessWidget {
     );
   }
 
-  String _urgentSummary(AppController app) {
+  String _urgentSummary(BuildContext context, AppController app) {
     final n = app.accepted.where((c) => c.urgentAllowed).length;
-    return n == 0 ? 'Nobody' : n == 1 ? '1 contact' : '$n contacts';
+    return context.l10n.urgentAllowedSummary(n);
   }
 
   Future<void> _changeEmail(BuildContext context, AppController app) async {
@@ -238,7 +245,7 @@ class SettingsScreen extends StatelessWidget {
       builder: (_) => const _ChangeEmailDialog(),
     );
     if (r != null && context.mounted) {
-      await guard(context, () => app.changeEmail(r.$1.trim(), r.$2), success: 'Email changed');
+      await guard(context, () => app.changeEmail(r.$1.trim(), r.$2), success: context.l10n.emailChanged);
     }
   }
 }
@@ -264,25 +271,25 @@ class _ChangeEmailDialogState extends State<_ChangeEmailDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Change email'),
+      title: Text(context.l10n.changeEmail),
       content: Column(mainAxisSize: MainAxisSize.min, children: [
         TextField(
           controller: _email,
           autofocus: true,
           keyboardType: TextInputType.emailAddress,
-          decoration: const InputDecoration(labelText: 'New email'),
+          decoration: InputDecoration(labelText: context.l10n.newEmail),
         ),
         TextField(
           controller: _password,
           obscureText: true,
-          decoration: const InputDecoration(labelText: 'Current password'),
+          decoration: InputDecoration(labelText: context.l10n.currentPassword),
         ),
       ]),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(context.l10n.cancel)),
         FilledButton(
           onPressed: () => Navigator.pop(context, (_email.text, _password.text)),
-          child: const Text('Change'),
+          child: Text(context.l10n.change),
         ),
       ],
     );
@@ -297,14 +304,13 @@ class UrgentAllowlistScreen extends StatelessWidget {
     final app = context.watch<AppController>();
     final contacts = app.accepted..sort((a, b) => a.displayName.compareTo(b.displayName));
     return Scaffold(
-      appBar: AppBar(title: const Text('Urgent messages')),
+      appBar: AppBar(title: Text(context.l10n.urgentMessages)),
       body: Constrained(
         child: ListView(
           children: [
-            const Padding(
-              padding: EdgeInsets.all(16),
-              child: Text('Messages these people mark as urgent alert you even while you '
-                  'are Busy or have muted the chat.'),
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(context.l10n.urgentAllowlistIntro),
             ),
             for (final c in contacts)
               SwitchListTile(

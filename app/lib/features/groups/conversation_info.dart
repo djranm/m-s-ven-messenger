@@ -12,6 +12,7 @@ import '../../core/core_api.dart';
 import '../buddy_list/buddy_list.dart';
 import '../devices/safety_number.dart';
 import 'create_group.dart';
+import '../../l10n/l10n.dart';
 
 class ConversationInfoScreen extends StatefulWidget {
   const ConversationInfoScreen({super.key, required this.conv});
@@ -55,7 +56,7 @@ class _ConversationInfoScreenState extends State<ConversationInfoScreen> {
   }
 
   Future<void> _pickAvatar() async {
-    const types = XTypeGroup(label: 'Images', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp']);
+    final types = XTypeGroup(label: context.l10n.images, extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp']);
     final f = await openFile(acceptedTypeGroups: [types]);
     if (f == null) return;
     final bytes = await f.readAsBytes();
@@ -67,12 +68,11 @@ class _ConversationInfoScreenState extends State<ConversationInfoScreen> {
     final v = await showDialog<int>(
       context: context,
       builder: (ctx) => SimpleDialog(
-        title: const Text('Disappearing messages'),
+        title: Text(context.l10n.disappearingMessages),
         children: [
-          const Padding(
-            padding: EdgeInsets.fromLTRB(24, 0, 24, 8),
-            child: Text('New messages are deleted from every device after this long. '
-                'Applies to everyone in the chat.'),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+            child: Text(context.l10n.disappearingExplainer),
           ),
           for (final s in disappearingOptions)
             SimpleDialogOption(
@@ -81,7 +81,7 @@ class _ConversationInfoScreenState extends State<ConversationInfoScreen> {
                 Icon(s == c.disappearAfterS ? Icons.radio_button_checked : Icons.radio_button_off,
                     size: 20),
                 const SizedBox(width: 12),
-                Text(disappearingLabel(s)),
+                Text(disappearingLabel(context.l10n, s)),
               ]),
             ),
         ],
@@ -97,7 +97,7 @@ class _ConversationInfoScreenState extends State<ConversationInfoScreen> {
     final app = context.watch<AppController>();
     final c = app.conversation(widget.conv);
     if (c == null) {
-      return Scaffold(appBar: AppBar(), body: const Center(child: Text('Conversation gone')));
+      return Scaffold(appBar: AppBar(), body: Center(child: Text(context.l10n.conversationGone)));
     }
     final isGroup = c.kind == ConversationKind.group;
     final admin = isGroup && c.myRole == GroupRole.admin;
@@ -106,7 +106,7 @@ class _ConversationInfoScreenState extends State<ConversationInfoScreen> {
     final s = c.state;
 
     return Scaffold(
-      appBar: AppBar(title: Text(isGroup ? 'Group info' : 'Chat info')),
+      appBar: AppBar(title: Text(isGroup ? context.l10n.groupInfo : context.l10n.chatInfo)),
       body: Constrained(
         child: ListView(
           children: [
@@ -126,7 +126,7 @@ class _ConversationInfoScreenState extends State<ConversationInfoScreen> {
             ),
             if (admin)
               Center(
-                child: TextButton(onPressed: _pickAvatar, child: const Text('Change picture')),
+                child: TextButton(onPressed: _pickAvatar, child: Text(context.l10n.changePicture)),
               ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -139,11 +139,11 @@ class _ConversationInfoScreenState extends State<ConversationInfoScreen> {
                   ),
                   if (admin)
                     IconButton(
-                      tooltip: 'Rename group',
+                      tooltip: context.l10n.renameGroup,
                       icon: const Icon(Icons.edit_outlined),
                       onPressed: () async {
                         final n = await promptText(context,
-                            title: 'Rename group', initial: c.title, label: 'Group name');
+                            title: context.l10n.renameGroup, initial: c.title, label: context.l10n.groupName);
                         if (n != null && context.mounted) {
                           await guard(context, () => app.core.renameGroup(c.id, n.trim()));
                         }
@@ -154,32 +154,32 @@ class _ConversationInfoScreenState extends State<ConversationInfoScreen> {
             ),
             if (peer != null) ...[
               Center(child: Text(peer.email)),
-              Center(child: Text(presenceLabel(peer.presence))),
+              Center(child: Text(presenceLabel(context.l10n, peer.presence))),
             ],
             const Divider(height: 32),
             ListTile(
               leading: const Icon(Icons.timer_outlined),
-              title: const Text('Disappearing messages'),
-              subtitle: Text(disappearingLabel(c.disappearAfterS)),
+              title: Text(context.l10n.disappearingMessages),
+              subtitle: Text(disappearingLabel(context.l10n, c.disappearAfterS)),
               enabled: !isGroup || admin,
               onTap: () => _disappearing(c),
             ),
             SwitchListTile(
               secondary: const Icon(Icons.notifications_off_outlined),
-              title: const Text('Mute notifications'),
+              title: Text(context.l10n.muteNotifications),
               value: s.muted,
               onChanged: (v) => guard(context, () => app.core.setChatState(c.id, s.copyWith(muted: v))),
             ),
             SwitchListTile(
               secondary: const Icon(Icons.push_pin_outlined),
-              title: const Text('Pin to top'),
+              title: Text(context.l10n.pinToTop),
               value: s.pinned,
               onChanged: (v) =>
                   guard(context, () => app.core.setChatState(c.id, s.copyWith(pinned: v))),
             ),
             SwitchListTile(
               secondary: const Icon(Icons.archive_outlined),
-              title: const Text('Archived'),
+              title: Text(context.l10n.archived),
               value: s.archived,
               onChanged: (v) =>
                   guard(context, () => app.core.setChatState(c.id, s.copyWith(archived: v))),
@@ -188,31 +188,31 @@ class _ConversationInfoScreenState extends State<ConversationInfoScreen> {
               ListTile(
                 leading: Icon(peer.verified ? Icons.verified : Icons.shield_outlined,
                     color: peer.keyChanged ? t.colorScheme.error : null),
-                title: const Text('Safety number'),
+                title: Text(context.l10n.safetyNumber),
                 subtitle: Text(peer.keyChanged
-                    ? 'Changed — verify again'
+                    ? context.l10n.safetyChangedVerifyAgain
                     : peer.verified
-                        ? 'Verified'
-                        : 'Not verified'),
+                        ? context.l10n.verified
+                        : context.l10n.notVerified),
                 onTap: () => AppNav.push(context, SafetyNumberScreen(accountId: peer.accountId),
                     name: '/safety'),
               ),
               ListTile(
                 leading: const Icon(Icons.person_outline),
-                title: const Text('Contact options'),
+                title: Text(context.l10n.contactOptions),
                 trailing: ContactMenuButton(contact: peer),
               ),
             ],
             if (isGroup) ...[
               SectionHeader(
-                'Members (${_members?.length ?? c.members})',
+                context.l10n.membersSection(_members?.length ?? c.members),
                 trailing: admin
                     ? TextButton.icon(
                         icon: const Icon(Icons.person_add_alt_1_outlined),
-                        label: const Text('Add'),
+                        label: Text(context.l10n.add),
                         onPressed: () async {
                           final picked = await pickContacts(context,
-                              title: 'Add members',
+                              title: context.l10n.addMembers,
                               exclude: {...?_members?.map((m) => m.accountId)});
                           if (picked != null && picked.isNotEmpty && context.mounted) {
                             await _act(() => app.core.addMembers(c.id, picked));
@@ -232,12 +232,12 @@ class _ConversationInfoScreenState extends State<ConversationInfoScreen> {
             const Divider(height: 32),
             ListTile(
               leading: const Icon(Icons.delete_sweep_outlined),
-              title: const Text('Clear history on my devices'),
+              title: Text(context.l10n.clearHistory),
               onTap: () async {
                 if (await confirm(context,
-                    title: 'Clear history?',
-                    body: 'Removes all messages in this chat from your devices.',
-                    action: 'Clear',
+                    title: context.l10n.clearHistoryTitle,
+                    body: context.l10n.clearHistoryBody,
+                    action: context.l10n.clear,
                     destructive: true)) {
                   if (context.mounted) await guard(context, () => app.core.clearHistory(c.id));
                 }
@@ -246,14 +246,12 @@ class _ConversationInfoScreenState extends State<ConversationInfoScreen> {
             if (isGroup)
               ListTile(
                 leading: Icon(Icons.logout, color: t.colorScheme.error),
-                title: Text('Leave group', style: TextStyle(color: t.colorScheme.error)),
+                title: Text(context.l10n.leaveGroup, style: TextStyle(color: t.colorScheme.error)),
                 onTap: () async {
                   if (await confirm(context,
-                      title: 'Leave ${c.title}?',
-                      body: admin
-                          ? "If you're the last admin, the longest-standing member becomes admin."
-                          : null,
-                      action: 'Leave',
+                      title: context.l10n.leaveGroupTitle(c.title),
+                      body: admin ? context.l10n.leaveGroupAdminNote : null,
+                      action: context.l10n.leave,
                       destructive: true)) {
                     if (!context.mounted) return;
                     final ok = await guard(context, () async {
@@ -274,7 +272,7 @@ class _ConversationInfoScreenState extends State<ConversationInfoScreen> {
   Widget _memberTile(AppController app, ConversationView c, MemberView m, bool admin) {
     final isMe = m.accountId == app.me;
     final contact = app.contact(m.accountId);
-    final name = isMe ? '${app.nameOf(m.accountId)} (you)' : app.nameOf(m.accountId);
+    final name = isMe ? context.l10n.nameYou(app.nameOf(m.accountId)) : app.nameOf(m.accountId);
     final isAdmin = m.role == GroupRole.admin;
     return ListTile(
       key: ValueKey('member-${m.accountId.hex}'),
@@ -289,26 +287,26 @@ class _ConversationInfoScreenState extends State<ConversationInfoScreen> {
               color: Theme.of(context).colorScheme.primaryContainer,
               borderRadius: BorderRadius.circular(6),
             ),
-            child: const Text('Admin', style: TextStyle(fontSize: 11)),
+            child: Text(context.l10n.admin, style: TextStyle(fontSize: 11)),
           ),
         for (final d in m.devices.toSet())
           Padding(
             padding: const EdgeInsets.only(right: 4),
             child: Icon(deviceIcon(d), size: 14),
           ),
-        if (contact == null && !isMe) const Text('Not in your contacts'),
+        if (contact == null && !isMe) Text(context.l10n.notInContacts),
       ]),
       trailing: admin && !isMe
           ? PopupMenuButton<String>(
-              tooltip: 'Member options for $name',
+              tooltip: context.l10n.memberOptionsFor(name),
               onSelected: (v) async {
                 switch (v) {
                   case 'admin':
                     await _act(() => app.core.setAdmin(c.id, m.accountId, !isAdmin));
                   case 'remove':
                     if (await confirm(context,
-                        title: 'Remove $name from ${c.title}?',
-                        action: 'Remove',
+                        title: context.l10n.removeMemberTitle(name, c.title),
+                        action: context.l10n.remove,
                         destructive: true)) {
                       await _act(() => app.core.removeMember(c.id, m.accountId));
                     }
@@ -316,8 +314,8 @@ class _ConversationInfoScreenState extends State<ConversationInfoScreen> {
               },
               itemBuilder: (_) => [
                 PopupMenuItem(
-                    value: 'admin', child: Text(isAdmin ? 'Remove as admin' : 'Make admin')),
-                const PopupMenuItem(value: 'remove', child: Text('Remove from group')),
+                    value: 'admin', child: Text(isAdmin ? context.l10n.removeAsAdmin : context.l10n.makeAdmin)),
+                PopupMenuItem(value: 'remove', child: Text(context.l10n.removeFromGroup)),
               ],
             )
           : null,

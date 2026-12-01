@@ -11,6 +11,8 @@ import 'package:tray_manager/tray_manager.dart' as tray;
 import 'package:window_manager/window_manager.dart' as wm;
 
 import '../core/core_api.dart';
+import '../l10n/l10n.dart';
+import 'idle_monitor.dart';
 import 'services.dart';
 
 AppServices createPlatformServices() {
@@ -20,6 +22,7 @@ AppServices createPlatformServices() {
     notifier: LocalNotifier(),
     tray: desktop ? NativeTray() : NoTray(),
     window: desktop ? NativeWindow() : NoWindow(),
+    idle: desktop ? NativeIdleMonitor() : const NoIdleMonitor(),
   );
 }
 
@@ -107,17 +110,18 @@ class LocalNotifier implements Notifier {
   @override
   Future<void> init(void Function(NotificationAction action) onAction) async {
     _onAction = onAction;
+    final l = _l10n;
     try {
       _ready = await _plugin.initialize(
             settings: InitializationSettings(
               android: const AndroidInitializationSettings('@mipmap/ic_launcher'),
               macOS: DarwinInitializationSettings(notificationCategories: [
                 DarwinNotificationCategory(_category, actions: [
-                  DarwinNotificationAction.text(_reply, 'Reply', buttonTitle: 'Send'),
-                  DarwinNotificationAction.plain(_markRead, 'Mark as read'),
+                  DarwinNotificationAction.text(_reply, l.notifyReply, buttonTitle: l.notifySend),
+                  DarwinNotificationAction.plain(_markRead, l.notifyMarkRead),
                 ]),
               ]),
-              linux: const LinuxInitializationSettings(defaultActionName: 'Open'),
+              linux: LinuxInitializationSettings(defaultActionName: l.open),
               windows: const WindowsInitializationSettings(
                 appName: 'm-s-ven',
                 appUserModelId: 'org.msven.msv',
@@ -152,20 +156,23 @@ class LocalNotifier implements Notifier {
     _onAction?.call(action);
   }
 
+  AppLocalizations get _l10n => platformL10n();
+
   static int _idFor(ConversationId c) => c.hashCode & 0x7fffffff;
 
-  NotificationDetails _details({required bool actions, bool urgent = false}) =>
-      NotificationDetails(
+  NotificationDetails _details({required bool actions, bool urgent = false}) {
+    final l = _l10n;
+    return NotificationDetails(
         android: AndroidNotificationDetails(
           urgent ? 'urgent' : 'messages',
-          urgent ? 'Urgent messages' : 'Messages',
+          urgent ? l.notifyChannelUrgent : l.notifyChannelMessages,
           importance: urgent ? Importance.max : Importance.high,
           priority: urgent ? Priority.max : Priority.high,
           actions: actions
-              ? const [
-                  AndroidNotificationAction(_reply, 'Reply',
-                      inputs: [AndroidNotificationActionInput(label: 'Reply')]),
-                  AndroidNotificationAction(_markRead, 'Mark as read'),
+              ? [
+                  AndroidNotificationAction(_reply, l.notifyReply,
+                      inputs: [AndroidNotificationActionInput(label: l.notifyReply)]),
+                  AndroidNotificationAction(_markRead, l.notifyMarkRead),
                 ]
               : null,
         ),
@@ -174,22 +181,23 @@ class LocalNotifier implements Notifier {
           category: LinuxNotificationCategory.imReceived,
           urgency: urgent ? LinuxNotificationUrgency.critical : LinuxNotificationUrgency.normal,
           actions: actions
-              ? const [
-                  LinuxNotificationAction(key: _reply, label: 'Reply'),
-                  LinuxNotificationAction(key: _markRead, label: 'Mark as read'),
+              ? [
+                  LinuxNotificationAction(key: _reply, label: l.notifyReply),
+                  LinuxNotificationAction(key: _markRead, label: l.notifyMarkRead),
                 ]
               : const [],
         ),
         windows: WindowsNotificationDetails(
-          inputs: actions ? [WindowsTextInput(id: _reply, placeHolderContent: 'Reply…')] : const [],
+          inputs: actions ? [WindowsTextInput(id: _reply, placeHolderContent: l.notifyReplyHint)] : const [],
           actions: actions
-              ? const [
-                  WindowsAction(content: 'Send', arguments: _reply, inputId: _reply),
-                  WindowsAction(content: 'Mark as read', arguments: _markRead),
+              ? [
+                  WindowsAction(content: l.notifySend, arguments: _reply, inputId: _reply),
+                  WindowsAction(content: l.notifyMarkRead, arguments: _markRead),
                 ]
               : const [],
         ),
       );
+  }
 
   @override
   Future<void> showMessage(NotifyEvent e) async {
@@ -245,6 +253,7 @@ class NativeTray implements TrayController {
       final icon = tray.TrayIcon.create();
       if (icon == null) return false;
       _icon = icon;
+      final l = platformL10n();
       final menu = tray.Menu.create()!;
       tray.MenuItem item(String label, void Function() onClick,
           {tray.MenuItemType type = tray.MenuItemType.normal}) {
@@ -255,13 +264,13 @@ class NativeTray implements TrayController {
         return i;
       }
 
-      menu.addItem(item('Show m-s-ven', callbacks.onShow));
+      menu.addItem(item(l.trayShow, callbacks.onShow));
       menu.addSeparator();
-      _busyItem = item('Busy', () => callbacks.onSetBusy(!_busy),
+      _busyItem = item(l.trayBusy, () => callbacks.onSetBusy(!_busy),
           type: tray.MenuItemType.checkbox);
       menu.addItem(_busyItem);
       menu.addSeparator();
-      menu.addItem(item('Quit', callbacks.onQuit));
+      menu.addItem(item(l.trayQuit, callbacks.onQuit));
       icon.setContextMenu(menu);
       icon.setContextMenuTrigger(tray.ContextMenuTrigger.rightClicked);
       icon.addListener((e) {
@@ -289,13 +298,14 @@ class NativeTray implements TrayController {
       icon.icon = tray.ImageAsset.fromAsset('assets/tray/${status.name}.$ext');
     }
     _busyItem?.state = busy ? tray.MenuItemState.checked : tray.MenuItemState.unchecked;
+    final l = platformL10n();
     final label = switch (status) {
-      TrayStatus.active => 'Active',
-      TrayStatus.idle => 'Idle',
-      TrayStatus.busy => 'Busy',
-      TrayStatus.offline => 'Offline',
+      TrayStatus.active => l.presenceActive,
+      TrayStatus.idle => l.presenceIdle,
+      TrayStatus.busy => l.presenceBusy,
+      TrayStatus.offline => l.presenceOffline,
     };
-    icon.setTooltip(unread > 0 ? 'm-s-ven · $label · $unread unread' : 'm-s-ven · $label');
+    icon.setTooltip(unread > 0 ? l.trayTooltipUnread(label, unread) : l.trayTooltip(label));
   }
 
   @override

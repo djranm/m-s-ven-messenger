@@ -8,6 +8,7 @@ import '../../app/app_controller.dart';
 import '../../app/chat_controller.dart';
 import '../../app/prefs.dart';
 import '../../core/core_api.dart';
+import '../../l10n/l10n.dart';
 import 'emoji_picker.dart';
 
 class Composer extends StatefulWidget {
@@ -218,7 +219,7 @@ class ComposerState extends State<Composer> {
     if (blocked) {
       return Padding(
         padding: const EdgeInsets.all(16),
-        child: Text('You blocked this contact. Unblock them to send messages.',
+        child: Text(context.l10n.blockedComposer,
             textAlign: TextAlign.center, style: t.textTheme.bodySmall),
       );
     }
@@ -260,14 +261,16 @@ class ComposerState extends State<Composer> {
                   Expanded(
                     child: Text(
                       editing != null
-                          ? 'Editing message'
-                          : 'Replying to ${app.nameOf(reply!.sender)}: ${reply.text ?? ''}',
+                          ? context.l10n.editingMessage
+                          : context.l10n.replyingTo(
+                              app.nameOf(reply!.sender),
+                              isolateIfForeign(reply.text ?? '', Directionality.of(context))),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
                   IconButton(
-                    tooltip: 'Cancel',
+                    tooltip: context.l10n.cancel,
                     icon: const Icon(Icons.close, size: 18),
                     onPressed: () {
                       if (editing != null) _ctrl.clear();
@@ -282,14 +285,14 @@ class ComposerState extends State<Composer> {
                 child: Row(children: [
                   if (_urgent)
                     InputChip(
-                      label: const Text('Urgent'),
+                      label: Text(context.l10n.urgent),
                       avatar: const Icon(Icons.priority_high, size: 16),
                       onDeleted: () => setState(() => _urgent = false),
                     ),
                   if (_urgent && _silent) const SizedBox(width: 6),
                   if (_silent)
                     InputChip(
-                      label: const Text('Silent'),
+                      label: Text(context.l10n.silent),
                       avatar: const Icon(Icons.notifications_off_outlined, size: 16),
                       onDeleted: () => setState(() => _silent = false),
                     ),
@@ -301,7 +304,7 @@ class ComposerState extends State<Composer> {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   IconButton(
-                    tooltip: 'Emoji',
+                    tooltip: context.l10n.emoji,
                     icon: const Icon(Icons.emoji_emotions_outlined),
                     onPressed: _emoji,
                   ),
@@ -317,7 +320,7 @@ class ComposerState extends State<Composer> {
                         textCapitalization: TextCapitalization.sentences,
                         keyboardType: TextInputType.multiline,
                         decoration: InputDecoration(
-                          hintText: editing != null ? 'Edit message' : 'Type a message',
+                          hintText: editing != null ? context.l10n.editMessageHint : context.l10n.typeMessageHint,
                           isDense: true,
                           border: const OutlineInputBorder(),
                           contentPadding:
@@ -328,7 +331,7 @@ class ComposerState extends State<Composer> {
                   ),
                   if (editing == null)
                     PopupMenuButton<String>(
-                      tooltip: 'Send options',
+                      tooltip: context.l10n.sendOptions,
                       icon: const Icon(Icons.tune),
                       onSelected: (v) => setState(() {
                         if (v == 'urgent') _urgent = !_urgent;
@@ -338,17 +341,17 @@ class ComposerState extends State<Composer> {
                         CheckedPopupMenuItem(
                           value: 'urgent',
                           checked: _urgent,
-                          child: const Text('Urgent (breaks through Busy if allowed)'),
+                          child: Text(context.l10n.urgentOption),
                         ),
                         CheckedPopupMenuItem(
                           value: 'silent',
                           checked: _silent,
-                          child: const Text('Silent (no notification)'),
+                          child: Text(context.l10n.silentOption),
                         ),
                       ],
                     ),
                   IconButton.filled(
-                    tooltip: editing != null ? 'Save edit' : 'Send',
+                    tooltip: editing != null ? context.l10n.saveEdit : context.l10n.send,
                     icon: Icon(editing != null ? Icons.check : Icons.send),
                     onPressed: _send,
                   ),

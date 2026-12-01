@@ -21,6 +21,7 @@ import 'package:path_provider/path_provider.dart';
 import 'core_api.dart';
 import 'fake_core.dart';
 import 'rust_core.dart';
+import '../l10n/l10n.dart';
 
 /// A startup problem to show to the user instead of the app.
 class StartupFailure implements Exception {
@@ -52,16 +53,17 @@ Future<MsvCore> openCore(List<String> args, {Map<String, String>? environment}) 
   try {
     await RustCore.ensureLoaded();
   } catch (e) {
+    final l = platformL10n();
     throw StartupFailure(
-      "Couldn't load the msv core library",
-      'The native library (msv_bridge) failed to load: $e\n\n'
-          'Run with --demo to try the app without it.',
+      l.startupNoCoreTitle,
+      '${l.startupNoCoreDetail('$e')}\n\n${l.startupHintDemo}',
     );
   }
   try {
     return await RustCore.open(dataDir: dataDir, dbKey: key, extraRootsDer: roots);
   } on CoreError catch (e) {
-    throw StartupFailure("Couldn't open your messages", '${e.message}\n\nData: $dataDir');
+    final l = platformL10n();
+    throw StartupFailure(l.startupOpenFailedTitle, '${e.message}\n\n${l.startupDataDir(dataDir)}');
   }
 }
 
@@ -109,34 +111,25 @@ class DatabaseKey {
   final KeyStore store;
   final String name;
 
-  static const _noKeystore = 'msv keeps the key of its encrypted database in the '
-      "system keystore and won't store it in plain text. ";
-
   Future<Uint8List> load(String dataDir) async {
+    final l = platformL10n();
     Uint8List? key;
     try {
       key = await store.read(name);
     } on PlatformException catch (e) {
-      throw StartupFailure('No system keystore available', '$_noKeystore${_hint()}\n\n'
-          'Details: ${e.message ?? e.code}');
+      throw StartupFailure(l.startupNoKeystoreTitle,
+          '${l.startupNoKeystore} ${_hint(l)}\n\n${l.startupDetails(e.message ?? e.code)}');
     } on FormatException {
-      throw StartupFailure('The database key is damaged',
-          'The keystore entry "$name" is not a valid key.');
+      throw StartupFailure(l.startupKeyDamagedTitle, l.startupKeyInvalid(name));
     }
     if (key != null) {
       if (key.length != 32) {
-        throw StartupFailure('The database key is damaged',
-            'The keystore entry "$name" has ${key.length} bytes instead of 32.');
+        throw StartupFailure(l.startupKeyDamagedTitle, l.startupKeyWrongLength(name, key.length));
       }
       return key;
     }
     if (File('$dataDir${Platform.pathSeparator}msv.db').existsSync()) {
-      throw StartupFailure(
-        'The database key is missing',
-        'There is a database in $dataDir, but its key is not in the system '
-            'keystore any more, so it cannot be opened. Restore the keystore, or '
-            'move the folder away to start over.',
-      );
+      throw StartupFailure(l.startupKeyMissingTitle, l.startupKeyMissing(dataDir));
     }
     final rng = Random.secure();
     key = Uint8List.fromList(List.generate(32, (_) => rng.nextInt(256)));
@@ -147,18 +140,15 @@ class DatabaseKey {
         throw PlatformException(code: 'verify', message: 'the key did not read back');
       }
     } on PlatformException catch (e) {
-      throw StartupFailure("Couldn't store the database key", '$_noKeystore${_hint()}\n\n'
-          'Details: ${e.message ?? e.code}');
+      throw StartupFailure(l.startupKeyStoreFailedTitle,
+          '${l.startupNoKeystore} ${_hint(l)}\n\n${l.startupDetails(e.message ?? e.code)}');
     }
     return key;
   }
 
-  static String _hint() {
+  static String _hint(AppLocalizations l) {
     if (kIsWeb) return '';
-    if (Platform.isLinux) {
-      return 'Start a Secret Service provider (GNOME Keyring or KWallet) and '
-          'unlock it, or run with --demo.';
-    }
-    return 'Run with --demo to try the app without it.';
+    if (Platform.isLinux) return l.startupHintLinuxKeystore;
+    return l.startupHintDemo;
   }
 }

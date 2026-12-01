@@ -39,6 +39,12 @@ dependencies:
   # The SQLCipher database key lives in the OS keystore (Android Keystore,
   # Keychain, DPAPI, libsecret).
   flutter_secure_storage: 11.2.0
+  # OS-wide idle time on Windows/macOS (GetLastInputInfo, CoreGraphics).
+  ffi: 2.2.0
+  # gen-l10n (l10n.yaml); generated AppLocalizations is checked in under
+  # lib/l10n/.
+  flutter_localizations:
+    sdk: flutter
 
 dev_dependencies:
   flutter_test:
@@ -47,6 +53,7 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  generate: true
   assets:
     - assets/sounds/
     - assets/tray/

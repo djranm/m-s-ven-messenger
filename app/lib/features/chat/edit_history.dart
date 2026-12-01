@@ -6,6 +6,7 @@ import '../../app/app_controller.dart';
 import '../../app/format.dart';
 import '../../app/prefs.dart';
 import '../../core/core_api.dart';
+import '../../l10n/l10n.dart';
 import 'markdown.dart';
 
 Future<void> showEditHistory(BuildContext context, ConversationId conv, MessageView m) {
@@ -50,7 +51,7 @@ class _EditHistorySheet extends StatelessWidget {
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Text('Edit history', style: t.textTheme.titleMedium),
+              child: Text(context.l10n.editHistory, style: t.textTheme.titleMedium),
             ),
             Flexible(
               child: FutureBuilder<List<EditView>>(
@@ -60,7 +61,7 @@ class _EditHistorySheet extends StatelessWidget {
                     final e = snap.error;
                     return Padding(
                       padding: const EdgeInsets.all(24),
-                      child: Text(e is CoreError ? e.message : 'Could not load the edit history'),
+                      child: Text(e is CoreError ? e.message : context.l10n.editHistoryFailed),
                     );
                   }
                   if (!snap.hasData) {
@@ -71,9 +72,9 @@ class _EditHistorySheet extends StatelessWidget {
                   }
                   final list = snap.data!;
                   if (list.isEmpty) {
-                    return const Padding(
-                      padding: EdgeInsets.all(24),
-                      child: Text('No earlier versions'),
+                    return Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(context.l10n.noEarlierVersions),
                     );
                   }
                   // Newest (current) first, like the message list.
@@ -86,10 +87,10 @@ class _EditHistorySheet extends StatelessWidget {
                     itemBuilder: (context, i) {
                       final v = ordered[i];
                       final label = i == 0
-                          ? 'Current'
+                          ? context.l10n.versionCurrent
                           : i == ordered.length - 1
-                              ? 'Original'
-                              : 'Edited';
+                              ? context.l10n.versionOriginal
+                              : context.l10n.versionEdited;
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [

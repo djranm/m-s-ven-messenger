@@ -10,6 +10,7 @@ import '../../app/routing.dart';
 import '../../app/widgets.dart';
 import '../../core/core_api.dart';
 import 'qr_scan.dart';
+import '../../l10n/l10n.dart';
 
 const maxDevices = 5;
 
@@ -37,15 +38,14 @@ class _DevicesScreenState extends State<DevicesScreen> {
 
   Future<void> _revoke(DeviceView d) async {
     if (!await confirm(context,
-        title: 'Remove ${d.name}?',
-        body: 'It is signed out, removed from all your chats and can no longer read new '
-            'messages.',
-        action: 'Remove',
+        title: context.l10n.removeDeviceTitle(d.name),
+        body: context.l10n.removeDeviceBody,
+        action: context.l10n.remove,
         destructive: true)) {
       return;
     }
     if (!mounted) return;
-    await guard(context, () => app.core.revokeDevice(d.deviceId), success: '${d.name} removed');
+    await guard(context, () => app.core.revokeDevice(d.deviceId), success: context.l10n.deviceRemoved(d.name));
     await _load();
   }
 
@@ -53,30 +53,30 @@ class _DevicesScreenState extends State<DevicesScreen> {
   Widget build(BuildContext context) {
     final devices = _devices;
     return Scaffold(
-      appBar: AppBar(title: const Text('Devices')),
+      appBar: AppBar(title: Text(context.l10n.devices)),
       body: Constrained(
         child: devices == null
             ? const Center(child: CircularProgressIndicator())
             : ListView(
                 children: [
-                  const Padding(
-                    padding: EdgeInsets.all(16),
-                    child: Text('Every device is equal: each one has its own keys and can '
-                        'link or remove the others. You can have up to $maxDevices.'),
+                  Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Text(context.l10n.devicesIntro(maxDevices)),
                   ),
                   for (final d in devices)
                     ListTile(
                       leading: Icon(deviceIcon(d.kind)),
-                      title: Text(d.current ? '${d.name} (this device)' : d.name),
+                      title: Text(d.current ? context.l10n.thisDeviceName(d.name) : d.name),
                       subtitle: Text([
-                        'Linked ${formatListTime(d.linkedAt)}',
+                        context.l10n.deviceLinkedAt(formatListTime(context.l10n, d.linkedAt)),
                         if (d.lastActiveAt != null && !d.current)
-                          'last active ${formatListTime(d.lastActiveAt!)}',
+                          context.l10n
+                              .deviceLastActive(formatListTime(context.l10n, d.lastActiveAt!)),
                       ].join(' · ')),
                       trailing: d.current
                           ? null
                           : IconButton(
-                              tooltip: 'Remove ${d.name}',
+                              tooltip: context.l10n.removeDeviceTooltip(d.name),
                               icon: const Icon(Icons.link_off),
                               onPressed: () => _revoke(d),
                             ),
@@ -85,7 +85,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
                     padding: const EdgeInsets.all(16),
                     child: FilledButton.icon(
                       icon: const Icon(Icons.add_link),
-                      label: const Text('Link a new device'),
+                      label: Text(context.l10n.linkNewDevice),
                       onPressed: devices.length >= maxDevices
                           ? null
                           : () async {
@@ -139,14 +139,13 @@ class _LinkNewDeviceScreenState extends State<LinkNewDeviceScreen> {
 
   Future<void> _scan() async {
     final code = await scanOrPasteCode(context,
-        title: "New device's code",
-        hint: 'On the new device choose "Link this device", show its QR code and '
-            'copy the code, then paste it here.');
+        title: context.l10n.newDeviceCode,
+        hint: context.l10n.newDeviceCodeHint);
     if (code == null || !mounted) return;
     setState(() => _error = null);
     try {
       await app.core.linkExistingScan(code);
-      setState(() => _stage = 'Connecting…');
+      setState(() => _stage = context.l10n.connecting);
     } on CoreError catch (e) {
       setState(() => _error = e.message);
     }
@@ -165,7 +164,7 @@ class _LinkNewDeviceScreenState extends State<LinkNewDeviceScreen> {
   Widget build(BuildContext context) {
     final t = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(title: const Text('Link a new device')),
+      appBar: AppBar(title: Text(context.l10n.linkNewDevice)),
       body: Constrained(
         maxWidth: 480,
         child: ListView(
@@ -174,31 +173,30 @@ class _LinkNewDeviceScreenState extends State<LinkNewDeviceScreen> {
             if (_done) ...[
               Icon(Icons.check_circle, size: 64, color: t.colorScheme.primary),
               const SizedBox(height: 12),
-              const Text('Device linked. It will catch up on your contacts and chats.',
+              Text(context.l10n.deviceLinked,
                   textAlign: TextAlign.center),
               const SizedBox(height: 16),
-              FilledButton(onPressed: () => Navigator.pop(context), child: const Text('Done')),
+              FilledButton(onPressed: () => Navigator.pop(context), child: Text(context.l10n.done)),
             ] else ...[
-              const Text('On the new device, install m-s-ven and choose '
-                  '"Link this device to my account". Then either:'),
+              Text(context.l10n.linkNewDeviceIntro),
               const SizedBox(height: 16),
               if (_qr == null) ...[
                 FilledButton.icon(
                   icon: Icon(canScanQr ? Icons.qr_code_scanner : Icons.content_paste),
-                  label: Text(canScanQr ? 'Scan the code on the new device' : "Paste the new device's code"),
+                  label: Text(canScanQr ? context.l10n.scanNewDeviceCode : context.l10n.pasteNewDeviceCode),
                   onPressed: _scan,
                 ),
                 const SizedBox(height: 12),
                 OutlinedButton.icon(
                   icon: const Icon(Icons.qr_code_2),
-                  label: const Text('Show a code for the new device to scan'),
+                  label: Text(context.l10n.showCodeForNewDevice),
                   onPressed: _show,
                 ),
               ] else
                 Center(
                   child: QrWithCopy(
                     data: _qr!,
-                    caption: 'Scan this with the new device\n(or copy the code and paste it there)',
+                    caption: context.l10n.scanThisWithNewDevice,
                   ),
                 ),
               if (_stage != null) ...[
@@ -216,8 +214,7 @@ class _LinkNewDeviceScreenState extends State<LinkNewDeviceScreen> {
               ],
               const SizedBox(height: 24),
               Text(
-                'Only link devices you own. A linked device can read all new messages '
-                'and act as you.',
+                context.l10n.linkDeviceWarning,
                 style: t.textTheme.bodySmall,
               ),
             ],

@@ -9,6 +9,7 @@ import '../../app/widgets.dart';
 import '../../core/core_api.dart';
 import '../devices/safety_number.dart';
 import 'add_contact.dart';
+import '../../l10n/l10n.dart';
 
 class BuddyListPane extends StatefulWidget {
   const BuddyListPane({super.key});
@@ -62,13 +63,13 @@ class _BuddyListPaneState extends State<BuddyListPane> {
           onChanged: (_) => setState(() {}),
           decoration: InputDecoration(
             isDense: true,
-            hintText: 'Find a buddy',
+            hintText: context.l10n.findABuddy,
             prefixIcon: const Icon(Icons.search, size: 20),
             border: const OutlineInputBorder(),
             suffixIcon: q.isEmpty
                 ? null
                 : IconButton(
-                    tooltip: 'Clear',
+                    tooltip: context.l10n.clear,
                     icon: const Icon(Icons.clear, size: 18),
                     onPressed: () => setState(_filter.clear),
                   ),
@@ -78,7 +79,7 @@ class _BuddyListPaneState extends State<BuddyListPane> {
     ];
 
     if (incoming.isNotEmpty || outgoing.isNotEmpty) {
-      children.add(SectionHeader('Contact requests (${incoming.length + outgoing.length})'));
+      children.add(SectionHeader(context.l10n.contactRequestsSection(incoming.length + outgoing.length)));
       for (final c in incoming) {
         children.add(_RequestTile(contact: c));
       }
@@ -97,22 +98,22 @@ class _BuddyListPaneState extends State<BuddyListPane> {
     final rest = _sorted(accepted.values.where((c) => !grouped.contains(c.accountId)));
     if (rest.isNotEmpty || groups.isEmpty) {
       children.addAll(_section(context,
-          key: 'other', title: groups.isEmpty ? 'Buddies' : 'Other contacts', contacts: rest,
+          key: 'other', title: groups.isEmpty ? context.l10n.buddies : context.l10n.otherContacts, contacts: rest,
           filter: matches));
     }
     if (blocked.isNotEmpty) {
       children.addAll(_section(context,
-          key: 'blocked', title: 'Blocked', contacts: blocked.toList(), filter: (_) => true));
+          key: 'blocked', title: context.l10n.blocked, contacts: blocked.toList(), filter: (_) => true));
     }
     if (app.contacts.isEmpty) {
       children.add(Padding(
         padding: const EdgeInsets.all(24),
         child: Column(children: [
-          const Text('No buddies yet.'),
+          Text(context.l10n.noBuddiesYet),
           const SizedBox(height: 8),
           FilledButton.icon(
             icon: const Icon(Icons.person_add),
-            label: const Text('Add a contact'),
+            label: Text(context.l10n.addContact),
             onPressed: () => showAddContact(context),
           ),
         ]),
@@ -123,14 +124,14 @@ class _BuddyListPaneState extends State<BuddyListPane> {
       child: Wrap(spacing: 8, children: [
         TextButton.icon(
           icon: const Icon(Icons.person_add_alt_1_outlined),
-          label: const Text('Add a contact'),
+          label: Text(context.l10n.addContact),
           onPressed: () => showAddContact(context),
         ),
         TextButton.icon(
           icon: const Icon(Icons.create_new_folder_outlined),
-          label: const Text('New buddy group'),
+          label: Text(context.l10n.newBuddyGroup),
           onPressed: () async {
-            final name = await promptText(context, title: 'New buddy group', label: 'Name');
+            final name = await promptText(context, title: context.l10n.newBuddyGroup, label: context.l10n.name);
             if (name != null && context.mounted) {
               await guard(context, () => app.createBuddyGroup(name.trim()));
             }
@@ -155,7 +156,9 @@ class _BuddyListPaneState extends State<BuddyListPane> {
     final shown = contacts.where(filter).toList();
     return [
       _GroupHeader(
-        title: key == 'blocked' ? '$title (${contacts.length})' : '$title ($online/${contacts.length})',
+        title: key == 'blocked'
+            ? context.l10n.groupHeaderCount(title, contacts.length)
+            : context.l10n.groupHeaderOnline(title, online, contacts.length),
         collapsed: collapsed,
         onToggle: () => setState(() => collapsed ? _collapsed.remove(key) : _collapsed.add(key)),
         group: group,
@@ -198,13 +201,13 @@ class _GroupHeader extends StatelessWidget {
           ),
           if (group != null)
             PopupMenuButton<String>(
-              tooltip: 'Group options',
+              tooltip: context.l10n.groupOptions,
               iconSize: 18,
               icon: const Icon(Icons.more_horiz),
               onSelected: (v) async {
                 if (v == 'rename') {
                   final n = await promptText(context,
-                      title: 'Rename buddy group', initial: group!.name, label: 'Name');
+                      title: context.l10n.renameBuddyGroup, initial: group!.name, label: context.l10n.name);
                   if (n != null && context.mounted) {
                     await guard(context, () => app.renameBuddyGroup(group!.id, n.trim()));
                   }
@@ -212,9 +215,9 @@ class _GroupHeader extends StatelessWidget {
                   await guard(context, () => app.deleteBuddyGroup(group!.id));
                 }
               },
-              itemBuilder: (_) => const [
-                PopupMenuItem(value: 'rename', child: Text('Rename group')),
-                PopupMenuItem(value: 'delete', child: Text('Delete group (keeps contacts)')),
+              itemBuilder: (_) => [
+                PopupMenuItem(value: 'rename', child: Text(context.l10n.renameGroup)),
+                PopupMenuItem(value: 'delete', child: Text(context.l10n.deleteBuddyGroup)),
               ],
             ),
         ]),
@@ -233,16 +236,16 @@ class _RequestTile extends StatelessWidget {
     return ListTile(
       leading: Avatar(name: contact.displayName),
       title: Text(contact.displayName),
-      subtitle: Text('${contact.email} wants to add you'),
+      subtitle: Text(context.l10n.wantsToAddYou(contact.email)),
       trailing: Wrap(spacing: 4, children: [
         IconButton(
-          tooltip: 'Decline',
+          tooltip: context.l10n.decline,
           icon: const Icon(Icons.close),
           onPressed: () => guard(context,
               () => app.core.respondContact(contact.accountId, accept: false)),
         ),
         IconButton.filled(
-          tooltip: 'Accept',
+          tooltip: context.l10n.accept,
           icon: const Icon(Icons.check),
           onPressed: () => guard(context,
               () => app.core.respondContact(contact.accountId, accept: true)),
@@ -262,9 +265,9 @@ class _PendingTile extends StatelessWidget {
     return ListTile(
       leading: Avatar(name: contact.displayName, icon: Icons.hourglass_top),
       title: Text(contact.displayName),
-      subtitle: const Text('Waiting for them to accept'),
+      subtitle: Text(context.l10n.waitingForAccept),
       trailing: IconButton(
-        tooltip: 'Cancel request',
+        tooltip: context.l10n.cancelRequest,
         icon: const Icon(Icons.cancel_outlined),
         onPressed: () => guard(context, () => app.core.removeContact(contact.accountId)),
       ),
@@ -311,6 +314,8 @@ class _BuddyTileState extends State<BuddyTile> {
         Flexible(
           child: Text(
             c.displayName,
+            textDirection: contentDirection(c.displayName),
+            textAlign: layoutStart(context),
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               color: offline ? t.colorScheme.onSurfaceVariant : null,
@@ -322,21 +327,22 @@ class _BuddyTileState extends State<BuddyTile> {
           Padding(
             padding: const EdgeInsets.only(left: 4),
             child: Icon(Icons.verified, size: 16, color: t.colorScheme.primary,
-                semanticLabel: 'Verified'),
+                semanticLabel: context.l10n.verified),
           ),
         if (c.keyChanged)
           Padding(
             padding: const EdgeInsets.only(left: 4),
             child: Icon(Icons.warning_amber_rounded, size: 16, color: t.colorScheme.error,
-                semanticLabel: 'Safety number changed'),
+                semanticLabel: context.l10n.safetyNumberChanged),
           ),
       ]),
       subtitle: Text.rich(
         TextSpan(children: [
-          TextSpan(text: blocked ? 'Blocked' : presenceLabel(p)),
+          TextSpan(text: blocked ? context.l10n.blocked : presenceLabel(context.l10n, p)),
           if (!blocked && note.isNotEmpty)
             TextSpan(
-              text: ' — $note',
+              // Isolated, so a note in another script keeps its own direction.
+              text: ' — ${isolateIfForeign(note, Directionality.of(context))}',
               style: TextStyle(fontStyle: showAway ? FontStyle.italic : null),
             ),
         ]),
@@ -369,25 +375,27 @@ class ContactMenuButton extends StatelessWidget {
       onSecondaryTap: () => menuKey?.currentState?.showButtonMenu(),
       child: PopupMenuButton<String>(
         key: menuKey,
-        tooltip: 'Options for ${c.displayName}',
+        tooltip: context.l10n.optionsFor(c.displayName),
         icon: const Icon(Icons.more_vert),
         onSelected: (v) => runContactAction(context, app, c, v),
         itemBuilder: (_) => [
-          if (!blocked) const PopupMenuItem(value: 'message', child: Text('Send a message')),
-          if (!blocked) const PopupMenuItem(value: 'nickname', child: Text('Set nickname…')),
-          if (!blocked) const PopupMenuItem(value: 'move', child: Text('Move to group…')),
+          if (!blocked) PopupMenuItem(value: 'message', child: Text(context.l10n.sendAMessage)),
+          if (!blocked) PopupMenuItem(value: 'nickname', child: Text(context.l10n.setNickname)),
+          if (!blocked) PopupMenuItem(value: 'move', child: Text(context.l10n.moveToGroup)),
           if (!blocked)
             CheckedPopupMenuItem(
-                value: 'alerts', checked: c.activeAlerts, child: const Text('Active alerts')),
+                value: 'alerts', checked: c.activeAlerts, child: Text(context.l10n.activeAlerts)),
           if (!blocked)
             CheckedPopupMenuItem(
                 value: 'urgent',
                 checked: c.urgentAllowed,
-                child: const Text('Allow urgent messages')),
-          if (!blocked) const PopupMenuItem(value: 'safety', child: Text('Safety number')),
+                child: Text(context.l10n.allowUrgent)),
+          if (!blocked) PopupMenuItem(value: 'safety', child: Text(context.l10n.safetyNumber)),
           const PopupMenuDivider(),
-          PopupMenuItem(value: blocked ? 'unblock' : 'block', child: Text(blocked ? 'Unblock' : 'Block')),
-          const PopupMenuItem(value: 'remove', child: Text('Remove contact')),
+          PopupMenuItem(
+              value: blocked ? 'unblock' : 'block',
+              child: Text(blocked ? context.l10n.unblock : context.l10n.block)),
+          PopupMenuItem(value: 'remove', child: Text(context.l10n.removeContact)),
         ],
       ),
     );
@@ -402,10 +410,10 @@ Future<void> runContactAction(
       await AppNav.openDm(context, id);
     case 'nickname':
       final n = await promptText(context,
-          title: 'Nickname for ${c.profile?.displayName ?? c.email}',
+          title: context.l10n.nicknameFor(c.profile?.displayName ?? c.email),
           initial: c.nickname,
-          label: 'Nickname',
-          hint: 'Only you see this',
+          label: context.l10n.nickname,
+          hint: context.l10n.onlyYouSeeThis,
           allowEmpty: true);
       if (n != null && context.mounted) {
         await guard(context, () => app.core.setNickname(id, n.trim().isEmpty ? null : n.trim()));
@@ -415,7 +423,7 @@ Future<void> runContactAction(
       final picked = await showDialog<Object>(
         context: context,
         builder: (ctx) => SimpleDialog(
-          title: Text('Move ${c.displayName} to'),
+          title: Text(context.l10n.moveTo(c.displayName)),
           children: [
             for (final g in app.buddyGroups)
               SimpleDialogOption(
@@ -427,7 +435,7 @@ Future<void> runContactAction(
               ),
             SimpleDialogOption(
               onPressed: () => Navigator.pop(ctx, 'none'),
-              child: const Text('No group'),
+              child: Text(context.l10n.noGroup),
             ),
           ],
         ),
@@ -439,18 +447,17 @@ Future<void> runContactAction(
     case 'alerts':
       await guard(context, () => app.core.setActiveAlerts(id, !c.activeAlerts),
           success: c.activeAlerts
-              ? 'Active alerts off for ${c.displayName}'
-              : "You'll be alerted when ${c.displayName} becomes active");
+              ? context.l10n.activeAlertsOff(c.displayName)
+              : context.l10n.activeAlertsOn(c.displayName));
     case 'urgent':
       await guard(context, () => app.core.allowUrgent(id, !c.urgentAllowed));
     case 'safety':
       await AppNav.push(context, SafetyNumberScreen(accountId: id), name: '/safety');
     case 'block':
       if (await confirm(context,
-          title: 'Block ${c.displayName}?',
-          body: "They won't be able to message you or see your presence. "
-              "They aren't told.",
-          action: 'Block',
+          title: context.l10n.blockConfirmTitle(c.displayName),
+          body: context.l10n.blockConfirmBody,
+          action: context.l10n.block,
           destructive: true)) {
         if (context.mounted) await guard(context, () => app.core.block(id));
       }
@@ -458,10 +465,9 @@ Future<void> runContactAction(
       await guard(context, () => app.core.unblock(id));
     case 'remove':
       if (await confirm(context,
-          title: 'Remove ${c.displayName}?',
-          body: 'They will disappear from your buddy list. Your chat history stays on '
-              'this device.',
-          action: 'Remove',
+          title: context.l10n.removeContactTitle(c.displayName),
+          body: context.l10n.removeContactBody,
+          action: context.l10n.remove,
           destructive: true)) {
         if (context.mounted) await guard(context, () => app.core.removeContact(id));
       }

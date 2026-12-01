@@ -9,6 +9,7 @@ import '../../app/theme.dart';
 import '../../core/core_api.dart';
 import 'emoji_picker.dart';
 import 'markdown.dart';
+import '../../l10n/l10n.dart';
 
 /// Actions from the message menu: `reply`, `edit`, `history`, `copy`, `link`,
 /// `retry`, `delete_me`, `delete_all`, `react:<emoji>`, `react_more`.
@@ -45,7 +46,7 @@ class MessageTile extends StatelessWidget {
         return _centered(
           context,
           icon: warn ? Icons.shield_outlined : Icons.info_outline,
-          text: systemEventText(event, app.nameOf),
+          text: systemEventText(context.l10n, event, app.nameOf),
           color: warn ? t.colorScheme.error : null,
         );
       case NudgeBody():
@@ -53,8 +54,8 @@ class MessageTile extends StatelessWidget {
           context,
           icon: Icons.vibration,
           text: m.sender == app.me
-              ? 'You sent a nudge!'
-              : '${app.nameOf(m.sender)} sent you a nudge!',
+              ? context.l10n.youSentNudge
+              : context.l10n.nudgeReceived(app.nameOf(m.sender)),
           time: m.sentAt,
           bold: true,
         );
@@ -131,10 +132,10 @@ class _Bubble extends StatelessWidget {
 
     final Widget body;
     if (m.deleted) {
-      body = Text('This message was deleted',
+      body = Text(context.l10n.messageDeleted,
           style: TextStyle(color: fg.withValues(alpha: 0.7), fontStyle: FontStyle.italic));
     } else if (m.body is UnsupportedBody) {
-      body = Text('This message needs a newer version of m-s-ven.',
+      body = Text(context.l10n.messageUnsupported,
           style: TextStyle(color: fg.withValues(alpha: 0.7), fontStyle: FontStyle.italic));
     } else {
       final tb = m.body as TextBody;
@@ -177,6 +178,7 @@ class _Bubble extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(bottom: 2),
               child: Text(app.nameOf(m.sender),
+                  textDirection: contentDirection(app.nameOf(m.sender)),
                   style: t.textTheme.labelMedium
                       ?.copyWith(color: t.colorScheme.primary, fontWeight: FontWeight.w700)),
             ),
@@ -188,17 +190,17 @@ class _Bubble extends StatelessWidget {
             children: [
               if (m.urgent) ...[
                 Icon(Icons.priority_high, size: 14, color: t.colorScheme.error),
-                Text('Urgent ', style: small?.copyWith(color: t.colorScheme.error)),
+                Text(context.l10n.urgentMarker, style: small?.copyWith(color: t.colorScheme.error)),
               ],
               if (m.expiresAt != null)
                 Padding(
                   padding: const EdgeInsets.only(right: 4),
                   child: Tooltip(
-                    message: 'Disappears ${formatFull(m.expiresAt!)}',
+                    message: context.l10n.disappearsAt(formatFull(m.expiresAt!)),
                     child: Icon(Icons.timer_outlined, size: 13, color: small?.color),
                   ),
                 ),
-              if (m.edited && !m.deleted) Text('edited · ', style: small),
+              if (m.edited && !m.deleted) Text(context.l10n.editedMarker, style: small),
               Text(formatClock(m.sentAt), style: small),
               if (mine) ...[
                 const SizedBox(width: 4),
@@ -231,7 +233,7 @@ class _Bubble extends StatelessWidget {
                 visualDensity: VisualDensity.compact,
               ),
               icon: const Icon(Icons.refresh, size: 16),
-              label: const Text('Not sent · Retry'),
+              label: Text(context.l10n.notSentRetry),
               onPressed: () => onAction(m, 'retry'),
             ),
           if (reactions.isNotEmpty)
@@ -267,18 +269,18 @@ class _Bubble extends StatelessWidget {
       position: RelativeRect.fromRect(at & const Size(1, 1), Offset.zero & overlay.size),
       items: [
         if (!m.deleted) const _ReactionBarEntry(),
-        if (!m.deleted) const PopupMenuItem(value: 'reply', child: Text('Reply')),
-        if (mine && isText) const PopupMenuItem(value: 'edit', child: Text('Edit')),
+        if (!m.deleted) PopupMenuItem(value: 'reply', child: Text(context.l10n.reply)),
+        if (mine && isText) PopupMenuItem(value: 'edit', child: Text(context.l10n.edit)),
         if (m.edited && isText)
-          const PopupMenuItem(value: 'history', child: Text('Edit history')),
-        if (isText) const PopupMenuItem(value: 'copy', child: Text('Copy text')),
-        const PopupMenuItem(value: 'link', child: Text('Copy link to message')),
+          PopupMenuItem(value: 'history', child: Text(context.l10n.editHistory)),
+        if (isText) PopupMenuItem(value: 'copy', child: Text(context.l10n.copyText)),
+        PopupMenuItem(value: 'link', child: Text(context.l10n.copyMessageLink)),
         if (mine && m.status == MessageStatus.failed)
-          const PopupMenuItem(value: 'retry', child: Text('Retry')),
+          PopupMenuItem(value: 'retry', child: Text(context.l10n.retry)),
         const PopupMenuDivider(),
-        const PopupMenuItem(value: 'delete_me', child: Text('Delete for me')),
+        PopupMenuItem(value: 'delete_me', child: Text(context.l10n.deleteForMe)),
         if (mine && !m.deleted)
-          const PopupMenuItem(value: 'delete_all', child: Text('Delete for everyone')),
+          PopupMenuItem(value: 'delete_all', child: Text(context.l10n.deleteForEveryone)),
       ],
     );
     if (v != null) onAction(m, v);
@@ -316,7 +318,7 @@ class _ReactionBarEntryState extends State<_ReactionBarEntry> {
               ),
             ),
           IconButton(
-            tooltip: 'More reactions',
+            tooltip: context.l10n.moreReactions,
             icon: const Icon(Icons.add_reaction_outlined),
             onPressed: () => Navigator.pop(context, 'react_more'),
           ),
@@ -393,14 +395,16 @@ class _Quote extends StatelessWidget {
             // The sender of an unavailable message is unknown (all zero).
             if (!quote.unavailable)
               Text(app.nameOf(quote.sender),
+                  textDirection: contentDirection(app.nameOf(quote.sender)),
                   style: t.textTheme.labelSmall
                       ?.copyWith(color: fg, fontWeight: FontWeight.w700)),
             Text(
               quote.unavailable
-                  ? 'Message unavailable'
+                  ? context.l10n.messageUnavailable
                   : quote.deleted
-                      ? 'Message deleted'
+                      ? context.l10n.previewDeleted
                       : quote.snippet,
+              textDirection: gone ? null : contentDirection(quote.snippet),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: t.textTheme.bodySmall
@@ -432,8 +436,8 @@ class _StatusIcon extends StatelessWidget {
       MessageStatus.failed => (Icons.error_outline, t.colorScheme.error),
     };
     return Tooltip(
-      message: statusLabel(status),
-      child: Icon(icon, size: 14, color: c, semanticLabel: statusLabel(status)),
+      message: statusLabel(context.l10n, status),
+      child: Icon(icon, size: 14, color: c, semanticLabel: statusLabel(context.l10n, status)),
     );
   }
 }

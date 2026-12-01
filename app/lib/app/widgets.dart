@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/core_api.dart';
 import 'format.dart';
 import 'theme.dart';
+import '../l10n/l10n.dart';
 
 /// Runs [action]; shows a SnackBar for [CoreError]s. Returns null on error.
 Future<T?> guard<T>(BuildContext context, Future<T> Function() action,
@@ -29,7 +30,7 @@ Future<String?> promptText(
   String? initial,
   String? label,
   String? hint,
-  String action = 'Save',
+  String? action,
   int? maxLength,
   int maxLines = 1,
   bool allowEmpty = false,
@@ -56,8 +57,8 @@ Future<String?> promptText(
           onSubmitted: maxLines == 1 ? (_) => submit() : null,
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          FilledButton(onPressed: submit, child: Text(action)),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(ctx.l10n.cancel)),
+          FilledButton(onPressed: submit, child: Text(action ?? ctx.l10n.save)),
         ],
       );
     },
@@ -68,7 +69,7 @@ Future<bool> confirm(
   BuildContext context, {
   required String title,
   String? body,
-  String action = 'OK',
+  String? action,
   bool destructive = false,
 }) async {
   final r = await showDialog<bool>(
@@ -77,7 +78,7 @@ Future<bool> confirm(
       title: Text(title),
       content: body == null ? null : Text(body),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(ctx.l10n.cancel)),
         FilledButton(
           style: destructive
               ? FilledButton.styleFrom(
@@ -85,7 +86,7 @@ Future<bool> confirm(
                   foregroundColor: Theme.of(ctx).colorScheme.onError)
               : null,
           onPressed: () => Navigator.pop(ctx, true),
-          child: Text(action),
+          child: Text(action ?? ctx.l10n.ok),
         ),
       ],
     ),
@@ -165,7 +166,7 @@ class PresenceDot extends StatelessWidget {
             ? Icons.schedule
             : null;
     return Semantics(
-      label: presenceLabel(presence),
+      label: presenceLabel(context.l10n, presence),
       child: Container(
         width: size,
         height: size,
@@ -211,7 +212,7 @@ class UnreadBadge extends StatelessWidget {
         borderRadius: BorderRadius.circular(10),
       ),
       child: Text(
-        count > 99 ? '99+' : '$count',
+        count > 99 ? context.l10n.unreadOverflow : '$count',
         textAlign: TextAlign.center,
         style: TextStyle(color: scheme.onPrimary, fontSize: 12, fontWeight: FontWeight.w600),
       ),

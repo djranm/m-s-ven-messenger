@@ -17,6 +17,7 @@ import 'composer.dart';
 import 'edit_history.dart';
 import 'emoji_picker.dart';
 import 'message_bubble.dart';
+import '../../l10n/l10n.dart';
 
 /// Phone route wrapper.
 class ChatPage extends StatelessWidget {
@@ -140,34 +141,35 @@ class _ChatViewState extends State<ChatView> {
         await showEditHistory(context, widget.conv, m);
       case 'copy':
         await Clipboard.setData(ClipboardData(text: m.text ?? ''));
-        _snack('Copied');
+        _snack((l) => l.copied);
       case 'link':
         final url = await core.permalink(conv, m.id);
         await Clipboard.setData(ClipboardData(text: url));
-        _snack('Link copied');
+        _snack((l) => l.linkCopied);
       case 'retry':
         await guard(context, () => core.retry(conv, m.id));
       case 'delete_me':
         if (await confirm(context,
-            title: 'Delete for me?',
-            body: 'The message is removed from all your devices. Others still see it.',
-            action: 'Delete',
+            title: context.l10n.deleteForMeTitle,
+            body: context.l10n.deleteForMeBody,
+            action: context.l10n.delete,
             destructive: true)) {
           if (mounted) await guard(context, () => core.deleteForMe(conv, [m.id]));
         }
       case 'delete_all':
         if (await confirm(context,
-            title: 'Delete for everyone?',
-            body: 'Everyone in this chat will see "This message was deleted".',
-            action: 'Delete',
+            title: context.l10n.deleteForEveryoneTitle,
+            body: context.l10n.deleteForEveryoneBody,
+            action: context.l10n.delete,
             destructive: true)) {
           if (mounted) await guard(context, () => core.deleteForEveryone(conv, m.id));
         }
     }
   }
 
-  void _snack(String text) {
-    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  void _snack(String Function(AppLocalizations l) text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text(context.l10n))));
   }
 
   Future<void> _onLink(String url) async {
@@ -176,18 +178,22 @@ class _ChatViewState extends State<ChatView> {
       return;
     }
     if (url.startsWith('msv://invite')) {
-      if (await confirm(context, title: 'Use this invite?', body: url, action: 'Add contact')) {
-        if (mounted) await guard(context, () => app.core.redeemInvite(url), success: 'Invite accepted');
+      if (await confirm(context,
+          title: context.l10n.useInviteTitle, body: url, action: context.l10n.addContactAction)) {
+        if (mounted) await guard(context, () => app.core.redeemInvite(url), success: context.l10n.inviteAccepted);
       }
       return;
     }
     final uri = Uri.tryParse(url);
     if (uri == null) return;
-    if (!await confirm(context, title: 'Open link?', body: url, action: 'Open')) return;
+    if (!await confirm(context,
+        title: context.l10n.openLinkTitle, body: url, action: context.l10n.open)) {
+      return;
+    }
     try {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
     } catch (_) {
-      _snack("Couldn't open the link");
+      _snack((l) => l.couldNotOpenLink);
     }
   }
 
@@ -198,7 +204,7 @@ class _ChatViewState extends State<ChatView> {
       initialDate: now,
       firstDate: DateTime(now.year - 10),
       lastDate: now,
-      helpText: 'Jump to date',
+      helpText: context.l10n.jumpToDate,
     );
     if (d != null) await chat.jumpToDate(d);
   }
@@ -243,7 +249,7 @@ class _ChatViewState extends State<ChatView> {
     if (c == null) {
       return Scaffold(
         appBar: AppBar(),
-        body: const Center(child: Text('This conversation is no longer available')),
+        body: Center(child: Text(context.l10n.conversationUnavailable)),
       );
     }
     final peer = c.peer == null ? null : appW.contact(c.peer!);
@@ -280,6 +286,8 @@ class _ChatViewState extends State<ChatView> {
                     Row(children: [
                       Flexible(
                         child: Text(c.title,
+                            textDirection: contentDirection(c.title),
+                            textAlign: layoutStart(context),
                             overflow: TextOverflow.ellipsis,
                             style: t.textTheme.titleMedium),
                       ),
@@ -287,17 +295,17 @@ class _ChatViewState extends State<ChatView> {
                         Padding(
                           padding: const EdgeInsets.only(left: 4),
                           child: Icon(Icons.verified, size: 16, color: t.colorScheme.primary,
-                              semanticLabel: 'Verified'),
+                              semanticLabel: context.l10n.verified),
                         ),
                       if (c.disappearAfterS > 0)
                         Tooltip(
-                          message:
-                              'Disappearing messages: ${disappearingLabel(c.disappearAfterS)}',
+                          message: context.l10n.disappearingTooltip(
+                              disappearingLabel(context.l10n, c.disappearAfterS)),
                           child: Padding(
                             padding: const EdgeInsets.only(left: 6),
                             child: Row(mainAxisSize: MainAxisSize.min, children: [
                               const Icon(Icons.timer_outlined, size: 16),
-                              Text(' ${disappearingLabel(c.disappearAfterS)}',
+                              Text(' ${disappearingLabel(context.l10n, c.disappearAfterS)}',
                                   style: t.textTheme.labelSmall),
                             ]),
                           ),
@@ -318,12 +326,12 @@ class _ChatViewState extends State<ChatView> {
         actions: [
           if (c.kind == ConversationKind.dm)
             IconButton(
-              tooltip: 'Send a nudge',
+              tooltip: context.l10n.sendNudge,
               icon: const Icon(Icons.vibration),
               onPressed: () => guard(context, () => app.core.nudge(c.id)),
             ),
           IconButton(
-            tooltip: 'Search in this chat',
+            tooltip: context.l10n.searchInChat,
             icon: const Icon(Icons.manage_search),
             onPressed: () => setState(() {
               _searching = !_searching;
@@ -332,19 +340,21 @@ class _ChatViewState extends State<ChatView> {
             }),
           ),
           PopupMenuButton<String>(
-            tooltip: 'Chat options',
+            tooltip: context.l10n.chatOptions,
             onSelected: (v) => _menu(v, c),
             itemBuilder: (_) => [
               PopupMenuItem(
                   value: 'info',
-                  child: Text(c.kind == ConversationKind.group ? 'Group info' : 'Chat info')),
-              const PopupMenuItem(value: 'date', child: Text('Jump to date…')),
-              PopupMenuItem(value: 'mute', child: Text(c.state.muted ? 'Unmute' : 'Mute')),
-              PopupMenuItem(value: 'pin', child: Text(c.state.pinned ? 'Unpin' : 'Pin')),
+                  child: Text(c.kind == ConversationKind.group
+                      ? context.l10n.groupInfo
+                      : context.l10n.chatInfo)),
+              PopupMenuItem(value: 'date', child: Text(context.l10n.jumpToDateMenu)),
+              PopupMenuItem(value: 'mute', child: Text(c.state.muted ? context.l10n.unmute : context.l10n.mute)),
+              PopupMenuItem(value: 'pin', child: Text(c.state.pinned ? context.l10n.unpin : context.l10n.pin)),
               PopupMenuItem(
-                  value: 'archive', child: Text(c.state.archived ? 'Unarchive' : 'Archive')),
-              const PopupMenuItem(value: 'unread', child: Text('Mark as unread')),
-              if (wide) const PopupMenuItem(value: 'close', child: Text('Close tab')),
+                  value: 'archive', child: Text(c.state.archived ? context.l10n.unarchive : context.l10n.archive)),
+              PopupMenuItem(value: 'unread', child: Text(context.l10n.markAsUnread)),
+              if (wide) PopupMenuItem(value: 'close', child: Text(context.l10n.closeTab)),
             ],
           ),
         ],
@@ -356,9 +366,7 @@ class _ChatViewState extends State<ChatView> {
               backgroundColor: t.colorScheme.errorContainer,
               leading: Icon(Icons.shield_outlined, color: t.colorScheme.onErrorContainer),
               content: Text(
-                "${peer.displayName}'s safety number changed. This can mean they "
-                'reinstalled, or that someone is intercepting. Verify before sharing '
-                'anything sensitive.',
+                context.l10n.keyChangedBanner(peer.displayName),
                 style: TextStyle(color: t.colorScheme.onErrorContainer),
               ),
               actions: [
@@ -366,7 +374,7 @@ class _ChatViewState extends State<ChatView> {
                   onPressed: () => AppNav.push(
                       context, SafetyNumberScreen(accountId: peer.accountId),
                       name: '/safety'),
-                  child: const Text('Verify'),
+                  child: Text(context.l10n.verify),
                 ),
               ],
             ),
@@ -377,15 +385,14 @@ class _ChatViewState extends State<ChatView> {
               content: Tooltip(
                 message: detail,
                 child: Text(
-                  'The server sent inconsistent group-change information. The change '
-                  'was applied, but messages in this group may not reach everyone.',
+                  context.l10n.integrityWarningBanner,
                   style: TextStyle(color: t.colorScheme.onTertiaryContainer),
                 ),
               ),
               actions: [
                 TextButton(
                   onPressed: () => app.dismissIntegrityWarning(c.id),
-                  child: const Text('Dismiss'),
+                  child: Text(context.l10n.dismiss),
                 ),
               ],
             ),
@@ -400,7 +407,7 @@ class _ChatViewState extends State<ChatView> {
                     bottom: 12,
                     child: FloatingActionButton.small(
                       heroTag: null,
-                      tooltip: 'Jump to latest',
+                      tooltip: context.l10n.jumpToLatest,
                       onPressed: () async {
                         await chat.jumpToLatest();
                         if (_scroll.hasClients) _scroll.jumpTo(0);
@@ -418,8 +425,8 @@ class _ChatViewState extends State<ChatView> {
                 alignment: Alignment.centerLeft,
                 child: Text(
                   typing.length == 1
-                      ? '${appW.nameOf(typing.first)} is typing…'
-                      : '${typing.map(appW.nameOf).join(', ')} are typing…',
+                      ? context.l10n.typingOne(appW.nameOf(typing.first))
+                      : context.l10n.typingMany(typing.map(appW.nameOf).join(', ')),
                   style: t.textTheme.bodySmall?.copyWith(fontStyle: FontStyle.italic),
                 ),
               ),
@@ -434,18 +441,23 @@ class _ChatViewState extends State<ChatView> {
     switch (c.kind) {
       case ConversationKind.dm:
         if (peer == null) return '';
-        if (peer.state == ContactState.blocked) return 'Blocked';
+        if (peer.state == ContactState.blocked) return context.l10n.blocked;
         final p = peer.presence;
         final away = peer.profile?.awayMessage ?? '';
         final pm = peer.profile?.personalMessage ?? '';
         final showAway =
             away.isNotEmpty && (p.busy || p.overall != OverallPresence.active);
         final note = showAway ? away : pm;
-        return note.isEmpty ? presenceLabel(p) : '${presenceLabel(p)} — $note';
+        // The note is isolated so text in another script keeps its own direction.
+        return note.isEmpty
+            ? presenceLabel(context.l10n, p)
+            : '${presenceLabel(context.l10n, p)} — ${isolateIfForeign(note, Directionality.of(context))}';
       case ConversationKind.group:
-        return '${c.members} members${c.myRole == GroupRole.admin ? ' · you are an admin' : ''}';
+        return c.myRole == GroupRole.admin
+            ? context.l10n.memberCountAdmin(c.members)
+            : context.l10n.memberCount(c.members);
       case ConversationKind.self:
-        return 'Only you · synced to your devices';
+        return context.l10n.noteToSelfSubtitle;
     }
   }
 
@@ -464,16 +476,16 @@ class _ChatViewState extends State<ChatView> {
                   key: const ValueKey('chat-search'),
                   controller: _searchCtrl,
                   autofocus: true,
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     isDense: true,
-                    hintText: 'Search this chat',
-                    prefixIcon: Icon(Icons.search),
+                    hintText: context.l10n.searchThisChat,
+                    prefixIcon: const Icon(Icons.search),
                   ),
                   onChanged: _runSearch,
                 ),
               ),
               IconButton(
-                tooltip: 'Close search',
+                tooltip: context.l10n.closeSearch,
                 icon: const Icon(Icons.close),
                 onPressed: () => setState(() {
                   _searching = false;
@@ -491,15 +503,19 @@ class _ChatViewState extends State<ChatView> {
                   for (final h in _hits)
                     ListTile(
                       dense: true,
-                      title: Text(h.snippet, maxLines: 2, overflow: TextOverflow.ellipsis),
-                      subtitle: Text('${app.nameOf(h.sender)} · ${formatListTime(h.sentAt)}'),
+                      title: Text(h.snippet,
+                          textDirection: contentDirection(h.snippet),
+                          textAlign: layoutStart(context),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis),
+                      subtitle: Text('${app.nameOf(h.sender)} · ${formatListTime(context.l10n, h.sentAt)}'),
                       onTap: () => chat.jumpToMessage(h.messageId),
                     ),
                 ],
               ),
             )
           else if (_searchCtrl.text.trim().isNotEmpty)
-            const Padding(padding: EdgeInsets.all(8), child: Text('No matches')),
+            Padding(padding: const EdgeInsets.all(8), child: Text(context.l10n.noMatches)),
         ],
       ),
     );
@@ -515,8 +531,8 @@ class _ChatViewState extends State<ChatView> {
       return Center(
         child: Text(
           c.kind == ConversationKind.self
-              ? 'Notes to self sync to all your devices.'
-              : 'No messages yet. Say hi!',
+              ? context.l10n.emptyNoteToSelf
+              : context.l10n.emptyChat,
         ),
       );
     }
@@ -556,7 +572,7 @@ class _ChatViewState extends State<ChatView> {
                         color: t.colorScheme.surfaceContainerHighest,
                         borderRadius: BorderRadius.circular(10),
                       ),
-                      child: Text(formatDay(m.sentAt), style: t.textTheme.labelSmall),
+                      child: Text(formatDay(context.l10n, m.sentAt), style: t.textTheme.labelSmall),
                     ),
                   ),
                 ),
@@ -567,7 +583,7 @@ class _ChatViewState extends State<ChatView> {
                     Expanded(child: Divider(color: t.colorScheme.primary)),
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 8),
-                      child: Text('New messages',
+                      child: Text(context.l10n.newMessagesDivider,
                           style: t.textTheme.labelSmall?.copyWith(color: t.colorScheme.primary)),
                     ),
                     Expanded(child: Divider(color: t.colorScheme.primary)),

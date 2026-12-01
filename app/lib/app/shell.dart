@@ -16,6 +16,7 @@ import '../features/groups/create_group.dart';
 import '../features/search/search_screen.dart';
 import '../features/settings/debug_menu.dart';
 import '../features/settings/settings_screen.dart';
+import '../l10n/l10n.dart';
 import 'app_controller.dart';
 import 'routing.dart';
 import 'theme.dart';
@@ -31,7 +32,7 @@ class HomeMenu extends StatelessWidget {
   Widget build(BuildContext context) {
     final app = context.read<AppController>();
     return PopupMenuButton<String>(
-      tooltip: 'More',
+      tooltip: context.l10n.more,
       onSelected: (v) {
         switch (v) {
           case 'group':
@@ -47,12 +48,12 @@ class HomeMenu extends StatelessWidget {
         }
       },
       itemBuilder: (_) => [
-        const PopupMenuItem(value: 'contact', child: Text('Add a contact')),
-        const PopupMenuItem(value: 'group', child: Text('New group')),
-        const PopupMenuItem(value: 'devices', child: Text('Devices')),
-        if (includeSettings) const PopupMenuItem(value: 'settings', child: Text('Settings')),
+        PopupMenuItem(value: 'contact', child: Text(context.l10n.addContact)),
+        PopupMenuItem(value: 'group', child: Text(context.l10n.newGroup)),
+        PopupMenuItem(value: 'devices', child: Text(context.l10n.devices)),
+        if (includeSettings) PopupMenuItem(value: 'settings', child: Text(context.l10n.settings)),
         if (app.core is FakeCore)
-          const PopupMenuItem(value: 'simulate', child: Text('Simulate…')),
+          PopupMenuItem(value: 'simulate', child: Text(context.l10n.simulateMenu)),
       ],
     );
   }
@@ -67,10 +68,10 @@ class _ConnectionBanner extends StatelessWidget {
     if (c.kind == ConnectionKind.online) return const SizedBox.shrink();
     final scheme = Theme.of(context).colorScheme;
     final text = c.kind == ConnectionKind.connecting
-        ? 'Connecting…'
+        ? context.l10n.connecting
         : c.retryInMs != null && c.retryInMs! > 0
-            ? 'Offline · retrying in ${(c.retryInMs! / 1000).ceil()} s'
-            : 'Offline';
+            ? context.l10n.offlineRetrying((c.retryInMs! / 1000).ceil())
+            : context.l10n.presenceOffline;
     return Material(
       color: scheme.secondaryContainer,
       child: Padding(
@@ -124,20 +125,20 @@ class _DesktopShellState extends State<DesktopShell> {
                   SkinHeader(
                     padding: const EdgeInsets.fromLTRB(16, 8, 4, 8),
                     child: Row(children: [
-                      Text('m-s-ven',
+                      Text(context.l10n.appName,
                           style: Theme.of(context)
                               .textTheme
                               .titleLarge
                               ?.copyWith(color: MsvPalette.of(context).onHeader)),
                       const Spacer(),
                       IconButton(
-                        tooltip: 'Search messages',
+                        tooltip: context.l10n.searchMessages,
                         icon: const Icon(Icons.search),
                         onPressed: () =>
                             AppNav.push(context, const SearchScreen(), name: '/search'),
                       ),
                       IconButton(
-                        tooltip: 'Settings',
+                        tooltip: context.l10n.settings,
                         icon: const Icon(Icons.settings_outlined),
                         onPressed: () =>
                             AppNav.push(context, const SettingsScreen(), name: '/settings'),
@@ -152,11 +153,13 @@ class _DesktopShellState extends State<DesktopShell> {
                     child: SegmentedButton<int>(
                       showSelectedIcon: false,
                       segments: [
-                        const ButtonSegment(
-                            value: 0, label: Text('Buddies'), icon: Icon(Icons.people_outline)),
+                        ButtonSegment(
+                            value: 0,
+                            label: Text(context.l10n.buddies),
+                            icon: const Icon(Icons.people_outline)),
                         ButtonSegment(
                           value: 1,
-                          label: Text(unread > 0 ? 'Chats ($unread)' : 'Chats'),
+                          label: Text(unread > 0 ? context.l10n.chatsWithUnread(unread) : context.l10n.chats),
                           icon: const Icon(Icons.chat_bubble_outline),
                         ),
                       ],
@@ -195,10 +198,10 @@ class ChatTabsArea extends StatelessWidget {
           children: [
             Icon(Icons.forum_outlined, size: 64, color: scheme.outline),
             const SizedBox(height: 12),
-            Text('Pick a buddy to start chatting',
+            Text(context.l10n.pickABuddy,
                 style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 4),
-            Text('Conversations open here as tabs.',
+            Text(context.l10n.tabsHint,
                 style: TextStyle(color: scheme.onSurfaceVariant)),
           ],
         ),
@@ -302,7 +305,7 @@ class _TabChip extends StatelessWidget {
                 ),
               ),
               IconButton(
-                tooltip: 'Close tab',
+                tooltip: context.l10n.closeTab,
                 visualDensity: VisualDensity.compact,
                 iconSize: 16,
                 icon: const Icon(Icons.close),
@@ -341,16 +344,16 @@ class _PhoneShellState extends State<PhoneShell> {
         children: [
           Scaffold(
             appBar: AppBar(
-              title: const Text('m-s-ven'),
+              title: Text(context.l10n.appName),
               flexibleSpace: const _HeaderGradient(),
               actions: [
                 IconButton(
-                  tooltip: 'Search messages',
+                  tooltip: context.l10n.searchMessages,
                   icon: const Icon(Icons.search),
                   onPressed: () => AppNav.push(context, const SearchScreen(), name: '/search'),
                 ),
                 IconButton(
-                  tooltip: 'Add a contact',
+                  tooltip: context.l10n.addContact,
                   icon: const Icon(Icons.person_add_alt_1_outlined),
                   onPressed: () => showAddContact(context),
                 ),
@@ -365,16 +368,16 @@ class _PhoneShellState extends State<PhoneShell> {
           ),
           Scaffold(
             appBar: AppBar(
-              title: const Text('Chats'),
+              title: Text(context.l10n.chats),
               flexibleSpace: const _HeaderGradient(),
               actions: [
                 IconButton(
-                  tooltip: 'Search messages',
+                  tooltip: context.l10n.searchMessages,
                   icon: const Icon(Icons.search),
                   onPressed: () => AppNav.push(context, const SearchScreen(), name: '/search'),
                 ),
                 IconButton(
-                  tooltip: 'New group',
+                  tooltip: context.l10n.newGroup,
                   icon: const Icon(Icons.group_add_outlined),
                   onPressed: () =>
                       AppNav.push(context, const CreateGroupScreen(), name: '/groups/new'),
@@ -400,7 +403,7 @@ class _PhoneShellState extends State<PhoneShell> {
               child: const Icon(Icons.people_outline),
             ),
             selectedIcon: const Icon(Icons.people),
-            label: 'Buddies',
+            label: context.l10n.buddies,
           ),
           NavigationDestination(
             icon: Badge(
@@ -409,12 +412,12 @@ class _PhoneShellState extends State<PhoneShell> {
               child: const Icon(Icons.chat_bubble_outline),
             ),
             selectedIcon: const Icon(Icons.chat_bubble),
-            label: 'Chats',
+            label: context.l10n.chats,
           ),
-          const NavigationDestination(
-            icon: Icon(Icons.settings_outlined),
-            selectedIcon: Icon(Icons.settings),
-            label: 'Settings',
+          NavigationDestination(
+            icon: const Icon(Icons.settings_outlined),
+            selectedIcon: const Icon(Icons.settings),
+            label: context.l10n.settings,
           ),
         ],
       ),

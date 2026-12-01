@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleState;
 
 import '../core/core_api.dart';
+import '../l10n/l10n.dart';
 import 'chat_controller.dart';
 import 'format.dart';
 import 'prefs.dart';
@@ -77,13 +78,17 @@ class AppController extends ChangeNotifier {
     required this.services,
     required this.prefs,
     this.idleAfter = const Duration(minutes: 5),
+    this.idlePoll = const Duration(seconds: 15),
     this.trackIdle = true,
   });
 
   final MsvCore core;
   final AppServices services;
   final UiPrefs prefs;
+  /// Active while the user's last input (OS-wide where the platform reports
+  /// it, else in this window) is less than [idleAfter] ago (ARCHITECTURE §5.5).
   final Duration idleAfter;
+  final Duration idlePoll;
   final bool trackIdle;
 
   AppPhase phase = AppPhase.loading;
@@ -99,6 +104,10 @@ class AppController extends ChangeNotifier {
   final Map<ConversationId, Set<AccountId>> typing = {};
   final ChatTabs tabs = ChatTabs();
   bool hasTray = false;
+
+  /// Strings for toasts and notifications; MsvApp keeps it in step with the
+  /// app's locale.
+  AppLocalizations l10n = platformL10n();
   String? startupError;
 
   /// Conversation currently on screen (desktop active tab or phone route).
@@ -127,6 +136,7 @@ class AppController extends ChangeNotifier {
   StreamSubscription<CoreEvent>? _sub;
   Timer? _idleTimer;
   DateTime _lastInput = DateTime.now();
+  bool _idlePolling = false;
   bool _disposed = false;
 
   Stream<AppToast> get toasts => _toasts.stream;
@@ -174,7 +184,7 @@ class AppController extends ChangeNotifier {
     await core.setPresence(presence);
     if (trackIdle) {
       _idleTimer?.cancel();
-      _idleTimer = Timer.periodic(const Duration(seconds: 30), (_) => _checkIdle());
+      _idleTimer = Timer.periodic(idlePoll, (_) => _pollIdle());
     }
     if (services.window.isDesktop && !_trayInitialized) {
       _trayInitialized = true;
@@ -304,8 +314,8 @@ class AppController extends ChangeNotifier {
   }
 
   String nameOf(AccountId id) {
-    if (id == me) return profile.displayName.isEmpty ? 'You' : profile.displayName;
-    return contact(id)?.displayName ?? _memberNames[id] ?? 'Someone';
+    if (id == me) return profile.displayName.isEmpty ? l10n.you : profile.displayName;
+    return contact(id)?.displayName ?? _memberNames[id] ?? l10n.someone;
   }
 
   List<ContactView> get accepted =>
@@ -370,7 +380,7 @@ class AppController extends ChangeNotifier {
       case ActiveAlert(:final accountId, :final device):
         final c = contact(accountId);
         if (c == null || !c.activeAlerts || busy) return;
-        final title = '${c.displayName} is now active on ${deviceLabel(device)}';
+        final title = l10n.activeAlertTitle(c.displayName, deviceLabel(l10n, device));
         _toasts.add(AppToast(title, body: c.profile?.personalMessage, accountId: accountId));
         _sound(SoundKind.signIn);
         if (!windowFocused) unawaited(services.notifier.showAlert(title, c.profile?.personalMessage ?? ''));
@@ -417,8 +427,8 @@ class AppController extends ChangeNotifier {
         unawaited(services.notifier.showMessage(e));
       case KeyChangedEvent(:final accountId):
         await _reloadContacts();
-        _toasts.add(AppToast("${nameOf(accountId)}'s safety number changed",
-            body: 'Verify it before sharing anything sensitive.',
+        _toasts.add(AppToast(l10n.safetyNumberChangedTitle(nameOf(accountId)),
+            body: l10n.safetyNumberChangedBody,
             accountId: accountId,
             warning: true));
         _notify();
@@ -490,6 +500,28 @@ class AppController extends ChangeNotifier {
   void userActivity() {
     _lastInput = DateTime.now();
     if (presence == PresenceState.idle) _setPresence(PresenceState.active);
+  }
+
+  /// Asks the OS how long the whole session has been idle; without an answer
+  /// only input in this window counts.
+  Future<void> _pollIdle() async {
+    if (_idlePolling) return;
+    _idlePolling = true;
+    int? secs;
+    try {
+      secs = await services.idle.idleSeconds();
+    } catch (_) {
+      secs = null;
+    } finally {
+      _idlePolling = false;
+    }
+    if (_disposed || phase != AppPhase.ready) return;
+    if (secs == null) {
+      _checkIdle();
+    } else {
+      _setPresence(
+          secs < idleAfter.inSeconds ? PresenceState.active : PresenceState.idle);
+    }
   }
 
   void _checkIdle() {

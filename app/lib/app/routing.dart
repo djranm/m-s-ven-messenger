@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 
 import '../core/core_api.dart';
 import '../features/chat/chat_view.dart';
+import '../l10n/l10n.dart';
 import 'app_controller.dart';
 import 'widgets.dart';
 
@@ -64,7 +65,7 @@ abstract final class AppNav {
     if (!context.mounted) return false;
     if (r == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text("That message isn't available on this device")));
+          SnackBar(content: Text(context.l10n.routingMessageUnavailable)));
       return false;
     }
     await openChat(context, r.$1, at: r.$2);

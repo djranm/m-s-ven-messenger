@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import '../core/core_api.dart';
 import '../features/devices/revoked_screen.dart';
 import '../features/onboarding/onboarding_screen.dart';
+import '../l10n/l10n.dart';
 import 'app_controller.dart';
 import 'prefs.dart';
 import 'routing.dart';
@@ -70,23 +71,33 @@ class _MsvAppState extends State<MsvApp> {
       ],
       child: Consumer<UiPrefs>(
         builder: (context, prefs, _) => MaterialApp(
-          title: 'm-s-ven',
+          onGenerateTitle: (context) => context.l10n.appName,
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+          ],
+          supportedLocales: AppLocalizations.supportedLocales,
           debugShowCheckedModeBanner: false,
           theme: buildTheme(prefs.skin, Brightness.light),
           darkTheme: buildTheme(prefs.skin, Brightness.dark),
           themeMode: prefs.themeMode,
-          builder: (context, child) => Listener(
-            behavior: HitTestBehavior.translucent,
-            onPointerDown: (_) => app.userActivity(),
-            onPointerHover: (_) => app.userActivity(),
-            onPointerSignal: (_) => app.userActivity(),
-            child: LayoutBuilder(
-              builder: (context, c) => DesktopScope(
-                wide: c.maxWidth >= kDesktopBreakpoint,
-                child: RevokedGate(child: NudgeShaker(child: child!)),
+          builder: (context, child) {
+            app.l10n = context.l10n;
+            // Strings for the controller's toasts and notifications.
+            app.l10n = context.l10n;
+            return Listener(
+              behavior: HitTestBehavior.translucent,
+              onPointerDown: (_) => app.userActivity(),
+              onPointerHover: (_) => app.userActivity(),
+              onPointerSignal: (_) => app.userActivity(),
+              child: LayoutBuilder(
+                builder: (context, c) => DesktopScope(
+                  wide: c.maxWidth >= kDesktopBreakpoint,
+                  child: RevokedGate(child: NudgeShaker(child: child!)),
+                ),
               ),
-            ),
-          ),
+            );
+          },
           home: const RootGate(),
         ),
       ),
@@ -170,7 +181,7 @@ class _HomeHostState extends State<HomeHost> with WidgetsBindingObserver {
       ),
       action: who == null
           ? null
-          : SnackBarAction(label: 'Open', onPressed: () => AppNav.openDm(context, who)),
+          : SnackBarAction(label: context.l10n.open, onPressed: () => AppNav.openDm(context, who)),
     ));
   }
 
@@ -185,10 +196,10 @@ class _HomeHostState extends State<HomeHost> with WidgetsBindingObserver {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       behavior: SnackBarBehavior.floating,
       width: desktop ? 420 : null,
-      content: Text('${app.nameOf(e.accountId)} sent you a nudge!'),
+      content: Text(context.l10n.nudgeReceived(app.nameOf(e.accountId))),
       action: desktop
           ? null
-          : SnackBarAction(label: 'Open', onPressed: () => AppNav.openChat(context, e.conv)),
+          : SnackBarAction(label: context.l10n.open, onPressed: () => AppNav.openChat(context, e.conv)),
     ));
   }
 

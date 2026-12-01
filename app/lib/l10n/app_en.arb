@@ -1,0 +1,1031 @@
+{
+  "@@locale": "en",
+  "deviceDesktop": "desktop",
+  "devicePhone": "phone",
+  "deviceBot": "bot",
+  "presenceBot": "Bot",
+  "presenceOffline": "Offline",
+  "presenceBusy": "Busy",
+  "presenceActive": "Active",
+  "presenceIdle": "Idle",
+  "presenceBusyOn": "Busy · {device}",
+  "@presenceBusyOn": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "presenceActiveOn": "Active on {device}",
+  "@presenceActiveOn": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "presenceIdleOn": "Idle · {device}",
+  "@presenceIdleOn": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "yesterday": "Yesterday",
+  "today": "Today",
+  "disappearingOff": "Off",
+  "durationWeeks": "{count, plural, =1{1 week} other{{count} weeks}}",
+  "@durationWeeks": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "durationDays": "{count, plural, =1{1 day} other{{count} days}}",
+  "@durationDays": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "durationHours": "{count, plural, =1{1 hour} other{{count} hours}}",
+  "@durationHours": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "durationMinutes": "{count, plural, =1{1 minute} other{{count} minutes}}",
+  "@durationMinutes": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "durationSeconds": "{count, plural, =1{1 second} other{{count} seconds}}",
+  "@durationSeconds": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "statusQueued": "Queued",
+  "statusSent": "Sent",
+  "statusDelivered": "Delivered",
+  "statusRead": "Read",
+  "statusFailed": "Failed",
+  "eventMemberAdded": "{by} added {who}",
+  "@eventMemberAdded": {
+    "placeholders": {
+      "by": {
+        "type": "String"
+      },
+      "who": {
+        "type": "String"
+      }
+    }
+  },
+  "eventMemberRemoved": "{by} removed {who}",
+  "@eventMemberRemoved": {
+    "placeholders": {
+      "by": {
+        "type": "String"
+      },
+      "who": {
+        "type": "String"
+      }
+    }
+  },
+  "eventMemberLeft": "{who} left",
+  "@eventMemberLeft": {
+    "placeholders": {
+      "who": {
+        "type": "String"
+      }
+    }
+  },
+  "eventRenamed": "{by} renamed the group to \"{name}\"",
+  "@eventRenamed": {
+    "placeholders": {
+      "by": {
+        "type": "String"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "eventDeviceAdded": "{who} added a {device}",
+  "@eventDeviceAdded": {
+    "placeholders": {
+      "who": {
+        "type": "String"
+      },
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "eventKeyChanged": "{who}'s safety number changed",
+  "@eventKeyChanged": {
+    "placeholders": {
+      "who": {
+        "type": "String"
+      }
+    }
+  },
+  "eventDisappearingOff": "{by} turned off disappearing messages",
+  "@eventDisappearingOff": {
+    "placeholders": {
+      "by": {
+        "type": "String"
+      }
+    }
+  },
+  "eventDisappearingSet": "{by} set messages to disappear after {duration}",
+  "@eventDisappearingSet": {
+    "placeholders": {
+      "by": {
+        "type": "String"
+      },
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "eventAdminMade": "{by} made {who} an admin",
+  "@eventAdminMade": {
+    "placeholders": {
+      "by": {
+        "type": "String"
+      },
+      "who": {
+        "type": "String"
+      }
+    }
+  },
+  "eventAdminRemoved": "{by} removed {who} as admin",
+  "@eventAdminRemoved": {
+    "placeholders": {
+      "by": {
+        "type": "String"
+      },
+      "who": {
+        "type": "String"
+      }
+    }
+  },
+  "eventAvatarChanged": "{by} changed the group picture",
+  "@eventAvatarChanged": {
+    "placeholders": {
+      "by": {
+        "type": "String"
+      }
+    }
+  },
+  "previewDeleted": "Message deleted",
+  "previewNudge": "{name} sent a nudge!",
+  "@previewNudge": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "previewUnsupported": "Unsupported message (update m-s-ven)",
+  "appName": "m-s-ven",
+  "@appName": {
+    "description": "Product name; normally not translated."
+  },
+  "open": "Open",
+  "nudgeReceived": "{name} sent you a nudge!",
+  "@nudgeReceived": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "you": "You",
+  "someone": "Someone",
+  "activeAlertTitle": "{name} is now active on {device}",
+  "@activeAlertTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "safetyNumberChangedTitle": "{name}'s safety number changed",
+  "@safetyNumberChangedTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "safetyNumberChangedBody": "Verify it before sharing anything sensitive.",
+  "notifyReply": "Reply",
+  "notifySend": "Send",
+  "notifyMarkRead": "Mark as read",
+  "notifyChannelUrgent": "Urgent messages",
+  "notifyChannelMessages": "Messages",
+  "notifyReplyHint": "Reply…",
+  "trayShow": "Show m-s-ven",
+  "trayBusy": "Busy",
+  "trayQuit": "Quit",
+  "trayTooltip": "m-s-ven · {status}",
+  "@trayTooltip": {
+    "placeholders": {
+      "status": {
+        "type": "String"
+      }
+    }
+  },
+  "trayTooltipUnread": "{count, plural, =1{m-s-ven · {status} · 1 unread} other{m-s-ven · {status} · {count} unread}}",
+  "@trayTooltipUnread": {
+    "placeholders": {
+      "status": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "chatsWithUnread": "Chats ({count})",
+  "@chatsWithUnread": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "offlineRetrying": "{seconds, plural, =1{Offline · retrying in 1 s} other{Offline · retrying in {seconds} s}}",
+  "@offlineRetrying": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "cancel": "Cancel",
+  "save": "Save",
+  "ok": "OK",
+  "quit": "Quit",
+  "routingMessageUnavailable": "That message isn't available on this device",
+  "skinModern": "Modern",
+  "skinClassic": "Classic",
+  "aboutVersion": "m-s-ven {version}",
+  "@aboutVersion": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "aboutLicense": "GNU AGPL-3.0. Sounds and tray icons are generated by tool/gen_assets.dart (no third-party assets).",
+  "urgentAllowlistIntro": "Messages these people mark as urgent alert you even while you are Busy or have muted the chat.",
+  "urgentAllowedSummary": "{count, plural, =0{Nobody} =1{1 contact} other{{count} contacts}}",
+  "@urgentAllowedSummary": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "emailChanged": "Email changed",
+  "settings": "Settings",
+  "personalMessage": "Personal message",
+  "notSet": "Not set",
+  "awayMessage": "Away message",
+  "busySubtitle": "Silences alerts; contacts see you as Busy",
+  "sectionAccount": "Account",
+  "email": "Email",
+  "change": "Change",
+  "devices": "Devices",
+  "devicesSubtitle": "Link or remove devices",
+  "createInviteLink": "Create an invite link",
+  "createInviteLinkSubtitle": "Invite a friend to your server and your buddy list",
+  "sectionPrivacy": "Privacy",
+  "readReceipts": "Read receipts",
+  "reciprocalSettingHint": "If off, you won't see others' either",
+  "typingIndicators": "Typing indicators",
+  "discoverable": "Discoverable by email",
+  "discoverableSubtitle": "People who know your email can send you a contact request",
+  "urgentAllowedFrom": "Urgent messages allowed from",
+  "sectionAlerts": "Alerts",
+  "acceptNudges": "Accept nudges",
+  "acceptNudgesSubtitle": "Shakes the window and plays a buzz",
+  "sounds": "Sounds",
+  "soundsSubtitle": "Sign-in alert, new message and nudge",
+  "soundSignIn": "Sign-in",
+  "soundMessage": "Message",
+  "soundNudge": "Nudge",
+  "sectionAppearance": "Appearance",
+  "theme": "Theme",
+  "skin": "Skin",
+  "emoticonsSetting": "Show text emoticons as emoji",
+  "emoticonsSettingSubtitle": ":) becomes 🙂, (y) becomes 👍",
+  "enterSends": "Enter sends",
+  "enterSendsSubtitle": "Shift+Enter for a new line",
+  "sectionDesktop": "Desktop",
+  "closeToTray": "Keep running in the tray when closed",
+  "sectionAbout": "About",
+  "demoMode": "Demo mode: simulate events",
+  "demoModeSubtitle": "Running against the in-memory fake core",
+  "changeEmail": "Change email",
+  "newEmail": "New email",
+  "currentPassword": "Current password",
+  "urgentMessages": "Urgent messages",
+  "simulateTitle": "Simulate",
+  "simulateTip": "Tip: send a message containing #fail to see a failed message.",
+  "searchHint": "Search messages, buddies, or paste a message link",
+  "searchNothingFound": "Nothing found on this device",
+  "searchPrivacyNote": "Search runs on this device only. Your server never sees your messages.",
+  "memberCount": "{count, plural, =1{1 member} other{{count} members}}",
+  "@memberCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "searchMessagesSection": "Messages ({count})",
+  "@searchMessagesSection": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "chat": "Chat",
+  "clear": "Clear",
+  "openMessageLink": "Open message link",
+  "buddies": "Buddies",
+  "groups": "Groups",
+  "contactRequestsSection": "Contact requests ({count})",
+  "@contactRequestsSection": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "otherContacts": "Other contacts",
+  "blocked": "Blocked",
+  "groupHeaderCount": "{title} ({count})",
+  "@groupHeaderCount": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "groupHeaderOnline": "{title} ({online}/{count})",
+  "@groupHeaderOnline": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      },
+      "online": {
+        "type": "int"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "newBuddyGroup": "New buddy group",
+  "name": "Name",
+  "renameBuddyGroup": "Rename buddy group",
+  "renameGroup": "Rename group",
+  "deleteBuddyGroup": "Delete group (keeps contacts)",
+  "wantsToAddYou": "{email} wants to add you",
+  "@wantsToAddYou": {
+    "placeholders": {
+      "email": {
+        "type": "String"
+      }
+    }
+  },
+  "optionsFor": "Options for {name}",
+  "@optionsFor": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "unblock": "Unblock",
+  "block": "Block",
+  "nicknameFor": "Nickname for {name}",
+  "@nicknameFor": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "moveTo": "Move {name} to",
+  "@moveTo": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "activeAlertsOff": "Active alerts off for {name}",
+  "@activeAlertsOff": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "activeAlertsOn": "You'll be alerted when {name} becomes active",
+  "@activeAlertsOn": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "blockConfirmTitle": "Block {name}?",
+  "@blockConfirmTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "blockConfirmBody": "They won't be able to message you or see your presence. They aren't told.",
+  "removeContactTitle": "Remove {name}?",
+  "@removeContactTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "removeContactBody": "They will disappear from your buddy list. Your chat history stays on this device.",
+  "remove": "Remove",
+  "findABuddy": "Find a buddy",
+  "noBuddiesYet": "No buddies yet.",
+  "addContact": "Add a contact",
+  "groupOptions": "Group options",
+  "decline": "Decline",
+  "accept": "Accept",
+  "waitingForAccept": "Waiting for them to accept",
+  "cancelRequest": "Cancel request",
+  "verified": "Verified",
+  "safetyNumberChanged": "Safety number changed",
+  "sendAMessage": "Send a message",
+  "setNickname": "Set nickname…",
+  "moveToGroup": "Move to group…",
+  "activeAlerts": "Active alerts",
+  "allowUrgent": "Allow urgent messages",
+  "safetyNumber": "Safety number",
+  "removeContact": "Remove contact",
+  "nickname": "Nickname",
+  "onlyYouSeeThis": "Only you see this",
+  "noGroup": "No group",
+  "idleAutomatic": "Idle (automatic)",
+  "sharePersonalMessage": "Share a personal message…",
+  "awayPrefix": "Away: {message}",
+  "@awayPrefix": {
+    "placeholders": {
+      "message": {
+        "type": "String"
+      }
+    }
+  },
+  "activeIdleAutomatic": "Active (idle: automatic)",
+  "statusInParens": "({status})",
+  "@statusInParens": {
+    "placeholders": {
+      "status": {
+        "type": "String"
+      }
+    }
+  },
+  "images": "Images",
+  "awayMessageHint": "Shown while you are busy, idle or offline",
+  "changeStatus": "Change status",
+  "awayMessageMenu": "Away message…",
+  "personalMessageMenu": "Personal message…",
+  "nameAndPicture": "Name and picture…",
+  "personalMessageHint": "What's on your mind?",
+  "imageTooLarge": "Pick an image under 2 MB",
+  "yourProfile": "Your profile",
+  "changePicture": "Change picture",
+  "displayName": "Display name",
+  "profileEncryptedNote": "Your profile is end-to-end encrypted: only your contacts can see it.",
+  "inviteLinkNote": "Works once. Expires {expires}. Whoever uses it can register on your server and is added as your contact.",
+  "@inviteLinkNote": {
+    "placeholders": {
+      "expires": {
+        "type": "String"
+      }
+    }
+  },
+  "inviteAccepted": "Invite accepted",
+  "requestSent": "Request sent. They need to accept before you can chat.",
+  "inviteLink": "Invite link",
+  "inviteLinkHint": "Paste an msv://invite link you were sent.",
+  "addContactIntro": "Enter their email address, or paste an invite link they sent you.",
+  "emailOrInviteLink": "Email or invite link",
+  "scanInviteQr": "Scan invite QR",
+  "pasteInviteLink": "Paste invite link",
+  "inviteSomeoneNew": "Invite someone new instead",
+  "add": "Add",
+  "linkCopied": "Link copied",
+  "copyLink": "Copy link",
+  "done": "Done",
+  "deleteForMeTitle": "Delete for me?",
+  "deleteForMeBody": "The message is removed from all your devices. Others still see it.",
+  "delete": "Delete",
+  "deleteForEveryoneTitle": "Delete for everyone?",
+  "deleteForEveryoneBody": "Everyone in this chat will see \"This message was deleted\".",
+  "useInviteTitle": "Use this invite?",
+  "addContactAction": "Add contact",
+  "openLinkTitle": "Open link?",
+  "disappearingTooltip": "Disappearing messages: {duration}",
+  "@disappearingTooltip": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "groupInfo": "Group info",
+  "chatInfo": "Chat info",
+  "unmute": "Unmute",
+  "mute": "Mute",
+  "unpin": "Unpin",
+  "pin": "Pin",
+  "unarchive": "Unarchive",
+  "archive": "Archive",
+  "keyChangedBanner": "{name}'s safety number changed. This can mean they reinstalled, or that someone is intercepting. Verify before sharing anything sensitive.",
+  "@keyChangedBanner": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "integrityWarningBanner": "The server sent inconsistent group-change information. The change was applied, but messages in this group may not reach everyone.",
+  "typingOne": "{name} is typing…",
+  "@typingOne": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "typingMany": "{names} are typing…",
+  "@typingMany": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "memberCountAdmin": "{count, plural, =1{1 member · you are an admin} other{{count} members · you are an admin}}",
+  "@memberCountAdmin": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "noteToSelfSubtitle": "Only you · synced to your devices",
+  "searchThisChat": "Search this chat",
+  "noMatches": "No matches",
+  "emptyNoteToSelf": "Notes to self sync to all your devices.",
+  "emptyChat": "No messages yet. Say hi!",
+  "copied": "Copied",
+  "couldNotOpenLink": "Couldn't open the link",
+  "jumpToDate": "Jump to date",
+  "conversationUnavailable": "This conversation is no longer available",
+  "sendNudge": "Send a nudge",
+  "searchInChat": "Search in this chat",
+  "chatOptions": "Chat options",
+  "jumpToDateMenu": "Jump to date…",
+  "markAsUnread": "Mark as unread",
+  "closeTab": "Close tab",
+  "verify": "Verify",
+  "dismiss": "Dismiss",
+  "jumpToLatest": "Jump to latest",
+  "closeSearch": "Close search",
+  "newMessagesDivider": "New messages",
+  "typingSeveral": "Several people are typing…",
+  "previewNoteToSelf": "Notes synced to your devices",
+  "previewSayHi": "Say hi!",
+  "previewFromMe": "You: {message}",
+  "@previewFromMe": {
+    "placeholders": {
+      "message": {
+        "type": "String"
+      }
+    }
+  },
+  "previewFrom": "{name}: {message}",
+  "@previewFrom": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "message": {
+        "type": "String"
+      }
+    }
+  },
+  "archivedCount": "Archived ({count})",
+  "@archivedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "noArchivedChats": "No archived chats",
+  "noConversations": "No conversations yet",
+  "archivedChats": "Archived chats",
+  "spoilerHidden": "Spoiler, tap to reveal",
+  "youSentNudge": "You sent a nudge!",
+  "disappearsAt": "Disappears {time}",
+  "@disappearsAt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "editedMarker": "edited · ",
+  "urgentMarker": "Urgent ",
+  "messageUnavailable": "Message unavailable",
+  "messageDeleted": "This message was deleted",
+  "messageUnsupported": "This message needs a newer version of m-s-ven.",
+  "notSentRetry": "Not sent · Retry",
+  "reply": "Reply",
+  "edit": "Edit",
+  "editHistory": "Edit history",
+  "copyText": "Copy text",
+  "copyMessageLink": "Copy link to message",
+  "retry": "Retry",
+  "deleteForMe": "Delete for me",
+  "deleteForEveryone": "Delete for everyone",
+  "moreReactions": "More reactions",
+  "versionCurrent": "Current",
+  "versionOriginal": "Original",
+  "versionEdited": "Edited",
+  "editHistoryFailed": "Could not load the edit history",
+  "noEarlierVersions": "No earlier versions",
+  "emojiSmileys": "Smileys",
+  "emojiPeople": "People",
+  "emojiHearts": "Hearts",
+  "emojiNature": "Nature & food",
+  "emojiActivities": "Activities & objects",
+  "emojiClassic": "Classic",
+  "editingMessage": "Editing message",
+  "replyingTo": "Replying to {name}: {message}",
+  "@replyingTo": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "message": {
+        "type": "String"
+      }
+    }
+  },
+  "editMessageHint": "Edit message",
+  "typeMessageHint": "Type a message",
+  "saveEdit": "Save edit",
+  "send": "Send",
+  "blockedComposer": "You blocked this contact. Unblock them to send messages.",
+  "urgent": "Urgent",
+  "silent": "Silent",
+  "emoji": "Emoji",
+  "sendOptions": "Send options",
+  "urgentOption": "Urgent (breaks through Busy if allowed)",
+  "silentOption": "Silent (no notification)",
+  "removeDeviceTitle": "Remove {name}?",
+  "@removeDeviceTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "removeDeviceBody": "It is signed out, removed from all your chats and can no longer read new messages.",
+  "deviceRemoved": "{name} removed",
+  "@deviceRemoved": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "devicesIntro": "Every device is equal: each one has its own keys and can link or remove the others. You can have up to {max}.",
+  "@devicesIntro": {
+    "placeholders": {
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "thisDeviceName": "{name} (this device)",
+  "@thisDeviceName": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "deviceLinkedAt": "Linked {time}",
+  "@deviceLinkedAt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "deviceLastActive": "last active {time}",
+  "@deviceLastActive": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "removeDeviceTooltip": "Remove {name}",
+  "@removeDeviceTooltip": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "newDeviceCodeHint": "On the new device choose \"Link this device\", show its QR code and copy the code, then paste it here.",
+  "linkNewDeviceIntro": "On the new device, install m-s-ven and choose \"Link this device to my account\". Then either:",
+  "scanNewDeviceCode": "Scan the code on the new device",
+  "pasteNewDeviceCode": "Paste the new device's code",
+  "linkDeviceWarning": "Only link devices you own. A linked device can read all new messages and act as you.",
+  "linkNewDevice": "Link a new device",
+  "newDeviceCode": "New device's code",
+  "connecting": "Connecting…",
+  "deviceLinked": "Device linked. It will catch up on your contacts and chats.",
+  "showCodeForNewDevice": "Show a code for the new device to scan",
+  "scanThisWithNewDevice": "Scan this with the new device\n(or copy the code and paste it there)",
+  "pasteCodeHint": "On the other device choose \"Copy code\" under its QR code, then paste it here.",
+  "qrCode": "QR code",
+  "code": "Code",
+  "paste": "Paste",
+  "continueAction": "Continue",
+  "pasteInstead": "Paste instead",
+  "copyCode": "Copy code",
+  "codeCopied": "Code copied",
+  "revokedBody": "One of your other devices removed this one, so it can no longer send or receive messages. The messages, contacts and keys stored here can't be used any more.",
+  "revokedHint": "Remove the local data to start over: then you can link this device to your account again or create a new account. Your other devices are not affected.",
+  "revokedTitle": "This device was removed from your account",
+  "removeLocalData": "Remove local data",
+  "theirSafetyNumberHint": "Paste the code from their safety-number screen (\"Copy code\"), or the 60 digits.",
+  "markVerifiedBody": "Mark {name} as verified?",
+  "@markVerifiedBody": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "numbersDontMatchBody": "Make sure you are comparing with the right person. If they recently reinstalled, their number changes.",
+  "safetyNumberTitle": "Safety number · {name}",
+  "@safetyNumberTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "safetyNumberChangedCard": "{name}'s safety number changed. Compare it again, in person or over a call, before trusting the chat.",
+  "@safetyNumberChangedCard": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "safetyNumberExplainer": "If these numbers match on both phones or computers, your chat with {name} is end-to-end encrypted with nobody in between.",
+  "@safetyNumberExplainer": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "scanTheirCode": "Scan their code",
+  "compareTheirCode": "Compare with their code",
+  "theirSafetyNumber": "Their safety number",
+  "numbersMatch": "Numbers match",
+  "markVerified": "Mark verified",
+  "numbersDontMatch": "Numbers don't match",
+  "safetyNumberQr": "Safety number QR code",
+  "verifiedSubtitle": "Shows a check next to their name",
+  "disappearingExplainer": "New messages are deleted from every device after this long. Applies to everyone in the chat.",
+  "groupName": "Group name",
+  "safetyChangedVerifyAgain": "Changed — verify again",
+  "notVerified": "Not verified",
+  "membersSection": "Members ({count})",
+  "@membersSection": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "clearHistoryTitle": "Clear history?",
+  "clearHistoryBody": "Removes all messages in this chat from your devices.",
+  "leaveGroup": "Leave group",
+  "leaveGroupTitle": "Leave {name}?",
+  "@leaveGroupTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "leaveGroupAdminNote": "If you're the last admin, the longest-standing member becomes admin.",
+  "leave": "Leave",
+  "nameYou": "{name} (you)",
+  "@nameYou": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "memberOptionsFor": "Member options for {name}",
+  "@memberOptionsFor": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "removeMemberTitle": "Remove {name} from {group}?",
+  "@removeMemberTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "group": {
+        "type": "String"
+      }
+    }
+  },
+  "removeAsAdmin": "Remove as admin",
+  "makeAdmin": "Make admin",
+  "disappearingMessages": "Disappearing messages",
+  "conversationGone": "Conversation gone",
+  "muteNotifications": "Mute notifications",
+  "pinToTop": "Pin to top",
+  "archived": "Archived",
+  "contactOptions": "Contact options",
+  "addMembers": "Add members",
+  "clearHistory": "Clear history on my devices",
+  "admin": "Admin",
+  "notInContacts": "Not in your contacts",
+  "removeFromGroup": "Remove from group",
+  "groupNameHelper": "Only members can see the name. You will be an admin.",
+  "membersSelected": "Members ({count} selected)",
+  "@membersSelected": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "addContactsFirst": "Add some contacts first.",
+  "newGroup": "New group",
+  "create": "Create",
+  "everyoneAlreadyHere": "Everyone in your list is already here.",
+  "deviceNameAndroid": "Android phone",
+  "deviceNameWindows": "Windows PC",
+  "deviceNameMac": "Mac",
+  "deviceNameLinux": "Linux desktop",
+  "deviceNameOther": "This device",
+  "registrationByInvite": "Registration is by invite. Ask whoever runs your server for an invite code or link.",
+  "inviteCodeOrLink": "Invite code or link",
+  "inviteCodeHelper": "Pasting an msv://invite link fills in the server too",
+  "server": "Server",
+  "deviceNameLabel": "Name for this device",
+  "hidePassword": "Hide password",
+  "showPassword": "Show password",
+  "codeFromOtherDeviceHint": "On a device that is already signed in, open Devices → Link a new device → Show a code, then copy the code and paste it here.",
+  "linkThisDeviceIntro": "Every device is equal. Link this one from a device that is already signed in: open Devices → Link a new device there.",
+  "scanOtherDeviceCode": "Scan the other device's code",
+  "pasteOtherDeviceCode": "Paste the other device's code",
+  "scanThisWithSignedInDevice": "Scan this with your signed-in device\n(or copy the code and paste it there)",
+  "tagline": "Your buddy list, end-to-end encrypted.",
+  "createAnAccount": "Create an account",
+  "linkThisDeviceToAccount": "Link this device to my account",
+  "required": "Required",
+  "useWssAddress": "Use a wss:// address",
+  "enterYourEmail": "Enter your email",
+  "password": "Password",
+  "atLeast8Chars": "At least 8 characters",
+  "createAccount": "Create account",
+  "enterServerFirst": "Enter your server address first",
+  "codeFromOtherDevice": "Code from your other device",
+  "waitingForOtherDevice": "Waiting for your other device…",
+  "linkThisDevice": "Link this device",
+  "showQrToScan": "Show a QR code to scan",
+  "startupNoCoreTitle": "Couldn't load the msv core library",
+  "startupNoCoreDetail": "The native library (msv_bridge) failed to load: {error}",
+  "@startupNoCoreDetail": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "startupHintDemo": "Run with --demo to try the app without it.",
+  "startupOpenFailedTitle": "Couldn't open your messages",
+  "startupDataDir": "Data: {path}",
+  "@startupDataDir": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "startupNoKeystoreTitle": "No system keystore available",
+  "startupNoKeystore": "msv keeps the key of its encrypted database in the system keystore and won't store it in plain text.",
+  "startupDetails": "Details: {details}",
+  "@startupDetails": {
+    "placeholders": {
+      "details": {
+        "type": "String"
+      }
+    }
+  },
+  "startupKeyDamagedTitle": "The database key is damaged",
+  "startupKeyInvalid": "The keystore entry \"{name}\" is not a valid key.",
+  "@startupKeyInvalid": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "startupKeyWrongLength": "The keystore entry \"{name}\" has {length} bytes instead of 32.",
+  "@startupKeyWrongLength": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "length": {
+        "type": "int"
+      }
+    }
+  },
+  "startupKeyMissingTitle": "The database key is missing",
+  "startupKeyMissing": "There is a database in {path}, but its key is not in the system keystore any more, so it cannot be opened. Restore the keystore, or move the folder away to start over.",
+  "@startupKeyMissing": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "startupKeyStoreFailedTitle": "Couldn't store the database key",
+  "startupHintLinuxKeystore": "Start a Secret Service provider (GNOME Keyring or KWallet) and unlock it, or run with --demo.",
+  "deviceKindDesktop": "Desktop",
+  "deviceKindPhone": "Phone",
+  "deviceKindBot": "Bot",
+  "unreadOverflow": "99+",
+  "more": "More",
+  "simulateMenu": "Simulate…",
+  "searchMessages": "Search messages",
+  "pickABuddy": "Pick a buddy to start chatting",
+  "tabsHint": "Conversations open here as tabs.",
+  "chats": "Chats",
+  "themeSystem": "System",
+  "themeLight": "Light",
+  "themeDark": "Dark",
+  "settingsAccessibilityNote": "Text size and reduced motion follow your system settings"
+}

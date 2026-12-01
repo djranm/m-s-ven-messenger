@@ -5,11 +5,13 @@ import 'package:provider/provider.dart';
 import '../../app/app_controller.dart';
 import '../../core/core_api.dart';
 import '../../core/fake_core.dart';
+import '../../l10n/l10n.dart';
 
 Future<void> showDebugMenu(BuildContext context) async {
   final app = context.read<AppController>();
   final core = app.core;
   if (core is! FakeCore) return;
+  // Labels name FakeCore's demo buddies: demo data, deliberately not localised.
   final actions = <String, void Function()>{
     'Random event': core.simulateRandom,
     'Sam sends a message': () => core.simulateIncomingMessage(
@@ -39,11 +41,11 @@ Future<void> showDebugMenu(BuildContext context) async {
   await showDialog<void>(
     context: context,
     builder: (ctx) => SimpleDialog(
-      title: const Text('Simulate'),
+      title: Text(ctx.l10n.simulateTitle),
       children: [
-        const Padding(
-          padding: EdgeInsets.fromLTRB(24, 0, 24, 8),
-          child: Text('Tip: send a message containing #fail to see a failed message.'),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+          child: Text(ctx.l10n.simulateTip),
         ),
         for (final e in actions.entries)
           SimpleDialogOption(

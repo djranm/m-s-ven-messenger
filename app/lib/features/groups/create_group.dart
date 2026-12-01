@@ -5,6 +5,7 @@ import '../../app/app_controller.dart';
 import '../../app/routing.dart';
 import '../../app/widgets.dart';
 import '../../core/core_api.dart';
+import '../../l10n/l10n.dart';
 
 class CreateGroupScreen extends StatefulWidget {
   const CreateGroupScreen({super.key});
@@ -44,9 +45,9 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
     final ok = _name.text.trim().isNotEmpty && _picked.isNotEmpty && !_busy;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('New group'),
+        title: Text(context.l10n.newGroup),
         actions: [
-          TextButton(onPressed: ok ? _create : null, child: const Text('Create')),
+          TextButton(onPressed: ok ? _create : null, child: Text(context.l10n.create)),
         ],
       ),
       body: Constrained(
@@ -58,14 +59,14 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
                 key: const ValueKey('group-name'),
                 controller: _name,
                 autofocus: true,
-                decoration: const InputDecoration(
-                  labelText: 'Group name',
-                  helperText: 'Only members can see the name. You will be an admin.',
+                decoration: InputDecoration(
+                  labelText: context.l10n.groupName,
+                  helperText: context.l10n.groupNameHelper,
                 ),
                 onChanged: (_) => setState(() {}),
               ),
             ),
-            SectionHeader('Members (${_picked.length} selected)'),
+            SectionHeader(context.l10n.membersSelected(_picked.length)),
             for (final c in contacts)
               CheckboxListTile(
                 value: _picked.contains(c.accountId),
@@ -76,9 +77,9 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
                 subtitle: Text(c.email),
               ),
             if (contacts.isEmpty)
-              const Padding(
-                padding: EdgeInsets.all(16),
-                child: Text('Add some contacts first.'),
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Text(context.l10n.addContactsFirst),
               ),
           ],
         ),
@@ -102,7 +103,7 @@ Future<List<AccountId>?> pickContacts(BuildContext context,
           width: 360,
           height: 360,
           child: options.isEmpty
-              ? const Center(child: Text('Everyone in your list is already here.'))
+              ? Center(child: Text(context.l10n.everyoneAlreadyHere))
               : ListView(children: [
                   for (final c in options)
                     CheckboxListTile(
@@ -114,10 +115,10 @@ Future<List<AccountId>?> pickContacts(BuildContext context,
                 ]),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(context.l10n.cancel)),
           FilledButton(
             onPressed: picked.isEmpty ? null : () => Navigator.pop(ctx, picked.toList()),
-            child: const Text('Add'),
+            child: Text(context.l10n.add),
           ),
         ],
       ),

@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 
 import '../../app/app_controller.dart';
 import '../../core/core_api.dart';
+import '../../l10n/l10n.dart';
 
 class DeviceRevokedScreen extends StatefulWidget {
   const DeviceRevokedScreen({super.key});
@@ -46,20 +47,16 @@ class _DeviceRevokedScreenState extends State<DeviceRevokedScreen> {
                 children: [
                   Icon(Icons.phonelink_erase, size: 64, color: t.colorScheme.error),
                   const SizedBox(height: 16),
-                  Text('This device was removed from your account',
+                  Text(context.l10n.revokedTitle,
                       textAlign: TextAlign.center, style: t.textTheme.headlineSmall),
                   const SizedBox(height: 12),
-                  const Text(
-                    'One of your other devices removed this one, so it can no longer '
-                    'send or receive messages. The messages, contacts and keys stored '
-                    'here can\'t be used any more.',
+                  Text(
+                    context.l10n.revokedBody,
                     textAlign: TextAlign.center,
                   ),
                   const SizedBox(height: 8),
-                  const Text(
-                    'Remove the local data to start over: then you can link this device '
-                    'to your account again or create a new account. Your other devices '
-                    'are not affected.',
+                  Text(
+                    context.l10n.revokedHint,
                     textAlign: TextAlign.center,
                   ),
                   const SizedBox(height: 24),
@@ -80,7 +77,7 @@ class _DeviceRevokedScreenState extends State<DeviceRevokedScreen> {
                         ? const SizedBox.square(
                             dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))
                         : const Icon(Icons.delete_forever),
-                    label: const Text('Remove local data'),
+                    label: Text(context.l10n.removeLocalData),
                   ),
                 ],
               ),
