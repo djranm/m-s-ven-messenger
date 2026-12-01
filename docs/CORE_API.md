@@ -1,7 +1,7 @@
 # msv-core API (contract between the Rust core and the Flutter app)
 
-Status: v1.2 for M0–M3 (v1.1 plus the core's M3 notes at the end; every call here is
-implemented, none is a stub any more). The Rust crate `core/msv-core` implements this surface. The
+API contract revision (not a product release): v1.2 for M0–M3. This adds the M3
+notes to v1.1. The Rust crate `core/msv-core` implements every call here. The
 Flutter app consumes it through flutter_rust_bridge, and tests use a Dart fake with
 the same shape. Names are given in Rust; flutter_rust_bridge maps them to Dart
 camelCase.
@@ -192,11 +192,11 @@ core.edit_history(conv, message_id) -> Vec<EditView>   // EditView { body, markd
 //   non-overlapping UTF-8 byte ranges inside the body (InvalidInput). Received
 //   mentions that aren't well-formed are dropped (the message is kept).
 // edit / delete_for_everyone: our own messages only (Forbidden otherwise); receivers
-//   accept them only from the MLS-authenticated original sender. No time limit yet
-//   (msv_core::messages::EDIT_WINDOW_MS / DELETE_WINDOW_MS = None). Edits keep the
-//   original's markdown flag; mentions move with their text. A deleted message stays
-//   as a tombstone: deleted = true, body Text { body: "", markdown: false }, no
-//   reactions, mentions or edits, not searchable. Both arrive as MessageUpdated.
+//   accept them only from the MLS-authenticated original sender, regardless of age.
+//   Edits keep the original's markdown flag; mentions move with their text.
+//   A deleted message stays as a tombstone: deleted = true, body Text { body: "",
+//   markdown: false }, no reactions, mentions or edits, not searchable.
+//   Both arrive as MessageUpdated.
 // QuotedView (Rust): { id, sender, preview, deleted, unavailable } (CORE_API
 //   message_id/snippet = id/preview). preview: markdown stripped, spoilers shown as
 //   "▒▒▒", <= 100 chars; "" if deleted; "Message unavailable" (sender all zero,
@@ -219,9 +219,9 @@ core.edit_history(conv, message_id) -> Vec<EditView>   // EditView { body, markd
 // set_disappearing(conv, seconds <= 1 year; 0 = off): groups admins only (Forbidden),
 //   DMs either side; returns once queued, the commit adds a DisappearingChanged line
 //   on every device and ConversationView.disappear_after_s follows. Messages sent
-//   afterwards carry the setting; MessageView.expires_at = start + seconds, where start
-//   is the send time (sender clock, never later than receipt; "after read" is still
-//   open). Expired messages are deleted on every device -> MessageRemoved.
+//   afterwards carry the setting. The timer starts at send, independent of reads:
+//   MessageView.expires_at = min(sent_at, received_at) + 1000 * seconds (Unix ms).
+//   Expired messages are deleted on every device -> MessageRemoved.
 
 // Settings and account (F005, F051)
 // change_email(new, password): lower-cased; contacts get it via ContactUpdate, our other

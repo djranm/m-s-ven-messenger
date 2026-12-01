@@ -51,6 +51,34 @@ field; issue numbers no longer follow the sequence):
 | M8 · Bots | Bot accounts as E2EE members via `msv-botd` |
 | M9 · Bridges | Bridges to other networks and a unified inbox (design deferred) |
 
+The first release (v1.0, the MVP) is cut **after M4**. Each later milestone gets
+its own release: M5 is v1.1, through M9 at v1.5. Release-mode builds before M4
+are for testing; they are not the MVP.
+
+## Local release builds
+
+Run from the repository root. Both targets require Flutter with Dart 3.14,
+Rust 1.94 or newer, protoc, a C/C++ toolchain and Perl. Set
+`FLUTTER=/path/to/flutter` if Flutter is not on `PATH`.
+
+| Command | Output |
+|---|---|
+| `make linux` | `dist/linux/msvd` and `dist/linux/client/`. Run `dist/linux/client/msv`; distribute the whole client directory, including its libraries and assets. |
+| `make android` | `dist/android/msv-release.apk`, a signed APK for arm64-v8a, armeabi-v7a and x86_64. |
+
+Linux builds for the host architecture and needs Go 1.27, clang, CMake, Ninja,
+pkg-config and development files for GTK 3, X11, Xi and libsecret. The Flutter
+build compiles the Rust client core into `libmsv_bridge.so`; the core is not a
+separate service.
+
+For Android, install JDK 17, Android SDK platform 37, Flutter's matching NDK,
+`unzip`, and the three Rust Android targets listed below. Provide a dedicated
+release keystore and an untracked `app/android/key.properties` containing
+`storeFile`, `storePassword`, `keyAlias` and `keyPassword` (one `name=value`
+per line). A relative `storeFile` is resolved from `app/android/`. Keep both
+files private and back up the key: future APK updates need the same signing
+identity. Debug builds do not need these credentials.
+
 ## Server
 
 Requires Go 1.27.

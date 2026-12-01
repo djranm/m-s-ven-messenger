@@ -988,8 +988,7 @@ impl Core {
     /// Edits one of our text messages (F047): everyone gets the new text
     /// (Content.Edit; receivers accept edits only from the original sender), the
     /// message shows `edited`, and every version stays in [`Core::edit_history`].
-    /// Mentions move with their text. No time limit yet
-    /// (`messages::EDIT_WINDOW_MS`).
+    /// Mentions move with their text. There is no time limit for editing.
     pub async fn edit(
         &self,
         conv: ConversationId,
@@ -1040,8 +1039,7 @@ impl Core {
 
     /// Deletes one of our messages for everyone (F048): it becomes a tombstone
     /// (`deleted`, no body, reactions or edits) here and for every receiver, who
-    /// accept it only from the sender. No time limit yet
-    /// (`messages::DELETE_WINDOW_MS`).
+    /// accept it only from the sender. There is no time limit for deletion.
     pub async fn delete_for_everyone(
         &self,
         conv: ConversationId,

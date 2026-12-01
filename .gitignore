@@ -33,6 +33,8 @@ go.work.sum
 # .idea/
 # .vscode/
 
+/dist/
+
 # msvd
 server/data/
 server/msvd

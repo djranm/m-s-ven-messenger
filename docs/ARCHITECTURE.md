@@ -155,7 +155,7 @@ conversation. The server relays the exchange but can't read or tamper with it.
              NEW joins each group from its Welcome
  7. Contacts' clients see the new leaf with a valid DeviceCert → small notice
     "Alex added a desktop", no safety-number change (AIK unchanged)
- [M3] 8. EXISTING uploads a history archive (backup format, §4.4) to the blob store
+ [M4] 8. EXISTING uploads a history archive (backup format, §4.4) to the blob store
          and sends {blob_id, key} over the channel
 ```
 
@@ -188,7 +188,7 @@ restart aborts a link in progress, and the user just scans again.
 - **Identity reset** (every device *and* the recovery key lost): password + reset
   produces a new AIK and fresh groups. Contacts get a key-change warning and re-accept.
 
-### 4.4 Backups and recovery [M3]
+### 4.4 Backups and recovery [M4]
 
 - **Recovery key**: 256 random bits, shown once as 24 words at setup. It's never sent
   anywhere. Losing it means backups are unreadable.
@@ -238,6 +238,14 @@ message Content {
 
 Unknown fields are preserved. An unknown `body` renders a "newer version needed"
 fallback. Padding is to size buckets.
+
+Only the MLS-authenticated original sender can edit a text message (F047) or
+request deletion for everyone (F048). Neither action has a time limit. Deletion
+is best-effort: it cannot erase copies a recipient has kept.
+
+A disappearing message (F056) carries the chat timer in effect when it was sent.
+The countdown starts at send, not at read. A receiver uses the earlier of the
+sender's timestamp and local receipt time so a fast sender clock cannot delay expiry.
 
 ### 5.3 Server envelope
 
@@ -393,7 +401,7 @@ C→S  ClientHello{protocol_version, capabilities}
 S→C  ServerHello{server_id, server_pub(ML-DSA-65), nonce, limits, capabilities,
                  sig = Sign_server(ctx "msv/server/v1", tls_exporter ‖ nonce)}
 C→S  Authenticate{device_id, sig = Sign_device(ctx "msv/auth/v1", tls_exporter ‖ nonce)}
-     or an unauthenticated op: RegisterAccount / RegisterDevice / Link* (ResetIdentity, M3)
+     or an unauthenticated op: RegisterAccount / RegisterDevice / Link* (ResetIdentity, M4)
 ```
 
 - `tls_exporter` = `ExportKeyingMaterial("EXPORTER-msv-channel", nil, 32)`. It binds
@@ -523,10 +531,19 @@ spreadsheet's **Sequence** column (mirrored on the GitHub project) orders every 
 | **M8 Bots** | Bot accounts, msv-botd API, slash commands, cards and buttons | M2 |
 | **M9 Bridges** | Bridges + unified inbox (design deferred), built on the bot runtime | M8 |
 
-Open questions deferred by decision: edit and delete-for-everyone time limits (F047,
-F048), disappearing-timer start on send vs read (F056), map tile provider (F106), and
-the whole bridge design (M9). Not yet re-decided: which groups make up the first
-public release.
+The first release (v1.0, the MVP) follows completion of M0–M4. Each
+subsequent milestone gets one release, from M5 (v1.1) through M9 (v1.5).
+
+Two product design decisions remain open:
+- **Location (F106, M6):** coordinates travel in E2EE messages. Drawing the map
+  is separate: fetching map tiles directly tells the provider the viewer's IP,
+  the area viewed and the zoom level. Decide whether to use a hosted service,
+  let the operator serve tiles, or use offline maps. Weigh privacy against
+  coverage, attribution/licensing, cost and storage or maintenance needs.
+- **Bridges and unified inbox (F215/F133, M9):** §6.1 sketches the adapter and
+  the permanent E2EE warning. Decide which network to support first, who runs
+  the adapter and holds its credentials, how remote users appear, and which
+  actions translate when the other network lacks an equivalent (e.g. deletion).
 
 ## 13. Risks and open questions
 

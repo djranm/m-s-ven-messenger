@@ -622,7 +622,7 @@ async fn disappearing_group_profiles_and_routing() {
         "group members don't become contacts"
     );
 
-    // DM: either side sets it; both see it; messages carry an expiry.
+    // DM: either side sets the timer; unread messages already have a send-based expiry.
     bob.core().set_disappearing(dm, 60).await.unwrap();
     for c in [&alice, &bob] {
         wait_system(c, dm, "disappearing on", |e| {
@@ -644,11 +644,7 @@ async fn disappearing_group_profiles_and_routing() {
         .await
         .unwrap();
     let v = wait_msg(&bob, dm, poof, "a disappearing message", |_| true).await;
-    let exp = v.expires_at.expect("expires");
-    assert!(
-        exp > v.received_at && exp <= v.received_at + 61_000,
-        "{v:?}"
-    );
+    assert_eq!(v.expires_at, Some(v.sent_at.min(v.received_at) + 60_000));
     let mine = alice.core().messages(dm, None, 100).await.unwrap();
     assert!(
         mine.iter()

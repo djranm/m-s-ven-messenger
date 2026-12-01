@@ -177,10 +177,9 @@ pub fn preview(body: &MessageBody) -> String {
 pub const MAX_TEXT_BYTES: usize = 64 << 10;
 /// At most this many mentions per message.
 pub const MAX_MENTIONS: usize = 100;
-/// F047: how long after sending a message its sender may edit it (sender clock).
-/// `None` = no limit; the product decision is deferred, this is the one place to set it.
+/// F047: the original sender can edit a text message regardless of its age.
 pub const EDIT_WINDOW_MS: Option<i64> = None;
-/// F048: the same for deleting for everyone.
+/// F048: deletion for everyone also has no time limit.
 pub const DELETE_WINDOW_MS: Option<i64> = None;
 /// What a quote of a message we don't have shows.
 pub const UNAVAILABLE: &str = "Message unavailable";
@@ -363,9 +362,8 @@ pub fn edit_content(target: &Id, body: &str, markdown: bool, mentions: &[Mention
 // ---------------------------------------------------------------------------
 // Disappearing messages (F056)
 
-/// F056 policy point: when a disappearing message's timer starts. For now at send
-/// time (the sender's clock, but never later than when we got the message, so a
-/// sender can't make a message linger). "After read" is a pending decision.
+/// F056: count from send, not read. Cap the start at local receipt time so a
+/// sender clock in the future can't extend the message's lifetime.
 pub fn disappear_start(sent_at: i64, received_at: i64) -> i64 {
     sent_at.min(received_at)
 }
@@ -1867,7 +1865,9 @@ mod tests {
         let (_d, s) = db();
         let c = s.conn();
         insert_conversation(c, &CONV, CONV_DM, Some(&BOB), "", STATE_ACTIVE).unwrap();
-        let hello = put(c, &BOB, &text("hello wörld from bob"));
+        let mut original = text("hello wörld from bob");
+        original.sent_at_ms = 1_000;
+        let hello = put(c, &BOB, &original);
         let mut reply = text("**reply** to ||hidden|| bob");
         if let Some(CBody::Text(t)) = &mut reply.body {
             t.format = content::text::Format::Markdown as i32;
@@ -1939,7 +1939,7 @@ mod tests {
         // Delete for everyone: only the sender; a tombstone without reactions.
         assert!(apply_reaction(c, &CONV, &hello, &ALICE, "👍", false, 1).unwrap());
         assert!(apply_delete(c, &CONV, &ALICE, &hello, 0).unwrap().is_none());
-        let v = apply_delete(c, &CONV, &BOB, &hello, 0).unwrap().unwrap();
+        let v = apply_delete(c, &CONV, &BOB, &hello, now_ms()).unwrap().unwrap();
         assert!(v.deleted && !v.edited && v.reactions.is_empty());
         assert_eq!(body(c, &hello), "");
         assert!(search(c, "again", None, 10).unwrap().is_empty());
@@ -1977,6 +1977,7 @@ mod tests {
         let now = now_ms();
         let mut m = text("vanishing ink");
         m.disappear_after_s = 60;
+        m.sent_at_ms = now - 30_000;
         let gone = put(c, &BOB, &m);
         // A sender clock in the future doesn't make it last longer.
         let mut late = text("from the future");
@@ -1985,17 +1986,9 @@ mod tests {
         let late = put(c, &BOB, &late);
         let keep = put(c, &BOB, &text("stays"));
         let v = get_message(c, &CONV, &gone).unwrap().unwrap();
-        let exp = v.expires_at.unwrap();
-        assert!(
-            (now + 59_000..=now + 61_000).contains(&exp),
-            "{exp} vs {now}"
-        );
-        let exp2 = get_message(c, &CONV, &late)
-            .unwrap()
-            .unwrap()
-            .expires_at
-            .unwrap();
-        assert!(exp2 <= now_ms() + 60_000);
+        assert_eq!(v.expires_at, Some(m.sent_at_ms + 60_000));
+        let future = get_message(c, &CONV, &late).unwrap().unwrap();
+        assert_eq!(future.expires_at, Some(future.received_at + 60_000));
         assert!(
             get_message(c, &CONV, &keep)
                 .unwrap()
