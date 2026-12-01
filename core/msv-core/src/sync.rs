@@ -1119,7 +1119,10 @@ impl Session {
     /// [`OWN_DEVICE_GRACE_MS`], so it never depends on one particular device (F268).
     async fn sync_own_devices(&mut self) -> Result<()> {
         let devices = self.own_devices().await?;
-        let now = self.sh.now();
+        // Real time, not the injectable clock: these are the engine's own retry and
+        // grace timers. On a frozen or slow test clock they would never elapse, and a
+        // failed first attempt to add a new device would then never be retried.
+        let now = storage::now_ms();
         let plans: Vec<(Id, Vec<Id>, Vec<Id>)> = {
             let mut db = self.sh.db()?;
             let urgent = std::mem::take(&mut db.live.own_devices_now);
@@ -1328,7 +1331,9 @@ impl Session {
     async fn flush_outbox(&mut self) -> Result<()> {
         let mut blocked: HashSet<Id> = HashSet::new();
         loop {
-            let now = self.sh.now();
+            // Real time: group-op retries and the leave-proposal grace period are
+            // engine timers (see sync_own_devices).
+            let now = now_ms();
             let (heads, evs) = {
                 let mut db = self.sh.db()?;
                 let evs = group_ops::plan(&mut db, now)?;
