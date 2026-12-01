@@ -222,6 +222,25 @@ impl Client {
     }
 }
 
+/// Retries `f` while it fails only because the engine hasn't (re)connected yet,
+/// e.g. right after `Client::restart`; any other error fails the test.
+pub async fn until_connected<T, F, Fut>(mut f: F) -> T
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<T, msv_core::error::CoreError>>,
+{
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        match f().await {
+            Ok(v) => return v,
+            Err(e) if e.message == "not connected" && Instant::now() < deadline => {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            Err(e) => panic!("{e:?}"),
+        }
+    }
+}
+
 /// Polls `f` until it returns `Some`, failing after `secs`.
 pub async fn wait_for<T, F, Fut>(what: &str, secs: u64, mut f: F) -> T
 where
@@ -414,9 +433,9 @@ pub async fn link_device(
             .await
             .unwrap();
         assert!(s.qr.starts_with("msv-link:"), "{}", s.qr);
-        existing.core().link_existing_scan(&s.qr).await.unwrap();
+        until_connected(|| existing.core().link_existing_scan(&s.qr)).await;
     } else {
-        let s = existing.core().link_existing_show_qr().await.unwrap();
+        let s = until_connected(|| existing.core().link_existing_show_qr()).await;
         assert!(s.qr.starts_with("msv-link:"), "{}", s.qr);
         new.core()
             .link_new_scan_as("", &s.qr, kind, new.name)
