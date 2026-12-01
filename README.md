@@ -68,7 +68,10 @@ Run it with a JSON config (see [`server/msvd.example.json`](server/msvd.example.
 ./msvd invite -config msvd.json   # print a single-use registration invite code
 ```
 
-Registration is invite-only. Clients connect to `wss://<host>/v1/stream`. Running
+`msvd` stores only ciphertext plus routing metadata (accounts, contact graph,
+group membership, queues) in its data directory; put that directory on an
+encrypted disk and back it up with SQLite's online backup. Registration is
+invite-only. Clients connect to `wss://<host>/v1/stream`. Running
 behind a TLS-terminating reverse proxy (`"behind_proxy": true`) works, but it disables
 channel binding (see ARCHITECTURE §8.1). Prefer the built-in ACME.
 
