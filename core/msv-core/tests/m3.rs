@@ -805,10 +805,14 @@ async fn email_change_synced_identity_and_revocation() {
         .change_email("alice.newer@example.com", PASSWORD)
         .await
         .unwrap();
-    wait_for("alice2 sees the newer email without reconnecting", 30, || async {
-        let acc = alice2.core().account().await.ok()??;
-        (acc.email == "alice.newer@example.com").then_some(())
-    })
+    wait_for(
+        "alice2 sees the newer email without reconnecting",
+        30,
+        || async {
+            let acc = alice2.core().account().await.ok()??;
+            (acc.email == "alice.newer@example.com").then_some(())
+        },
+    )
     .await;
     wait_for("bob verified on alice2", 30, || async {
         let cs = alice2.core().contacts().await.unwrap();

@@ -29,7 +29,7 @@ jobs:
         run: |
           # Same protoc as the generated files (header records the version) and
           # the protoc-gen-go version pinned in go.mod.
-          curl -fsSL -o /tmp/protoc.zip https://github.com/protocolbuffers/protobuf/releases/download/v35.1/protoc-35.1-linux-x86_64.zip
+          curl -fsSL --retry 5 --retry-all-errors -o /tmp/protoc.zip https://github.com/protocolbuffers/protobuf/releases/download/v35.1/protoc-35.1-linux-x86_64.zip
           sudo unzip -q -o /tmp/protoc.zip -d /usr/local bin/protoc 'include/*'
           go install google.golang.org/protobuf/cmd/protoc-gen-go
           PATH="$PATH:$(go env GOPATH)/bin" go generate ./gen
