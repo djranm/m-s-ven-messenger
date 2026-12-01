@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../core/core_api.dart';
+import '../features/devices/revoked_screen.dart';
 import '../features/onboarding/onboarding_screen.dart';
 import 'app_controller.dart';
 import 'prefs.dart';
@@ -82,7 +83,7 @@ class _MsvAppState extends State<MsvApp> {
             child: LayoutBuilder(
               builder: (context, c) => DesktopScope(
                 wide: c.maxWidth >= kDesktopBreakpoint,
-                child: NudgeShaker(child: child!),
+                child: RevokedGate(child: NudgeShaker(child: child!)),
               ),
             ),
           ),
@@ -103,6 +104,8 @@ class RootGate extends StatelessWidget {
       AppPhase.loading => const Scaffold(body: Center(child: CircularProgressIndicator())),
       AppPhase.onboarding => const OnboardingScreen(),
       AppPhase.ready => const HomeHost(),
+      // Normally covered by RevokedGate (above all routes).
+      AppPhase.revoked => const DeviceRevokedScreen(),
     };
   }
 }

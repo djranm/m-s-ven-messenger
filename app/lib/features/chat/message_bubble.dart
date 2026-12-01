@@ -10,8 +10,8 @@ import '../../core/core_api.dart';
 import 'emoji_picker.dart';
 import 'markdown.dart';
 
-/// Actions from the message menu: `reply`, `edit`, `copy`, `link`, `retry`,
-/// `delete_me`, `delete_all`, `react:<emoji>`, `react_more`.
+/// Actions from the message menu: `reply`, `edit`, `history`, `copy`, `link`,
+/// `retry`, `delete_me`, `delete_all`, `react:<emoji>`, `react_more`.
 typedef MessageActionHandler = void Function(MessageView m, String action);
 
 class MessageTile extends StatelessWidget {
@@ -269,6 +269,8 @@ class _Bubble extends StatelessWidget {
         if (!m.deleted) const _ReactionBarEntry(),
         if (!m.deleted) const PopupMenuItem(value: 'reply', child: Text('Reply')),
         if (mine && isText) const PopupMenuItem(value: 'edit', child: Text('Edit')),
+        if (m.edited && isText)
+          const PopupMenuItem(value: 'history', child: Text('Edit history')),
         if (isText) const PopupMenuItem(value: 'copy', child: Text('Copy text')),
         const PopupMenuItem(value: 'link', child: Text('Copy link to message')),
         if (mine && m.status == MessageStatus.failed)
@@ -371,8 +373,11 @@ class _Quote extends StatelessWidget {
   Widget build(BuildContext context) {
     final app = context.read<AppController>();
     final t = Theme.of(context);
+    final gone = quote.deleted || quote.unavailable;
+    final placeholder = TextStyle(fontStyle: FontStyle.italic, color: fg.withValues(alpha: 0.7));
     return InkWell(
-      onTap: () => onTap(quote.messageId),
+      // Nothing to jump to if we don't have the message.
+      onTap: quote.unavailable ? null : () => onTap(quote.messageId),
       child: Container(
         margin: const EdgeInsets.only(bottom: 4),
         padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
@@ -385,14 +390,23 @@ class _Quote extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(app.nameOf(quote.sender),
-                style: t.textTheme.labelSmall
-                    ?.copyWith(color: fg, fontWeight: FontWeight.w700)),
+            // The sender of an unavailable message is unknown (all zero).
+            if (!quote.unavailable)
+              Text(app.nameOf(quote.sender),
+                  style: t.textTheme.labelSmall
+                      ?.copyWith(color: fg, fontWeight: FontWeight.w700)),
             Text(
-              quote.deleted ? 'Deleted message' : quote.snippet,
+              quote.unavailable
+                  ? 'Message unavailable'
+                  : quote.deleted
+                      ? 'Message deleted'
+                      : quote.snippet,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: t.textTheme.bodySmall?.copyWith(color: fg.withValues(alpha: 0.8)),
+              style: t.textTheme.bodySmall
+                      ?.copyWith(color: fg.withValues(alpha: 0.8))
+                      .merge(gone ? placeholder : null) ??
+                  (gone ? placeholder : null),
             ),
           ],
         ),

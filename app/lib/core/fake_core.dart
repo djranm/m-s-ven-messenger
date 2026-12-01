@@ -40,6 +40,7 @@ class FakeCore implements MsvCore {
     bool registered = true,
     this.latency = const Duration(milliseconds: 700),
     int? seed,
+    this._revoked = false,
   }) : _rng = math.Random(seed) {
     _seed();
     if (registered) _account = _accountFor('sven@example.org', 'Sven');
@@ -54,6 +55,9 @@ class FakeCore implements MsvCore {
   final List<Timer> _timers = [];
   Timer? _ambient;
   bool _connected = false;
+
+  /// This device was removed from the account (see [simulateDeviceRevoked]).
+  bool _revoked;
 
   AccountSummary? _account;
   final AccountId me = Uuid.random();
@@ -71,6 +75,9 @@ class FakeCore implements MsvCore {
   final Map<AccountId, String> _names = {};
   List<BuddyGroup> _buddyGroups = [];
   final Map<ConversationId, _Conv> _convs = {};
+
+  /// Versions of edited messages (original first), for [editHistory].
+  final Map<MessageId, List<EditView>> _edits = {};
   final List<DeviceView> _devices = [];
   final Map<AccountId, int> _lastActive = {};
 
@@ -191,18 +198,31 @@ class FakeCore implements MsvCore {
     return m;
   }
 
-  QuotedView? _quote(_Conv c, MessageId id) {
+  QuotedView _quote(_Conv c, MessageId id) {
     for (final m in c.messages) {
       if (m.id == id) {
         return QuotedView(
           messageId: id,
           sender: m.sender,
-          snippet: _snippet(m.text ?? ''),
+          snippet: m.deleted ? '' : _snippet(m.text ?? ''),
           deleted: m.deleted,
         );
       }
     }
-    return null;
+    return QuotedView(
+      messageId: id,
+      sender: Uuid(Uint8List(16)),
+      snippet: 'Message unavailable',
+      unavailable: true,
+    );
+  }
+
+  /// Re-reads the quotes of replies to [id] (after it was deleted or edited),
+  /// as the core does on every read.
+  void _refreshQuotes(_Conv c, MessageId id) {
+    for (final m in List.of(c.messages)) {
+      if (m.replyTo?.messageId == id) _replace(c, m.copyWith(replyTo: _quote(c, id)));
+    }
   }
 
   static String _snippet(String s) =>
@@ -255,8 +275,12 @@ class FakeCore implements MsvCore {
     _msg(s, sam, const NudgeBody(), at: t - day);
     _msg(s, sam, const TextBody('did you finish the book? ||the butler did it||'),
         at: t - 3 * hour);
-    _msg(s, me, const TextBody('not yet, no spoilers!! :P'),
+    final s2 = _msg(s, me, const TextBody('not yet, no spoilers!! :P'),
         at: t - 2 * hour, replyTo: s1.id, edited: true);
+    _edits[s2.id] = [
+      EditView(body: 'not yet', editedAt: t - 2 * hour),
+      EditView(body: 'not yet, no spoilers!! :P', editedAt: t - 2 * hour + min),
+    ];
     _msg(s, sam, const TextBody('`ok ok` – also check https://example.org/photos'),
         at: t - 20 * min);
     _msg(s, sam, const TextBody('see you at 8 (y)'), at: t - 10 * min);
@@ -467,6 +491,10 @@ class FakeCore implements MsvCore {
 
   @override
   Future<void> connect() async {
+    if (_revoked) {
+      throw const CoreError(CoreErrorKind.deviceRevoked,
+          'this device was revoked; its local data can only be wiped');
+    }
     if (_connected) return;
     _connected = true;
     _emit(const ConnectionEvent(ConnectionKind.connecting));
@@ -485,6 +513,24 @@ class FakeCore implements MsvCore {
     _connected = false;
     _ambient?.cancel();
     _emit(const ConnectionEvent(ConnectionKind.offline, retryInMs: 0));
+  }
+
+  @override
+  Future<void> wipeLocalData() async {
+    await disconnect();
+    _revoked = false;
+    _account = null;
+    _profile = const ProfileView(displayName: '');
+    _busy = false;
+    _settings = const Settings();
+    _contacts.clear();
+    _names.clear();
+    _buddyGroups = [];
+    _convs.clear();
+    _edits.clear();
+    _lastActive.clear();
+    _emit(const ContactsChanged());
+    _emit(const ConversationsChanged());
   }
 
   @override
@@ -689,10 +735,37 @@ class FakeCore implements MsvCore {
   // -------------------------------------------------------------------------
 
   @override
-  Future<List<ConversationView>> conversations() async {
-    final list = _convs.values.map(_view).toList()
-      ..sort((a, b) => (b.lastMessage?.sentAt ?? 0).compareTo(a.lastMessage?.sentAt ?? 0));
+  Future<List<ConversationView>> conversations() => conversationsFiltered();
+
+  @override
+  Future<List<ConversationView>> conversationsFiltered({bool includeArchived = false}) async {
+    final list = _convs.values
+        .where((c) => includeArchived || !c.state.archived)
+        .map(_view)
+        .toList()
+      ..sort((a, b) {
+        if (a.state.pinned != b.state.pinned) return a.state.pinned ? -1 : 1;
+        return (b.lastMessage?.sentAt ?? 0).compareTo(a.lastMessage?.sentAt ?? 0);
+      });
     return list;
+  }
+
+  @override
+  Future<ConversationId> noteToSelf() async {
+    for (final c in _convs.values) {
+      if (c.kind == ConversationKind.self) return c.id;
+    }
+    throw const CoreError(CoreErrorKind.notFound, 'Note to self is not ready yet');
+  }
+
+  @override
+  Future<List<EditView>> editHistory(ConversationId conv, MessageId messageId) async {
+    final m = _find(_conv(conv), messageId);
+    if (m == null) throw const CoreError(CoreErrorKind.notFound, 'Message not found');
+    if (m.deleted || m.body is! TextBody) return const [];
+    final body = m.body as TextBody;
+    return _edits[messageId] ??
+        [EditView(body: body.body, markdown: body.markdown, editedAt: m.sentAt)];
   }
 
   @override
@@ -848,8 +921,13 @@ class FakeCore implements MsvCore {
     if (newBody.trim().isEmpty) {
       throw const CoreError(CoreErrorKind.invalidInput, 'Empty message');
     }
-    _replace(c, m.copyWith(
-        body: TextBody(newBody, markdown: (m.body as TextBody).markdown), edited: true));
+    final old = m.body as TextBody;
+    (_edits[messageId] ??= [
+      EditView(body: old.body, markdown: old.markdown, editedAt: m.sentAt),
+    ])
+        .add(EditView(body: newBody, markdown: old.markdown, editedAt: _now));
+    _replace(c, m.copyWith(body: TextBody(newBody, markdown: old.markdown), edited: true));
+    _refreshQuotes(c, messageId);
     _emit(const ConversationsChanged());
   }
 
@@ -862,6 +940,8 @@ class FakeCore implements MsvCore {
       throw const CoreError(CoreErrorKind.forbidden, 'You can only delete your own messages');
     }
     _replace(c, m.copyWith(body: const TextBody(''), deleted: true, reactions: const []));
+    _edits.remove(messageId);
+    _refreshQuotes(c, messageId);
     _emit(const ConversationsChanged());
   }
 
@@ -871,7 +951,11 @@ class FakeCore implements MsvCore {
     for (final id in messageIds) {
       final before = c.messages.length;
       c.messages.removeWhere((m) => m.id == id);
-      if (c.messages.length != before) _emit(MessageRemoved(conv, id));
+      if (c.messages.length != before) {
+        _emit(MessageRemoved(conv, id));
+        _edits.remove(id);
+        _refreshQuotes(c, id);
+      }
     }
     _emit(const ConversationsChanged());
   }
@@ -1299,6 +1383,30 @@ class FakeCore implements MsvCore {
     _emit(KeyChangedEvent(who));
     _emit(const ContactsChanged());
   }
+
+  /// [conv] was read on another of our devices.
+  void simulateReadElsewhere(ConversationId conv) {
+    final c = _conv(conv);
+    if (c.messages.isEmpty) return;
+    c.readUpTo = c.messages.last.sentAt;
+    c.state = c.state.copyWith(markedUnread: false);
+    _emit(const ConversationsChanged());
+    _emit(NotificationCleared(conv, c.messages.last.id));
+  }
+
+  /// Another device of the account removed this one: the "server" refuses it
+  /// from now on.
+  void simulateDeviceRevoked() {
+    _revoked = true;
+    _connected = false;
+    _ambient?.cancel();
+    _emit(const ConnectionEvent(ConnectionKind.offline));
+    _emit(const DeviceRevoked());
+  }
+
+  /// The server's routing for a group change in [conv] didn't match it.
+  void simulateIntegrityWarning(ConversationId conv) => _emit(IntegrityWarning(
+      conv, 'routing for the commit lists members the commit does not have'));
 
   int _requests = 0;
 

@@ -10,7 +10,9 @@ import 'format.dart';
 import 'prefs.dart';
 import 'services.dart';
 
-enum AppPhase { loading, onboarding, ready }
+/// [revoked]: this device was removed from the account; only wiping its
+/// local data ([AppController.wipeLocalData]) leads on (to onboarding).
+enum AppPhase { loading, onboarding, ready, revoked }
 
 /// An in-app toast (active alerts, key changes).
 class AppToast {
@@ -106,6 +108,15 @@ class AppController extends ChangeNotifier {
   /// Set by a notification "Reply" without inline text: focus the composer.
   ConversationId? focusComposerFor;
 
+  /// Conversations whose group changes arrived with inconsistent server
+  /// routing (Event::IntegrityWarning), with the core's detail. Shown as a
+  /// dismissible banner in the chat.
+  final Map<ConversationId, String> integrityWarnings = {};
+
+  /// The message of the last system notification per conversation.
+  final Map<ConversationId, MessageId> _notified = {};
+  bool _trayInitialized = false;
+
   final Map<ConversationId, ChatController> _chats = {};
   final Map<AccountId, String> _memberNames = {};
   final Map<(ConversationId, AccountId), Timer> _typingTimers = {};
@@ -153,12 +164,20 @@ class AppController extends ChangeNotifier {
     await _reloadConversations();
     phase = AppPhase.ready;
     _notify();
-    await core.connect();
+    try {
+      await core.connect();
+    } on CoreError catch (e) {
+      if (e.kind != CoreErrorKind.deviceRevoked) rethrow;
+      _onRevoked();
+      return;
+    }
     await core.setPresence(presence);
     if (trackIdle) {
+      _idleTimer?.cancel();
       _idleTimer = Timer.periodic(const Duration(seconds: 30), (_) => _checkIdle());
     }
-    if (services.window.isDesktop) {
+    if (services.window.isDesktop && !_trayInitialized) {
+      _trayInitialized = true;
       hasTray = await services.tray.init(TrayCallbacks(
         onShow: () => services.window.showAndFocus(),
         onSetBusy: setBusy,
@@ -187,6 +206,55 @@ class AppController extends ChangeNotifier {
       deviceName: deviceName,
     );
     await _loadAll();
+  }
+
+  void _onRevoked() {
+    if (phase == AppPhase.revoked || phase == AppPhase.onboarding) return;
+    phase = AppPhase.revoked;
+    _idleTimer?.cancel();
+    _idleTimer = null;
+    _notify();
+  }
+
+  /// Deletes this device's local data (after it was revoked) and returns to
+  /// onboarding.
+  Future<void> wipeLocalData() async {
+    await core.wipeLocalData();
+    _idleTimer?.cancel();
+    _idleTimer = null;
+    for (final t in _typingTimers.values) {
+      t.cancel();
+    }
+    _typingTimers.clear();
+    typing.clear();
+    for (final c in _chats.values) {
+      c.dispose();
+    }
+    _chats.clear();
+    for (final conv in {..._notified.keys, ...conversations.map((c) => c.id)}) {
+      unawaited(services.notifier.clear(conv));
+    }
+    _notified.clear();
+    integrityWarnings.clear();
+    _memberNames.clear();
+    account = null;
+    profile = const ProfileView(displayName: '');
+    busy = false;
+    settings = const Settings();
+    contacts = [];
+    buddyGroups = [];
+    conversations = [];
+    tabs.retain(const {});
+    visibleConv = null;
+    focusComposerFor = null;
+    connection = const ConnectionEvent(ConnectionKind.connecting);
+    phase = AppPhase.onboarding;
+    _updateTray();
+    _notify();
+  }
+
+  void dismissIntegrityWarning(ConversationId conv) {
+    if (integrityWarnings.remove(conv) != null) _notify();
   }
 
   /// Called once a device link finishes on this (new) device.
@@ -275,7 +343,8 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> _reloadConversations() async {
-    conversations = await core.conversations();
+    // Archived chats are listed too (in their own section of the list).
+    conversations = await core.conversationsFiltered(includeArchived: true);
     tabs.retain(conversations.map((c) => c.id).toSet());
     _chats.removeWhere((id, c) {
       final gone = conversation(id) == null;
@@ -342,8 +411,9 @@ class AppController extends ChangeNotifier {
         if (!settings.nudges) return;
         if (!busy) _sound(SoundKind.nudge);
         _nudges.add(e);
-      case NotifyEvent(:final conv):
+      case NotifyEvent(:final conv, :final messageId):
         if (visibleConv == conv && windowFocused) return;
+        _notified[conv] = messageId;
         unawaited(services.notifier.showMessage(e));
       case KeyChangedEvent(:final accountId):
         await _reloadContacts();
@@ -354,6 +424,22 @@ class AppController extends ChangeNotifier {
         _notify();
       case LinkProgress():
         _links.add(e);
+      case NotificationCleared(:final conv, :final upTo):
+        // Read on another device. One notification per conversation: keep it
+        // only if it is for a message after [upTo] that is still unread.
+        final shown = _notified[conv];
+        if (shown != null && shown != upTo) {
+          await _reloadConversations();
+          _notify();
+          if ((conversation(conv)?.unread ?? 0) > 0) return;
+        }
+        _notified.remove(conv);
+        unawaited(services.notifier.clear(conv));
+      case DeviceRevoked():
+        _onRevoked();
+      case IntegrityWarning(:final conv, :final detail):
+        integrityWarnings[conv] = detail;
+        _notify();
     }
   }
 
@@ -392,6 +478,7 @@ class AppController extends ChangeNotifier {
   Future<void> _markReadLatest(ConversationId conv, MessageId? hint) async {
     final last = conversation(conv)?.lastMessage?.id ?? hint;
     if (last != null) await core.markRead(conv, last);
+    _notified.remove(conv);
     await services.notifier.clear(conv);
   }
 
@@ -436,6 +523,7 @@ class AppController extends ChangeNotifier {
     visibleConv = conv;
     if (conv != null) {
       tabs.flashing.remove(conv);
+      _notified.remove(conv);
       unawaited(services.notifier.clear(conv));
     }
   }

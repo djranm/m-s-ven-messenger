@@ -14,6 +14,7 @@ import '../../core/core_api.dart';
 import '../devices/safety_number.dart';
 import '../groups/conversation_info.dart';
 import 'composer.dart';
+import 'edit_history.dart';
 import 'emoji_picker.dart';
 import 'message_bubble.dart';
 
@@ -135,6 +136,8 @@ class _ChatViewState extends State<ChatView> {
         chat.startReply(m);
       case 'edit':
         chat.startEdit(m);
+      case 'history':
+        await showEditHistory(context, widget.conv, m);
       case 'copy':
         await Clipboard.setData(ClipboardData(text: m.text ?? ''));
         _snack('Copied');
@@ -364,6 +367,25 @@ class _ChatViewState extends State<ChatView> {
                       context, SafetyNumberScreen(accountId: peer.accountId),
                       name: '/safety'),
                   child: const Text('Verify'),
+                ),
+              ],
+            ),
+          if (appW.integrityWarnings[c.id] case final detail?)
+            MaterialBanner(
+              backgroundColor: t.colorScheme.tertiaryContainer,
+              leading: Icon(Icons.warning_amber_rounded, color: t.colorScheme.onTertiaryContainer),
+              content: Tooltip(
+                message: detail,
+                child: Text(
+                  'The server sent inconsistent group-change information. The change '
+                  'was applied, but messages in this group may not reach everyone.',
+                  style: TextStyle(color: t.colorScheme.onTertiaryContainer),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => app.dismissIntegrityWarning(c.id),
+                  child: const Text('Dismiss'),
                 ),
               ],
             ),

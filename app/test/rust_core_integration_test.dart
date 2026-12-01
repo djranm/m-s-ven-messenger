@@ -177,6 +177,31 @@ void main() {
       expect(me.personalMessage, 'hi');
       await core.setBusy(true);
       expect(await core.busy(), isTrue);
+
+      // M3: "Note to self" is listed; edits keep their history; archived chats
+      // are only in the filtered list.
+      final note = await _waitFor('note to self', () async {
+        try {
+          return await core.noteToSelf();
+        } on CoreError {
+          return null; // this device joins the self group after connecting
+        }
+      });
+      final listed = (await core.conversations()).singleWhere((c) => c.id == note);
+      expect(listed.kind, ConversationKind.self);
+      expect(listed.title, 'Note to self');
+      final n = await core.sendText(note, const SendText(body: 'buy milk'));
+      await core.edit(note, n, 'buy oat milk');
+      final history = await core.editHistory(note, n);
+      expect(history.map((e) => e.body), ['buy milk', 'buy oat milk']);
+      expect(history.first.editedAt, lessThanOrEqualTo(history.last.editedAt));
+      final edited = (await core.messages(note)).singleWhere((m) => m.id == n);
+      expect(edited.edited, isTrue);
+      expect(edited.text, 'buy oat milk');
+      await core.setChatState(dm, const ChatState(archived: true));
+      expect((await core.conversations()).any((c) => c.id == dm), isFalse);
+      expect((await core.conversationsFiltered(includeArchived: true)).any((c) => c.id == dm),
+          isTrue);
     });
   }, skip: skip, timeout: const Timeout(Duration(minutes: 5)));
 
@@ -191,6 +216,8 @@ void main() {
       core.connect(), // not registered
       throwsA(isA<CoreError>()),
     );
+    await core.wipeLocalData(); // fine on an empty core too
+    expect(await core.account(), isNull);
     await core.close();
     await expectLater(
       core.account(),

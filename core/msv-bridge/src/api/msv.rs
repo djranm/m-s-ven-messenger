@@ -1,4 +1,4 @@
-//! The CORE_API v1.1 surface as free functions over the process-wide core.
+//! The CORE_API v1.2 surface as free functions over the process-wide core.
 //!
 //! Every msv-core method is wrapped, including M2/M3 stubs (they fail with
 //! `CoreErrorKind::Unimplemented` + milestone until their milestone lands).
@@ -91,13 +91,21 @@ pub async fn register(
     .map(Into::into)
 }
 
-/// Starts the sync engine (idempotent).
+/// Starts the sync engine (idempotent). Fails with `CoreErrorKind::DeviceRevoked`
+/// on a device the account revoked (offer `wipe_local_data`).
 pub async fn connect() -> Result<(), CoreError> {
     with(|o| async move { o.core.connect().await }).await
 }
 
 pub async fn disconnect() -> Result<(), CoreError> {
     with(|o| async move { o.core.disconnect().await }).await
+}
+
+/// Deletes everything this device stores (keys, messages, MLS state), e.g. after
+/// `DeviceRevoked`. The core stays open, empty and unregistered (`account()` is
+/// `None`), ready for `register` or linking.
+pub async fn wipe_local_data() -> Result<(), CoreError> {
+    with(|o| async move { o.core.wipe_local_data().await }).await
 }
 
 /// The event stream (single subscriber: subscribing again ends the previous stream).
@@ -231,11 +239,28 @@ pub async fn allow_urgent(account_id: Vec<u8>, allow: bool) -> Result<(), CoreEr
 // ---------------------------------------------------------------------------
 // Conversations and messages (M0–M3)
 
-/// DMs and groups (not the self group).
+/// DMs, groups and "Note to self" (kind `SelfGroup`); pinned first, then last
+/// activity. Archived conversations are left out.
 pub async fn conversations() -> Result<Vec<ConversationView>, CoreError> {
     with(|o| async move { o.core.conversations().await })
         .await
         .map(|v| v.into_iter().map(Into::into).collect())
+}
+
+/// `conversations`, with the archived ones if `include_archived`.
+pub async fn conversations_filtered(
+    include_archived: bool,
+) -> Result<Vec<ConversationView>, CoreError> {
+    with(|o| async move { o.core.conversations_filtered(include_archived).await })
+        .await
+        .map(|v| v.into_iter().map(Into::into).collect())
+}
+
+/// The self group ("Note to self"); `NotFound` until this device joined it.
+pub async fn note_to_self() -> Result<Vec<u8>, CoreError> {
+    with(|o| async move { o.core.note_to_self().await })
+        .await
+        .map(|c| c.to_vec())
 }
 
 pub async fn dm_with(account_id: Vec<u8>) -> Result<Vec<u8>, CoreError> {
@@ -272,6 +297,18 @@ pub async fn edit(conv: Vec<u8>, message_id: Vec<u8>, new_body: String) -> Resul
         id(&message_id, "message id")?,
     );
     with(|o| async move { o.core.edit(c, m, new_body).await }).await
+}
+
+/// The versions of a text message: the original, then every edit (the last one is
+/// the current body). Empty for deleted and system messages.
+pub async fn edit_history(conv: Vec<u8>, message_id: Vec<u8>) -> Result<Vec<EditView>, CoreError> {
+    let (c, m) = (
+        id(&conv, "conversation id")?,
+        id(&message_id, "message id")?,
+    );
+    with(|o| async move { o.core.edit_history(c, m).await })
+        .await
+        .map(|v| v.into_iter().map(Into::into).collect())
 }
 
 pub async fn delete_for_everyone(conv: Vec<u8>, message_id: Vec<u8>) -> Result<(), CoreError> {

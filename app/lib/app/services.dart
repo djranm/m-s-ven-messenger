@@ -62,8 +62,11 @@ class SilentNotifier implements Notifier {
   Future<void> showAlert(String title, String body, {ConversationId? conv}) async =>
       shown.add('$title: $body');
 
+  /// Conversations whose notifications were withdrawn, in order.
+  final List<ConversationId> cleared = [];
+
   @override
-  Future<void> clear(ConversationId conv) async {}
+  Future<void> clear(ConversationId conv) async => cleared.add(conv);
 }
 
 enum TrayStatus { active, idle, busy, offline }

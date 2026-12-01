@@ -256,7 +256,7 @@ Shapes referenced above:
 
 ```rust
 Mention { account_id, start: u32, length: u32 }    // UTF-8 byte offsets into the body
-QuotedView { message_id, sender, snippet: String, deleted: bool }
+QuotedView { message_id, sender, snippet: String, deleted: bool, unavailable: bool }
 ReactionView { emoji: String, by: Vec<AccountId> }
 MemberView { account_id, role: Admin|Member, devices: Vec<DeviceKind>, display_name: Option<String> }
 DeviceView { device_id, kind, name: String, current: bool, linked_at: i64, last_active_at: Option<i64> }

@@ -1,4 +1,4 @@
-//! Mirror types of the CORE_API v1.1 views, inputs, events and errors, shaped for
+//! Mirror types of the CORE_API v1.2 views, inputs, events and errors, shaped for
 //! the bridge codegen (frb): plain structs and field-less enums only, so the generated
 //! Dart needs no freezed/build_runner. Enums with data in msv-core (`MessageBody`,
 //! `SystemEvent`, `Event`, `ErrorKind`) become a `kind` enum plus optional fields.
@@ -239,7 +239,20 @@ pub struct QuotedView {
     pub message_id: Vec<u8>,
     pub sender: Vec<u8>,
     pub snippet: String,
+    /// The quoted message was deleted for everyone (`snippet` is empty).
     pub deleted: bool,
+    /// We don't have the quoted message (never received, deleted for me, expired);
+    /// `sender` is all zero and `snippet` is "Message unavailable".
+    pub unavailable: bool,
+}
+
+/// One version of an edited message (`edit_history`, original first).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditView {
+    pub body: String,
+    pub markdown: bool,
+    /// When this version was sent (sender clock, unix ms).
+    pub edited_at: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -358,6 +371,9 @@ pub enum CoreEventKind {
     Notify,
     KeyChanged,
     LinkProgress,
+    NotificationCleared,
+    DeviceRevoked,
+    IntegrityWarning,
 }
 
 /// One `Event` of CORE_API; which fields are set depends on `kind`:
@@ -367,6 +383,8 @@ pub enum CoreEventKind {
 /// - `Typing`: `conv`, `account_id`, `flag` (typing); `Nudge`: `conv`, `account_id`
 /// - `Notify`: `conv`, `message_id`, `title`, `body`, `flag` (urgent)
 /// - `KeyChanged`: `account_id`; `LinkProgress`: `stage`, `flag` (done), `error`
+/// - `NotificationCleared`: `conv`, `message_id` (up to, inclusive); `DeviceRevoked`: none
+/// - `IntegrityWarning`: `conv`, `detail`
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CoreEvent {
     pub kind: CoreEventKind,
@@ -382,5 +400,6 @@ pub struct CoreEvent {
     pub body: Option<String>,
     pub stage: Option<String>,
     pub error: Option<String>,
+    pub detail: Option<String>,
     pub flag: bool,
 }

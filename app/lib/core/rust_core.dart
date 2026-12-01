@@ -1,6 +1,6 @@
 // MsvCore over the Rust core (core/msv-bridge via flutter_rust_bridge).
 //
-// The generated bindings (lib/src/rust, imported as `rs`) mirror CORE_API v1.1
+// The generated bindings (lib/src/rust, imported as `rs`) mirror CORE_API v1.2
 // with frb-friendly shapes: IDs are bytes, enums with data are a `kind` plus
 // optional fields. This file converts them to and from the app's view models.
 import 'dart:async';
@@ -98,6 +98,9 @@ class RustCore implements MsvCore {
 
   @override
   Future<void> disconnect() => _guard(rs.disconnect);
+
+  @override
+  Future<void> wipeLocalData() => _guard(rs.wipeLocalData);
 
   /// Single subscriber (the app). The Rust stream is subscribed on the first
   /// call; later calls return the same stream.
@@ -255,6 +258,22 @@ class RustCore implements MsvCore {
   @override
   Future<List<ConversationView>> conversations() async =>
       (await _guard(rs.conversations)).map(_conversation).toList();
+
+  @override
+  Future<List<ConversationView>> conversationsFiltered({bool includeArchived = false}) async =>
+      (await _guard(() => rs.conversationsFiltered(includeArchived: includeArchived)))
+          .map(_conversation)
+          .toList();
+
+  @override
+  Future<ConversationId> noteToSelf() async => Uuid(await _guard(rs.noteToSelf));
+
+  @override
+  Future<List<EditView>> editHistory(ConversationId conv, MessageId messageId) async => [
+        for (final e in await _guard(
+            () => rs.editHistory(conv: conv.bytes, messageId: messageId.bytes)))
+          EditView(body: e.body, markdown: e.markdown, editedAt: e.editedAt),
+      ];
 
   @override
   Future<ConversationId> dmWith(AccountId accountId) async =>
@@ -649,6 +668,7 @@ MessageView _message(rs.MessageView m) {
             sender: Uuid(m.replyTo!.sender),
             snippet: m.replyTo!.snippet,
             deleted: m.replyTo!.deleted,
+            unavailable: m.replyTo!.unavailable,
           ),
     reactions: [
       for (final r in m.reactions)
@@ -731,6 +751,11 @@ CoreEvent? _event(rs.CoreEvent e) {
     rs.CoreEventKind.keyChanged when account != null => KeyChangedEvent(account),
     rs.CoreEventKind.linkProgress =>
       LinkProgress(stage: e.stage ?? '', done: e.flag, error: e.error),
+    rs.CoreEventKind.notificationCleared when conv != null && messageId != null =>
+      NotificationCleared(conv, messageId),
+    rs.CoreEventKind.deviceRevoked => const DeviceRevoked(),
+    rs.CoreEventKind.integrityWarning when conv != null =>
+      IntegrityWarning(conv, e.detail ?? ''),
     _ => null,
   };
 }

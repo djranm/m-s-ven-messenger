@@ -140,6 +140,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DeviceView dco_decode_device_view(dynamic raw);
 
   @protected
+  EditView dco_decode_edit_view(dynamic raw);
+
+  @protected
   int dco_decode_i_32(dynamic raw);
 
   @protected
@@ -165,6 +168,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<DeviceView> dco_decode_list_device_view(dynamic raw);
+
+  @protected
+  List<EditView> dco_decode_list_edit_view(dynamic raw);
 
   @protected
   List<Uint8List> dco_decode_list_list_prim_u_8_strict(dynamic raw);
@@ -434,6 +440,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DeviceView sse_decode_device_view(SseDeserializer deserializer);
 
   @protected
+  EditView sse_decode_edit_view(SseDeserializer deserializer);
+
+  @protected
   int sse_decode_i_32(SseDeserializer deserializer);
 
   @protected
@@ -461,6 +470,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<DeviceView> sse_decode_list_device_view(SseDeserializer deserializer);
+
+  @protected
+  List<EditView> sse_decode_list_edit_view(SseDeserializer deserializer);
 
   @protected
   List<Uint8List> sse_decode_list_list_prim_u_8_strict(
@@ -800,6 +812,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_device_view(DeviceView self, SseSerializer serializer);
 
   @protected
+  void sse_encode_edit_view(EditView self, SseSerializer serializer);
+
+  @protected
   void sse_encode_i_32(int self, SseSerializer serializer);
 
   @protected
@@ -840,6 +855,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     List<DeviceView> self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_list_edit_view(List<EditView> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_list_prim_u_8_strict(

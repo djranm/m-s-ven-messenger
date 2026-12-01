@@ -380,12 +380,33 @@ class QuotedView {
     required this.sender,
     required this.snippet,
     this.deleted = false,
+    this.unavailable = false,
   });
 
   final MessageId messageId;
+
+  /// All zero if [unavailable].
   final AccountId sender;
   final String snippet;
+
+  /// The quoted message was deleted for everyone ([snippet] is empty).
   final bool deleted;
+
+  /// We don't have the quoted message (never received, deleted for me,
+  /// expired).
+  final bool unavailable;
+}
+
+/// One version of an edited message (see [MsvCore.editHistory]).
+@immutable
+class EditView {
+  const EditView({required this.body, required this.editedAt, this.markdown = false});
+
+  final String body;
+  final bool markdown;
+
+  /// When this version was sent (sender clock, unix ms).
+  final int editedAt;
 }
 
 @immutable
@@ -522,6 +543,7 @@ class MessageView {
     bool? deleted,
     List<ReactionView>? reactions,
     int? receivedAt,
+    QuotedView? replyTo,
   }) =>
       MessageView(
         id: id,
@@ -533,7 +555,7 @@ class MessageView {
         status: status ?? this.status,
         edited: edited ?? this.edited,
         deleted: deleted ?? this.deleted,
-        replyTo: replyTo,
+        replyTo: replyTo ?? this.replyTo,
         reactions: reactions ?? this.reactions,
         mentions: mentions,
         urgent: urgent,
@@ -741,6 +763,28 @@ class LinkProgress extends CoreEvent {
   final String? error;
 }
 
+/// v1.2: the conversation was read up to [upTo] on another of our devices;
+/// withdraw its notifications.
+class NotificationCleared extends CoreEvent {
+  const NotificationCleared(this.conv, this.upTo);
+  final ConversationId conv;
+  final MessageId upTo;
+}
+
+/// v1.2: the server refused this device as revoked. The engine stopped; the
+/// only way on is [MsvCore.wipeLocalData].
+class DeviceRevoked extends CoreEvent {
+  const DeviceRevoked();
+}
+
+/// v1.2: a group change's server routing didn't match the change itself. It
+/// was applied (it is authenticated); show a warning in the chat.
+class IntegrityWarning extends CoreEvent {
+  const IntegrityWarning(this.conv, this.detail);
+  final ConversationId conv;
+  final String detail;
+}
+
 // ---------------------------------------------------------------------------
 // The core
 // ---------------------------------------------------------------------------
@@ -758,8 +802,13 @@ abstract class MsvCore {
     required DeviceKind deviceKind,
     required String deviceName,
   });
+  /// Fails with [CoreErrorKind.deviceRevoked] on a device the account revoked.
   Future<void> connect();
   Future<void> disconnect();
+
+  /// v1.2: deletes everything this device stores; afterwards [account] is
+  /// null (back to onboarding).
+  Future<void> wipeLocalData();
 
   /// Single subscriber (the app).
   Stream<CoreEvent> events();
@@ -795,7 +844,19 @@ abstract class MsvCore {
   Future<bool> busy();
 
   // Conversations and messages (M0–M3)
+  /// DMs, groups and "Note to self"; pinned first; archived ones left out.
   Future<List<ConversationView>> conversations();
+
+  /// [conversations], optionally with the archived ones.
+  Future<List<ConversationView>> conversationsFiltered({bool includeArchived = false});
+
+  /// The self group ("Note to self"); [CoreErrorKind.notFound] until this
+  /// device joined it.
+  Future<ConversationId> noteToSelf();
+
+  /// The versions of a text message: the original first, the current body
+  /// last. Empty for deleted and system messages.
+  Future<List<EditView>> editHistory(ConversationId conv, MessageId messageId);
   Future<ConversationId> dmWith(AccountId accountId);
   Future<List<MessageView>> messages(ConversationId conv,
       {MessageId? before, int limit = 50});

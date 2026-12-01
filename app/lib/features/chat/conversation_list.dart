@@ -25,9 +25,13 @@ class _ConversationListState extends State<ConversationList> {
     final tabs = context.watch<ChatTabs>();
     final all = app.conversations;
     final archivedCount = all.where((c) => c.state.archived).length;
+    // Pinned chats first, then "Note to self", then by last activity.
+    int rank(ConversationView c) =>
+        c.state.pinned ? 0 : (c.kind == ConversationKind.self ? 1 : 2);
     final list = all.where((c) => c.state.archived == _archived).toList()
       ..sort((a, b) {
-        if (a.state.pinned != b.state.pinned) return a.state.pinned ? -1 : 1;
+        final r = rank(a).compareTo(rank(b));
+        if (r != 0) return r;
         return (b.lastMessage?.sentAt ?? 0).compareTo(a.lastMessage?.sentAt ?? 0);
       });
     final wide = DesktopScope.of(context);
@@ -47,9 +51,9 @@ class _ConversationListState extends State<ConversationList> {
             onTap: () => setState(() => _archived = true),
           ),
         if (list.isEmpty)
-          const Padding(
-            padding: EdgeInsets.all(24),
-            child: Center(child: Text('No conversations yet')),
+          Padding(
+            padding: const EdgeInsets.all(24),
+            child: Center(child: Text(_archived ? 'No archived chats' : 'No conversations yet')),
           ),
         for (final c in list)
           ConversationTile(

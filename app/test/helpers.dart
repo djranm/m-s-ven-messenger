@@ -16,13 +16,14 @@ class TestApp {
 }
 
 /// Pumps the whole app against a FakeCore with no timers.
-/// [wide] switches to the desktop (sidebar + tabs) layout.
+/// [wide] switches to the desktop (sidebar + tabs) layout; [revoked] starts
+/// on a device the account removed (connect fails).
 Future<TestApp> pumpApp(WidgetTester tester,
-    {bool wide = false, bool registered = true}) async {
+    {bool wide = false, bool registered = true, bool revoked = false}) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = wide ? const Size(1400, 1600) : const Size(480, 1800);
   addTearDown(tester.view.reset);
-  final core = FakeCore(simulate: false, registered: registered, seed: 1);
+  final core = FakeCore(simulate: false, registered: registered, seed: 1, revoked: revoked);
   final services = AppServices.silent();
   await tester.pumpWidget(MsvApp(
     core: core,

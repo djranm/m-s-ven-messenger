@@ -30,6 +30,9 @@ Future<void> showDebugMenu(BuildContext context) async {
         core.simulateContactRequest('morgan${DateTime.now().second}@example.org', 'Morgan'),
     "Priya's safety number changes": () => core.simulateKeyChange(core.priya),
     'Finish pending device link': () => core.simulateLinkComplete(newDevice: false),
+    'Sam\'s chat read on another device': () => core.simulateReadElsewhere(core.samDm),
+    'Book club: inconsistent group change': () => core.simulateIntegrityWarning(core.bookClub),
+    'This device gets removed': core.simulateDeviceRevoked,
     'Go offline': () => core.disconnect(),
     'Reconnect': () => core.connect(),
   };

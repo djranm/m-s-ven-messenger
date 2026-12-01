@@ -45,10 +45,16 @@ Future<AccountSummary> register({
   deviceName: deviceName,
 );
 
-/// Starts the sync engine (idempotent).
+/// Starts the sync engine (idempotent). Fails with `CoreErrorKind::DeviceRevoked`
+/// on a device the account revoked (offer `wipe_local_data`).
 Future<void> connect() => RustLib.instance.api.crateApiMsvConnect();
 
 Future<void> disconnect() => RustLib.instance.api.crateApiMsvDisconnect();
+
+/// Deletes everything this device stores (keys, messages, MLS state), e.g. after
+/// `DeviceRevoked`. The core stays open, empty and unregistered (`account()` is
+/// `None`), ready for `register` or linking.
+Future<void> wipeLocalData() => RustLib.instance.api.crateApiMsvWipeLocalData();
 
 /// The event stream (single subscriber: subscribing again ends the previous stream).
 Stream<CoreEvent> events() => RustLib.instance.api.crateApiMsvEvents();
@@ -135,9 +141,20 @@ Future<void> allowUrgent({required List<int> accountId, required bool allow}) =>
       allow: allow,
     );
 
-/// DMs and groups (not the self group).
+/// DMs, groups and "Note to self" (kind `SelfGroup`); pinned first, then last
+/// activity. Archived conversations are left out.
 Future<List<ConversationView>> conversations() =>
     RustLib.instance.api.crateApiMsvConversations();
+
+/// `conversations`, with the archived ones if `include_archived`.
+Future<List<ConversationView>> conversationsFiltered({
+  required bool includeArchived,
+}) => RustLib.instance.api.crateApiMsvConversationsFiltered(
+  includeArchived: includeArchived,
+);
+
+/// The self group ("Note to self"); `NotFound` until this device joined it.
+Future<Uint8List> noteToSelf() => RustLib.instance.api.crateApiMsvNoteToSelf();
 
 Future<Uint8List> dmWith({required List<int> accountId}) =>
     RustLib.instance.api.crateApiMsvDmWith(accountId: accountId);
@@ -164,6 +181,16 @@ Future<void> edit({
   conv: conv,
   messageId: messageId,
   newBody: newBody,
+);
+
+/// The versions of a text message: the original, then every edit (the last one is
+/// the current body). Empty for deleted and system messages.
+Future<List<EditView>> editHistory({
+  required List<int> conv,
+  required List<int> messageId,
+}) => RustLib.instance.api.crateApiMsvEditHistory(
+  conv: conv,
+  messageId: messageId,
 );
 
 Future<void> deleteForEveryone({

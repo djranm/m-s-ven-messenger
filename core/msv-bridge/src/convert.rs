@@ -435,7 +435,18 @@ impl From<mc::QuotedView> for QuotedView {
             message_id: bytes(q.id),
             sender: bytes(q.sender),
             snippet: q.preview,
-            deleted: false,
+            deleted: q.deleted,
+            unavailable: q.unavailable,
+        }
+    }
+}
+
+impl From<mc::EditView> for EditView {
+    fn from(e: mc::EditView) -> Self {
+        Self {
+            body: e.body,
+            markdown: e.markdown,
+            edited_at: e.edited_at,
         }
     }
 }
@@ -590,6 +601,7 @@ fn event(kind: CoreEventKind) -> CoreEvent {
         body: None,
         stage: None,
         error: None,
+        detail: None,
         flag: false,
     }
 }
@@ -682,6 +694,17 @@ pub(crate) fn core_event(e: mc::Event) -> Option<CoreEvent> {
             flag: done,
             error,
             ..event(K::LinkProgress)
+        },
+        E::NotificationCleared { conv, up_to } => CoreEvent {
+            conv: Some(bytes(conv)),
+            message_id: Some(bytes(up_to)),
+            ..event(K::NotificationCleared)
+        },
+        E::DeviceRevoked => event(K::DeviceRevoked),
+        E::IntegrityWarning { conv, detail } => CoreEvent {
+            conv: Some(bytes(conv)),
+            detail: Some(detail),
+            ..event(K::IntegrityWarning)
         },
         #[allow(unreachable_patterns)]
         _ => return None,

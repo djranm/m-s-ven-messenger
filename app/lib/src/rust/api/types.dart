@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 class AccountSummary {
   final Uint8List accountId;
@@ -360,6 +360,8 @@ enum CoreErrorKind {
 /// - `Typing`: `conv`, `account_id`, `flag` (typing); `Nudge`: `conv`, `account_id`
 /// - `Notify`: `conv`, `message_id`, `title`, `body`, `flag` (urgent)
 /// - `KeyChanged`: `account_id`; `LinkProgress`: `stage`, `flag` (done), `error`
+/// - `NotificationCleared`: `conv`, `message_id` (up to, inclusive); `DeviceRevoked`: none
+/// - `IntegrityWarning`: `conv`, `detail`
 class CoreEvent {
   final CoreEventKind kind;
   final ConnectionState? connection;
@@ -374,6 +376,7 @@ class CoreEvent {
   final String? body;
   final String? stage;
   final String? error;
+  final String? detail;
   final bool flag;
 
   const CoreEvent({
@@ -390,6 +393,7 @@ class CoreEvent {
     this.body,
     this.stage,
     this.error,
+    this.detail,
     required this.flag,
   });
 
@@ -408,6 +412,7 @@ class CoreEvent {
       body.hashCode ^
       stage.hashCode ^
       error.hashCode ^
+      detail.hashCode ^
       flag.hashCode;
 
   @override
@@ -428,6 +433,7 @@ class CoreEvent {
           body == other.body &&
           stage == other.stage &&
           error == other.error &&
+          detail == other.detail &&
           flag == other.flag;
 }
 
@@ -445,6 +451,9 @@ enum CoreEventKind {
   notify,
   keyChanged,
   linkProgress,
+  notificationCleared,
+  deviceRevoked,
+  integrityWarning,
 }
 
 enum DeviceKind { desktop, phone, bot }
@@ -486,6 +495,33 @@ class DeviceView {
           current == other.current &&
           linkedAt == other.linkedAt &&
           lastActiveAt == other.lastActiveAt;
+}
+
+/// One version of an edited message (`edit_history`, original first).
+class EditView {
+  final String body;
+  final bool markdown;
+
+  /// When this version was sent (sender clock, unix ms).
+  final PlatformInt64 editedAt;
+
+  const EditView({
+    required this.body,
+    required this.markdown,
+    required this.editedAt,
+  });
+
+  @override
+  int get hashCode => body.hashCode ^ markdown.hashCode ^ editedAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is EditView &&
+          runtimeType == other.runtimeType &&
+          body == other.body &&
+          markdown == other.markdown &&
+          editedAt == other.editedAt;
 }
 
 class InviteLink {
@@ -791,13 +827,20 @@ class QuotedView {
   final Uint8List messageId;
   final Uint8List sender;
   final String snippet;
+
+  /// The quoted message was deleted for everyone (`snippet` is empty).
   final bool deleted;
+
+  /// We don't have the quoted message (never received, deleted for me, expired);
+  /// `sender` is all zero and `snippet` is "Message unavailable".
+  final bool unavailable;
 
   const QuotedView({
     required this.messageId,
     required this.sender,
     required this.snippet,
     required this.deleted,
+    required this.unavailable,
   });
 
   @override
@@ -805,7 +848,8 @@ class QuotedView {
       messageId.hashCode ^
       sender.hashCode ^
       snippet.hashCode ^
-      deleted.hashCode;
+      deleted.hashCode ^
+      unavailable.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -815,7 +859,8 @@ class QuotedView {
           messageId == other.messageId &&
           sender == other.sender &&
           snippet == other.snippet &&
-          deleted == other.deleted;
+          deleted == other.deleted &&
+          unavailable == other.unavailable;
 }
 
 class ReactionView {
