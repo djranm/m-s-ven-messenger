@@ -99,3 +99,47 @@ jobs:
           format: false
           breaking: true
           breaking_against: "${{ github.event.repository.clone_url }}#branch=main,subdir=proto"
+
+  app-platforms:
+    name: App build (${{ matrix.build }})
+    needs: app
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, build: linux, targets: "" }
+          - { os: ubuntu-latest, build: apk, targets: "aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android" }
+          - { os: windows-latest, build: windows, targets: "" }
+          - { os: macos-latest, build: macos, targets: "aarch64-apple-darwin,x86_64-apple-darwin" }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.targets }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+          key: ${{ matrix.build }}
+      - uses: arduino/setup-protoc@v3
+        with:
+          version: "35.1"
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq clang cmake ninja-build pkg-config libgtk-3-dev libx11-dev libxi-dev libsecret-1-dev
+      - uses: actions/setup-java@v4
+        if: matrix.build == 'apk'
+        with:
+          distribution: temurin
+          java-version: "17"
+      - run: flutter pub get
+      - run: flutter build ${{ matrix.build }} --debug
