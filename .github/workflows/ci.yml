@@ -142,8 +142,9 @@ jobs:
           distribution: temurin
           java-version: "17"
       - run: flutter pub get
-      - run: flutter build ${{ matrix.build }} --debug
-        env:
+      - name: flutter build ${{ matrix.build }}
+        run: |
           # The vendored OpenSSL (SQLCipher) needs a full Perl on Windows; Git's
-          # bundled perl can't configure it.
-          OPENSSL_SRC_PERL: ${{ runner.os == 'Windows' && 'C:/Strawberry/perl/bin/perl.exe' || '' }}
+          # bundled perl can't configure it. (Must stay unset elsewhere.)
+          if [ "$RUNNER_OS" = Windows ]; then export OPENSSL_SRC_PERL=C:/Strawberry/perl/bin/perl.exe; fi
+          flutter build ${{ matrix.build }} --debug

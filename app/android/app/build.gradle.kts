@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "org.msven.msv"
-    compileSdk = flutter.compileSdkVersion
+    compileSdk = 37 // flutter_local_notifications and androidx.core require 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
