@@ -26,8 +26,12 @@ else
   profile_flag="--release"; profile_dir=release
 fi
 
-# Xcode's environment targets the app; cargo's build scripts run on the host.
-unset SDKROOT LIBRARY_PATH
+# Xcode's environment targets the app; cargo's build scripts (and the C code they
+# compile: SQLCipher, OpenSSL, aws-lc) need the macOS SDK explicitly, or clang
+# can't find system headers such as <sys/types.h>.
+unset LIBRARY_PATH
+SDKROOT=$(xcrun --sdk macosx --show-sdk-path)
+export SDKROOT
 export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-10.15}
 
 libs=""

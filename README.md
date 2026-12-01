@@ -12,9 +12,11 @@ modern core:
   Devices are linked by QR code; encrypted backups use a user-held recovery key.
 - **No Google dependency.** UnifiedPush is built in.
 
-> **Status: early development (M0).** The server core is implemented and tested.
-> The Rust client core and the Flutter app haven't been started. Nothing here is
-> usable by end users yet, and the protocol is unreviewed.
+> **Status: M0–M3 implemented** (secure core, buddy list, devices & groups, messaging
+> essentials) across server, Rust core and Flutter app, with end-to-end tests. The
+> desktop app is verified on Linux; Android, Windows and macOS builds run in CI.
+> Not yet usable day to day: Android push, attachments and backups arrive in M4, and
+> the protocol (including the draft PQ MLS ciphersuite) is unreviewed.
 
 ## Repository layout
 
@@ -25,8 +27,9 @@ modern core:
 | [`instant_messaging_feature_catalog.xlsx`](instant_messaging_feature_catalog.xlsx) | 278 catalogued features with scope decisions, priority group and implementation sequence |
 | [`proto/`](proto/) | Protocol schemas: `wire/v1` (client↔server) and `content/v1` (inside E2EE) |
 | [`server/`](server/) | `msvd`, the Go server |
-| `core/` *(planned)* | `msv-core`, the Rust client core (OpenMLS, storage, sync), also used by `msv-botd` |
-| `app/` *(planned)* | Flutter app for Android and desktop |
+| [`docs/CORE_API.md`](docs/CORE_API.md) | Contract between the Rust core and the app |
+| [`core/`](core/) | `msv-core` (Rust client core: PQ MLS, storage, sync) and `msv-bridge` (flutter_rust_bridge wrapper) |
+| [`app/`](app/) | Flutter app for Android, Linux, Windows and macOS |
 
 ## Roadmap
 
@@ -68,6 +71,24 @@ Run it with a JSON config (see [`server/msvd.example.json`](server/msvd.example.
 Registration is invite-only. Clients connect to `wss://<host>/v1/stream`. Running
 behind a TLS-terminating reverse proxy (`"behind_proxy": true`) works, but it disables
 channel binding (see ARCHITECTURE §8.1). Prefer the built-in ACME.
+
+## Client core and app
+
+Requires Rust (stable), protoc, and Flutter (stable) for the app.
+
+```sh
+cd server && go build -o /tmp/msvd ./cmd/msvd          # the core's end-to-end tests run a real msvd
+cd core && MSVD_BIN=/tmp/msvd cargo test -p msv-core    # unit + e2e (MSV_TEST_TIMEOUT_SCALE=3 on slow machines)
+cd app && flutter test                                  # widget tests on an in-memory FakeCore
+cd app && flutter run -d linux                          # real core; add --demo for the FakeCore
+```
+
+The app builds the Rust library itself (CMake on Linux/Windows, CocoaPods on macOS,
+Gradle on Android). On Windows, install Strawberry Perl and set
+`OPENSSL_SRC_PERL` to its `perl.exe` (the vendored OpenSSL used by SQLCipher needs
+it); Android needs `rustup target add aarch64-linux-android armv7-linux-androideabi
+x86_64-linux-android`. Regenerate the bridge bindings with `flutter_rust_bridge_codegen
+generate` (config in `app/flutter_rust_bridge.yaml`) after changing the core's API.
 
 ### Regenerating protocol code
 

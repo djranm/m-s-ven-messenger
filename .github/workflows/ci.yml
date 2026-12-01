@@ -143,3 +143,7 @@ jobs:
           java-version: "17"
       - run: flutter pub get
       - run: flutter build ${{ matrix.build }} --debug
+        env:
+          # The vendored OpenSSL (SQLCipher) needs a full Perl on Windows; Git's
+          # bundled perl can't configure it.
+          OPENSSL_SRC_PERL: ${{ runner.os == 'Windows' && 'C:/Strawberry/perl/bin/perl.exe' || '' }}
