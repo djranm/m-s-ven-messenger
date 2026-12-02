@@ -50,6 +50,7 @@ abstract class CargoNdkBuild extends DefaultTask {
     @Input abstract Property<String> getManifest()
     @Input abstract Property<String> getTargetDir()
     @Input abstract Property<String> getNdkDir()
+    @Input abstract Property<String> getAndroidLld()
     @Input abstract Property<Integer> getApi()
     @Input abstract Property<Boolean> getRelease()
     // [abi, rust target, clang prefix]
@@ -79,6 +80,7 @@ abstract class CargoNdkBuild extends DefaultTask {
             def args = [cargo.get(), 'rustc', '--manifest-path', manifest.get(), '--lib',
                         '--crate-type', 'cdylib', '--target', target, '--target-dir', targetDir.get()]
             if (release.get()) args << '--release'
+            if (androidLld.get()) args.addAll(['--', '-C', "link-arg=--ld-path=${androidLld.get()}"])
             execOps.exec {
                 commandLine args
                 environment "CARGO_TARGET_${t.toUpperCase()}_LINKER", cc
@@ -108,6 +110,7 @@ androidComponents {
             it.manifest.set(manifest.path)
             it.targetDir.set(cargoTargetDir.path)
             it.ndkDir.set(android.ndkDirectory.path)
+            it.androidLld.set(new File('/etc/chimera-release').isFile() ? '/usr/bin/ld.lld' : '')
             it.api.set(24)
             it.release.set(variant.buildType != 'debug')
             it.abis.set(requested.collect { abis[it] })

@@ -6,7 +6,8 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
-val releaseKeys = rootProject.file("key.properties")
+val releaseKeys = rootProject.file("key.properties").takeIf { it.exists() }
+    ?: File(System.getProperty("user.home"), ".local/share/msv-signing/key.properties")
 
 androidComponents.beforeVariants(androidComponents.selector().withBuildType("release")) {
     it.enable = releaseKeys.isFile
@@ -45,7 +46,7 @@ android {
             ?: throw GradleException("Missing $name in android/key.properties")
 
         val releaseSigning = signingConfigs.create("release") {
-            val store = rootProject.file(required("storeFile")).canonicalFile
+            val store = releaseKeys.parentFile.resolve(required("storeFile")).canonicalFile
             val alias = required("keyAlias")
             require(store.isFile) { "Release storeFile does not exist" }
             require(store.name != "debug.keystore" && !alias.equals("androiddebugkey", ignoreCase = true)) {

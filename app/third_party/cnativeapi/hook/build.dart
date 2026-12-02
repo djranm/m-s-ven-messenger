@@ -94,6 +94,12 @@ void main(List<String> args) async {
         }
         flags.add('-pthread');
       case OS.android:
+        const hostLld = '/usr/bin/ld.lld';
+        if (Platform.isLinux &&
+            File('/etc/chimera-release').existsSync() &&
+            File(hostLld).existsSync()) {
+          flags.add('--ld-path=$hostLld');
+        }
         flags.addAll(_sizeAndVisibilityFlags);
         flags.addAll(_elfLinkerStripFlags);
         libraries.addAll(['log', 'android']);

@@ -2,9 +2,14 @@
   "listen": ":443",
   "data_dir": "./data",
   "tls": {
+    "cert_file": "",
+    "key_file": "",
     "acme_domains": ["chat.example.org"],
     "acme_email": "admin@example.org"
   },
+  "behind_proxy": false,
+  "source_url": "",
   "queue_ttl_days": 30,
+  "debug": false,
   "metrics_listen": "127.0.0.1:9090"
 }

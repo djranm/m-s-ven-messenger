@@ -58,12 +58,13 @@ are for testing; they are not the MVP.
 ## Local release builds
 
 Run from the repository root. Both targets require Flutter with Dart 3.14,
-Rust 1.94 or newer, protoc, a C/C++ toolchain and Perl. Set
-`FLUTTER=/path/to/flutter` if Flutter is not on `PATH`.
+Rust 1.94 or newer, protoc, a C/C++ toolchain and Perl. Make looks for `flutter`
+on `PATH`, then at `~/development/flutter/bin/flutter`. For another SDK location,
+pass `FLUTTER=/path/to/flutter` to `make`.
 
 | Command | Output |
 |---|---|
-| `make linux` | `dist/linux/msvd` and `dist/linux/client/`. Run `dist/linux/client/msv`; distribute the whole client directory, including its libraries and assets. |
+| `make linux` | `dist/linux/msvd`, `dist/linux/msvd.example.json`, and `dist/linux/client/`. Copy the example to `msvd.json` before editing it. Run `dist/linux/client/msv`; distribute the whole client directory, including its libraries and assets. |
 | `make android` | `dist/android/msv-release.apk`, a signed APK for arm64-v8a, armeabi-v7a and x86_64. |
 
 Linux builds for the host architecture and needs Go 1.27, clang, CMake, Ninja,
@@ -72,12 +73,27 @@ build compiles the Rust client core into `libmsv_bridge.so`; the core is not a
 separate service.
 
 For Android, install JDK 17, Android SDK platform 37, Flutter's matching NDK,
-`unzip`, and the three Rust Android targets listed below. Provide a dedicated
-release keystore and an untracked `app/android/key.properties` containing
-`storeFile`, `storePassword`, `keyAlias` and `keyPassword` (one `name=value`
-per line). A relative `storeFile` is resolved from `app/android/`. Keep both
-files private and back up the key: future APK updates need the same signing
-identity. Debug builds do not need these credentials.
+`unzip`, and the three Rust Android targets listed below. On first use, `make
+android` uses `openssl` and the JDK's `keytool` to generate a password and a PKCS12
+release key in `~/.local/share/msv-signing/`. Later builds and other checkouts
+reuse that key. **Back up both `msv-release.p12` and `key.properties` securely.**
+Restore them before building on another machine: a new key cannot sign updates
+for existing installations.
+
+On musl Linux, `make android` disables Gradle's native services for this build:
+its Linux file-watcher library requires glibc. On Chimera, install LLVM LLD at
+`/usr/bin/ld.lld`: the native asset and Rust bridge builds use it instead of the
+NDK's glibc linker. NDK clang, Android headers, libraries and API levels stay
+unchanged. Rust build scripts and procedural macros use Chimera's host libunwind,
+not an Android library. Use Rust from rustup with the Android targets, not host-only system
+Cargo. If your rustup shims are outside `PATH`, add them before building.
+
+If you already have a release identity, configure it **before** running `make
+android`: an untracked `app/android/key.properties` takes precedence. Set
+`storeFile`, `storePassword`, `keyAlias` and `keyPassword`, one per line. Relative
+keystore paths resolve from the properties file's directory. An incomplete
+signing setup is an error; Make does not replace an existing key. Debug builds
+do not need signing setup.
 
 ## Server
 
