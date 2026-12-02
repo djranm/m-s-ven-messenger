@@ -19,7 +19,7 @@ version = '0.1.0'
 android {
     namespace = 'org.msven.msv_bridge'
     compileSdk = flutter.compileSdkVersion
-    ndkVersion = flutter.ndkVersion
+    ndkVersion = providers.gradleProperty('msv.ndkVersion').get()
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

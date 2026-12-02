@@ -57,22 +57,27 @@ are for testing; they are not the MVP.
 
 ## Local release builds
 
-Run from the repository root. Both targets require Flutter with Dart 3.14,
+Run from the repository root. The two client targets require Flutter with Dart 3.14,
 Rust 1.94 or newer, protoc, a C/C++ toolchain and Perl. Make looks for `flutter`
 on `PATH`, then at `~/development/flutter/bin/flutter`. For another SDK location,
 pass `FLUTTER=/path/to/flutter` to `make`.
 
 | Command | Output |
 |---|---|
-| `make linux` | `dist/linux/msvd`, `dist/linux/msvd.example.json`, and `dist/linux/client/`. Copy the example to `msvd.json` before editing it. Run `dist/linux/client/msv`; distribute the whole client directory, including its libraries and assets. |
+| `make server` | `dist/linux/msvd` and `dist/linux/msvd.example.json`. Copy the example to `msvd.json` before editing it. |
+| `make linux` | Linux client bundle in `dist/linux/client/`. Run `dist/linux/client/msv`; distribute the whole client directory, including its libraries and assets. |
 | `make android` | `dist/android/msv-release.apk`, a signed APK for arm64-v8a, armeabi-v7a and x86_64. |
 
-Linux builds for the host architecture and needs Go 1.27, clang, CMake, Ninja,
-pkg-config and development files for GTK 3, X11, Xi and libsecret. The Flutter
+The server requires Go 1.27. The Linux client builds for the host architecture
+and needs clang, CMake, Ninja, pkg-config and development files for GTK 3,
+X11, Xi and libsecret. GTK hosts the Flutter window. The bundled `cnativeapi`
+library links X11 and Xi for its shortcut and keyboard-monitor code; building it
+needs those libraries even on Wayland, but not a running X server. The Flutter
 build compiles the Rust client core into `libmsv_bridge.so`; the core is not a
 separate service.
 
-For Android, install JDK 17, Android SDK platform 37, Flutter's matching NDK,
+The app requires Android 16 (API 36) or newer. To build it, install JDK 17,
+Android SDK platform 37, NDK r30 (`sdkmanager 'ndk;30.0.16248370'`),
 `unzip`, and the three Rust Android targets listed below. On first use, `make
 android` uses `openssl` and the JDK's `keytool` to generate a password and a PKCS12
 release key in `~/.local/share/msv-signing/`. Later builds and other checkouts
@@ -81,7 +86,8 @@ Restore them before building on another machine: a new key cannot sign updates
 for existing installations.
 
 On musl Linux, `make android` disables Gradle's native services for this build:
-its Linux file-watcher library requires glibc. On Chimera, install LLVM LLD at
+its Linux file-watcher library requires glibc. On x86-64 Chimera, the build
+uses `bwrap` and gcompat to run NDK clang without modifying the SDK. Install LLVM LLD at
 `/usr/bin/ld.lld`: the native asset and Rust bridge builds use it instead of the
 NDK's glibc linker. NDK clang, Android headers, libraries and API levels stay
 unchanged. Rust build scripts and procedural macros use Chimera's host libunwind,

@@ -16,7 +16,7 @@ androidComponents.beforeVariants(androidComponents.selector().withBuildType("rel
 android {
     namespace = "org.msven.msv"
     compileSdk = 37 // flutter_local_notifications and androidx.core require 37
-    ndkVersion = flutter.ndkVersion
+    ndkVersion = providers.gradleProperty("msv.ndkVersion").get()
 
     compileOptions {
         // flutter_local_notifications needs core library desugaring.
@@ -30,7 +30,7 @@ android {
         applicationId = "org.msven.msv"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = flutter.minSdkVersion
+        minSdk = 36 // Android 16
         targetSdk = flutter.targetSdkVersion
         // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
         // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)

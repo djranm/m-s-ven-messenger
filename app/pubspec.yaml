@@ -55,6 +55,7 @@ flutter:
   uses-material-design: true
   generate: true
   assets:
+    - assets/launcher.png
     - assets/sounds/
     - assets/tray/
 

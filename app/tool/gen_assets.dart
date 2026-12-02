@@ -1,6 +1,6 @@
-// Generates the bundled sound effects and tray icons.
-//
-//   dart tool/gen_assets.dart        (run from app/; plain `dart`, no packages)
+// Run from app/ with plain Dart (no packages):
+//   dart tool/gen_assets.dart             # sound effects and tray icons
+//   dart tool/gen_assets.dart --launcher  # platform launcher icons only
 //
 // Everything is synthesised from scratch by this script (no third-party
 // samples or artwork), so the outputs carry the project's licence
@@ -11,7 +11,12 @@ import 'dart:typed_data';
 
 const _rate = 22050;
 
-void main() {
+void main(List<String> args) {
+  if (args.length == 1 && args.single == '--launcher') {
+    _generateLaunchers();
+    return;
+  }
+  if (args.isNotEmpty) throw ArgumentError('Expected no arguments or --launcher');
   Directory('assets/sounds').createSync(recursive: true);
   Directory('assets/tray').createSync(recursive: true);
 
@@ -36,7 +41,6 @@ void main() {
     File('assets/tray/${e.key}.png').writeAsBytesSync(png);
     File('assets/tray/${e.key}.ico').writeAsBytesSync(_ico(png, 32));
   }
-  // Also used as the Windows runner icon source if desired.
   stdout.writeln('assets generated');
 }
 
@@ -135,6 +139,106 @@ Uint8List _buddyPng(int size, List<int> rgb) {
   return _png(size, size, px);
 }
 
+// Two speakers: raised circular heads and domed speech-bubble shoulders.
+// Coordinates are in a 100-unit tile, regardless of platform/density.
+const _ink = 0x152953;
+
+int _blend(int a, int b, double amount) {
+  final t = amount.clamp(0.0, 1.0);
+  int channel(int shift) {
+    final x = (a >> shift) & 255;
+    return (x + (((b >> shift) & 255) - x) * t).round();
+  }
+  return channel(16) << 16 | channel(8) << 8 | channel(0);
+}
+
+double _roundBox(double x, double y, double w, double h, double radius) {
+  final dx = x.abs() - w + radius, dy = y.abs() - h + radius;
+  final ox = math.max(0.0, dx), oy = math.max(0.0, dy);
+  return math.sqrt(ox * ox + oy * oy) + math.min(0.0, math.max(dx, dy)) - radius;
+}
+
+// Mirroring the local x axis points the speech tails away from one another.
+int _speaker(int under, double x, double y, int light, int shade) {
+  final head = math.sqrt(x * x + y * y) - 11;
+  // An arched crown, a soft flat base, and a short swept speech tail.
+  final archY = math.min(0.0, y - 34);
+  final arch = math.sqrt(x * x + archY * archY) - 19;
+  final base = _roundBox(x, y - 24, 19, 13, 6);
+  final tail = math.max((x - 3).abs() - 7, (y - 37) * 0.91 - (x - 3) * 0.68);
+  final body = math.min(math.max(arch, base), math.max(tail, 33 - y));
+  final edge = math.min(body, head);
+  if (edge > 2) return under;
+  if (edge > 0) return 0xff000000 | _ink;
+  final glow = head <= 0 ? (y + 8) / 23 + x / 57 : (y - 16) / 29 + x / 90;
+  return 0xff000000 | _blend(light, shade, glow);
+}
+
+int _launcherSample(double x, double y, bool adaptive) {
+  var pixel = 0;
+  if (!adaptive) {
+    final edge = _roundBox(x - 50, y - 50, 50, 50, 22);
+    if (edge > 0) return 0;
+    pixel = 0xff000000 | _blend(0x344e83, 0x101e43, (y + x * 0.35) / 125);
+    if (edge > -1) pixel = 0xff000000 | _blend(pixel, 0x899abd, 0.28);
+  }
+  pixel = _speaker(pixel, (33 - x) / 0.95, (y - 28) / 0.95, 0xa7faff, 0x27b4ef);
+  return _speaker(pixel, x - 64, y - 40, 0xe5ff92, 0x54d877);
+}
+
+Uint8List _launcherPng(int size, {required double span, bool adaptive = false}) {
+  final rgba = Uint8List(size * size * 4);
+  // Box-filter at subpixel resolution. Average premultiplied color at edges.
+  final grid = size <= 128 ? 6 : 3;
+  for (var y = 0; y < size; y++) {
+    for (var x = 0; x < size; x++) {
+      var r = 0, g = 0, b = 0, hits = 0;
+      for (var j = 0; j < grid; j++) {
+        for (var i = 0; i < grid; i++) {
+          final color = _launcherSample(
+            ((x + (i + 0.5) / grid) / size - 0.5) * span + 50,
+            ((y + (j + 0.5) / grid) / size - 0.5) * span + 50, adaptive,
+          );
+          if (color == 0) continue;
+          hits++;
+          r += (color >> 16) & 255;
+          g += (color >> 8) & 255;
+          b += color & 255;
+        }
+      }
+      if (hits == 0) continue;
+      final offset = 4 * (y * size + x);
+      rgba[offset] = (r / hits).round();
+      rgba[offset + 1] = (g / hits).round();
+      rgba[offset + 2] = (b / hits).round();
+      rgba[offset + 3] = (255 * hits / (grid * grid)).round();
+    }
+  }
+  return _png(size, size, rgba);
+}
+
+void _generateLaunchers() {
+  const res = 'android/app/src/main/res';
+  void save(String path, Uint8List data) {
+    final file = File(path);
+    file.parent.createSync(recursive: true);
+    file.writeAsBytesSync(data);
+  }
+
+  for (final e in {'mdpi': 1.0, 'hdpi': 1.5, 'xhdpi': 2.0, 'xxhdpi': 3.0, 'xxxhdpi': 4.0}.entries) {
+    save('$res/mipmap-${e.key}/ic_launcher.png', _launcherPng((48 * e.value).round(), span: 106));
+    // A 108dp transparent layer; the central 72dp corresponds to the tile.
+    save('$res/drawable-${e.key}/launcher_buddies.png', _launcherPng((108 * e.value).round(), span: 150, adaptive: true));
+  }
+  save('assets/launcher.png', _launcherPng(256, span: 106));
+  for (final size in [16, 32, 64, 128, 256, 512, 1024]) {
+    save('macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_$size.png', _launcherPng(size, span: 120));
+  }
+  save('windows/runner/resources/app_icon.ico', _icoFrames({
+    for (final size in [16, 20, 24, 32, 40, 48, 64, 128, 256]) size: _launcherPng(size, span: 104),
+  }));
+}
+
 Uint8List _png(int w, int h, Uint8List rgba) {
   final raw = BytesBuilder();
   for (var y = 0; y < h; y++) {
@@ -165,19 +269,27 @@ Uint8List _png(int w, int h, Uint8List rgba) {
 }
 
 Uint8List _ico(Uint8List png, int size) {
-  final b = ByteData(22);
-  b.setUint16(2, 1, Endian.little); // type: icon
-  b.setUint16(4, 1, Endian.little); // count
-  b.setUint8(6, size);
-  b.setUint8(7, size);
-  b.setUint16(10, 1, Endian.little); // planes
-  b.setUint16(12, 32, Endian.little); // bpp
-  b.setUint32(14, png.length, Endian.little);
-  b.setUint32(18, 22, Endian.little);
-  return (BytesBuilder()
-        ..add(b.buffer.asUint8List())
-        ..add(png))
-      .toBytes();
+  return _icoFrames({size: png});
+}
+
+Uint8List _icoFrames(Map<int, Uint8List> frames) {
+  final b = ByteData(6 + 16 * frames.length);
+  b.setUint16(2, 1, Endian.little);
+  b.setUint16(4, frames.length, Endian.little);
+  var offset = b.lengthInBytes, i = 6;
+  for (final frame in frames.entries) {
+    b.setUint8(i, frame.key % 256); // 256px is encoded as zero.
+    b.setUint8(i + 1, frame.key % 256);
+    b.setUint16(i + 4, 1, Endian.little);
+    b.setUint16(i + 6, 32, Endian.little);
+    b.setUint32(i + 8, frame.value.length, Endian.little);
+    b.setUint32(i + 12, offset, Endian.little);
+    offset += frame.value.length;
+    i += 16;
+  }
+  final out = BytesBuilder()..add(b.buffer.asUint8List());
+  frames.values.forEach(out.add);
+  return out.toBytes();
 }
 
 int _crc32(List<int> bytes) {
