@@ -14,6 +14,7 @@ import (
 
 	"github.com/djranm/m-s-ven-messenger/server/gen/wirepb"
 	"github.com/djranm/m-s-ven-messenger/server/internal/accounts"
+	"github.com/djranm/m-s-ven-messenger/server/internal/blobs"
 	"github.com/djranm/m-s-ven-messenger/server/internal/contacts"
 	"github.com/djranm/m-s-ven-messenger/server/internal/delivery"
 	"github.com/djranm/m-s-ven-messenger/server/internal/gateway"
@@ -23,6 +24,7 @@ import (
 	"github.com/djranm/m-s-ven-messenger/server/internal/pq"
 	"github.com/djranm/m-s-ven-messenger/server/internal/presence"
 	"github.com/djranm/m-s-ven-messenger/server/internal/profiles"
+	"github.com/djranm/m-s-ven-messenger/server/internal/push"
 	"github.com/djranm/m-s-ven-messenger/server/internal/ratelimit"
 	"github.com/djranm/m-s-ven-messenger/server/internal/store"
 )
@@ -48,6 +50,11 @@ type Options struct {
 	MaxGroupDevices      int
 	MaxKeyPackages       int
 	MaxContacts          int
+	MaxBlobBytes         uint64
+	MaxBlobChunkBytes    uint32
+	AllowEmailReuse      bool
+	VAPIDSubject         string
+	AllowHTTPPush        bool // tests only: allow http:// external push endpoints
 	DeviceTTL            time.Duration // dormant device auto-removal (F179)
 	PingInterval         time.Duration
 	// RateLimits overrides the default limits (see defaultRateLimits) when non-nil.
@@ -70,6 +77,12 @@ func (o *Options) defaults() {
 	set(&o.MaxDevicesPerAccount, 5)
 	set(&o.MaxGroupDevices, 500) // 100 accounts × 5 devices
 	set(&o.MaxKeyPackages, 100)
+	if o.MaxBlobBytes == 0 {
+		o.MaxBlobBytes = blobs.DefaultMaxBlobBytes
+	}
+	if o.MaxBlobChunkBytes == 0 {
+		o.MaxBlobChunkBytes = blobs.DefaultMaxChunkBytes
+	}
 	if o.SourceURL == "" {
 		o.SourceURL = DefaultSourceURL
 	}
@@ -112,6 +125,8 @@ type App struct {
 	Linking  *linking.Service
 	Presence *presence.Service
 	Profiles *profiles.Service
+	Blobs    *blobs.Service
+	Push     *push.Service
 	Gateway  *gateway.Server
 	Metrics  *metrics.Server
 	log      *slog.Logger
@@ -138,16 +153,28 @@ func New(ctx context.Context, o Options) (*App, error) {
 	h := hub.New()
 	pres := presence.New(db, h)
 	con := &contacts.Service{DB: db, Hub: h, Now: o.Now, MaxContacts: o.MaxContacts, OnLink: pres.Linked}
-	acc := &accounts.Service{DB: db, Now: o.Now, Log: o.Log, Contacts: con,
+	acc := &accounts.Service{DB: db, Now: o.Now, Log: o.Log, Contacts: con, Hub: h,
+		AllowEmailReuse: o.AllowEmailReuse,
 		MaxDevicesPerAccount: o.MaxDevicesPerAccount, MaxKeyPackages: o.MaxKeyPackages}
 	lnk := linking.New()
+	blb, err := blobs.New(db, filepath.Join(o.DataDir, "blobs"), o.Now, o.MaxBlobBytes, o.MaxBlobChunkBytes, o.QueueTTL)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	psh, err := push.New(db, h, filepath.Join(o.DataDir, "vapid.key"), o.VAPIDSubject, o.AllowUnbound || o.AllowHTTPPush, o.Now, o.Log)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
 	del := &delivery.Service{DB: db, Hub: h, Now: o.Now, QueueTTL: o.QueueTTL, MaxGroupDevices: o.MaxGroupDevices,
-		MaxApplicationBytes: o.MaxApplicationBytes, MaxHandshakeBytes: o.MaxHandshakeBytes, DeviceTTL: o.DeviceTTL}
+		MaxApplicationBytes: o.MaxApplicationBytes, MaxHandshakeBytes: o.MaxHandshakeBytes, DeviceTTL: o.DeviceTTL,
+		OnQueued: psh.NotifyOffline}
 	prof := &profiles.Service{DB: db, Hub: h, MaxBytes: o.MaxProfileBytes}
 	met := metrics.NewServer()
 	gw := &gateway.Server{
 		Log: o.Log, ServerID: serverID, Key: key, Accounts: acc, Contacts: con, Delivery: del, Linking: lnk,
-		Presence: pres, Profiles: prof, Hub: h, Metrics: met, RateLimits: *o.RateLimits,
+		Presence: pres, Profiles: prof, Blobs: blb, Push: psh, Hub: h, Metrics: met, RateLimits: *o.RateLimits,
 		Limits: &wirepb.Limits{
 			MaxFrameBytes:        uint32(o.MaxFrameBytes),
 			MaxApplicationBytes:  uint32(o.MaxApplicationBytes),
@@ -157,6 +184,8 @@ func New(ctx context.Context, o Options) (*App, error) {
 			MaxGroupDevices:      uint32(o.MaxGroupDevices),
 			MaxKeyPackages:       uint32(o.MaxKeyPackages),
 			QueueTtlSeconds:      uint32(o.QueueTTL / time.Second),
+			MaxBlobBytes:         o.MaxBlobBytes,
+			MaxBlobChunkBytes:    o.MaxBlobChunkBytes,
 		},
 		SourceURL:        o.SourceURL,
 		AllowUnbound:     o.AllowUnbound,
@@ -166,13 +195,15 @@ func New(ctx context.Context, o Options) (*App, error) {
 		LinkWait:         25 * time.Second,
 	}
 	return &App{DB: db, Hub: h, Accounts: acc, Contacts: con, Delivery: del, Linking: lnk,
-		Presence: pres, Profiles: prof, Gateway: gw, Metrics: met, log: o.Log}, nil
+		Presence: pres, Profiles: prof, Blobs: blb, Push: psh, Gateway: gw, Metrics: met, log: o.Log}, nil
 }
 
 // Handler returns the HTTP routes.
 func (a *App) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /v1/stream", a.Gateway)
+	mux.Handle("/v1/blobs/", a.Blobs)
+	mux.Handle("/v1/up/", a.Push)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		if err := a.DB.PingContext(r.Context()); err != nil {
 			http.Error(w, "db unavailable", http.StatusServiceUnavailable)
@@ -193,6 +224,23 @@ func (a *App) MetricsHandler() http.Handler {
 
 // Run starts background jobs and blocks until ctx is done.
 func (a *App) Run(ctx context.Context) {
+	go func() {
+		t := time.NewTicker(10 * time.Minute)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				if err := a.Blobs.Sweep(ctx); err != nil {
+					a.log.Error("blob sweep failed", "err", err)
+				}
+				if err := a.Push.Sweep(ctx); err != nil {
+					a.log.Error("push sweep failed", "err", err)
+				}
+			}
+		}
+	}()
 	a.Delivery.RunSweeper(ctx, 10*time.Minute, func(err error) { a.log.Error("sweep failed", "err", err) })
 }
 

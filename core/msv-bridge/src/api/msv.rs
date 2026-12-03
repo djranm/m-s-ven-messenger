@@ -558,3 +558,144 @@ pub async fn mark_verified(account_id: Vec<u8>, verified: bool) -> Result<(), Co
     let a = id(&account_id, "account id")?;
     with(|o| async move { o.core.mark_verified(a, verified).await }).await
 }
+
+// ---------------------------------------------------------------------------
+// M4: Attachments, gallery, link previews, backups, recovery, deletion, push
+
+pub async fn send_attachment(
+    conv: Vec<u8>,
+    attachment: SendAttachment,
+) -> Result<Vec<u8>, CoreError> {
+    let c = id(&conv, "conversation id")?;
+    let a: mc::SendAttachment = attachment.try_into()?;
+    with(|o| async move { o.core.send_attachment(c, a).await })
+        .await
+        .map(|m| m.to_vec())
+}
+
+pub async fn download_attachment(conv: Vec<u8>, message_id: Vec<u8>) -> Result<Vec<u8>, CoreError> {
+    let c = id(&conv, "conversation id")?;
+    let m = id(&message_id, "message id")?;
+    with(|o| async move { o.core.download_attachment(c, m).await }).await
+}
+
+pub async fn conversation_media(
+    conv: Vec<u8>,
+    filter: MediaFilter,
+    limit: u32,
+) -> Result<Vec<MessageView>, CoreError> {
+    let c = id(&conv, "conversation id")?;
+    with(|o| async move { o.core.conversation_media(c, filter.into(), limit).await })
+        .await
+        .map(|v| v.into_iter().map(Into::into).collect())
+}
+
+pub async fn fetch_link_preview(url: String) -> Result<Option<LinkPreviewView>, CoreError> {
+    with(|o| async move { o.core.fetch_link_preview(&url).await })
+        .await
+        .map(|v| v.map(Into::into))
+}
+
+pub async fn recovery_key() -> Result<String, CoreError> {
+    with(|o| async move { o.core.recovery_key().await }).await
+}
+
+pub async fn set_recovery_key(words: String) -> Result<(), CoreError> {
+    with(|o| async move { o.core.set_recovery_key(&words).await }).await
+}
+
+pub async fn create_backup() -> Result<BackupInfo, CoreError> {
+    with(|o| async move { o.core.create_backup().await })
+        .await
+        .map(Into::into)
+}
+
+pub async fn export_backup_file(path: String) -> Result<BackupInfo, CoreError> {
+    with(|o| async move { o.core.export_backup_file(&path).await })
+        .await
+        .map(Into::into)
+}
+
+pub async fn restore_from_server(
+    server_url: String,
+    email: String,
+    password: String,
+    recovery_key: String,
+    device_kind: DeviceKind,
+    device_name: String,
+) -> Result<AccountSummary, CoreError> {
+    with(|o| async move {
+        o.core
+            .restore_from_server(
+                &server_url,
+                &email,
+                &password,
+                &recovery_key,
+                device_kind.into(),
+                &device_name,
+            )
+            .await
+    })
+    .await
+    .map(Into::into)
+}
+
+pub async fn restore_from_file(
+    path: String,
+    recovery_key: String,
+    device_kind: DeviceKind,
+    device_name: String,
+) -> Result<AccountSummary, CoreError> {
+    with(|o| async move {
+        o.core
+            .restore_from_file(&path, &recovery_key, device_kind.into(), &device_name)
+            .await
+    })
+    .await
+    .map(Into::into)
+}
+
+pub async fn reset_identity(
+    server_url: String,
+    email: String,
+    password: String,
+    device_kind: DeviceKind,
+    device_name: String,
+) -> Result<AccountSummary, CoreError> {
+    with(|o| async move {
+        o.core
+            .reset_identity(
+                &server_url,
+                &email,
+                &password,
+                device_kind.into(),
+                &device_name,
+            )
+            .await
+    })
+    .await
+    .map(Into::into)
+}
+
+pub async fn delete_account(password: String) -> Result<(), CoreError> {
+    with(|o| async move { o.core.delete_account(&password).await }).await
+}
+
+pub async fn set_push_config(config: PushConfig) -> Result<PushConfigInfo, CoreError> {
+    with(|o| async move { o.core.set_push_config(config.into()).await })
+        .await
+        .map(Into::into)
+}
+
+pub async fn register_up_app(
+    app_id: String,
+    token: String,
+) -> Result<UpAppRegistration, CoreError> {
+    with(|o| async move { o.core.register_up_app(&app_id, &token).await })
+        .await
+        .map(Into::into)
+}
+
+pub async fn unregister_up_app(token: String) -> Result<(), CoreError> {
+    with(|o| async move { o.core.unregister_up_app(&token).await }).await
+}

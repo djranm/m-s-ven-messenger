@@ -15,6 +15,8 @@
 //! - [`error`]: the [`CoreError`] type.
 
 pub mod api;
+pub mod backup;
+pub mod blobs;
 pub mod contacts;
 pub mod error;
 pub(crate) mod group_ops;
@@ -23,6 +25,7 @@ pub(crate) mod inbound;
 pub mod invite;
 pub mod keys;
 pub mod link;
+pub mod link_preview;
 pub mod messages;
 pub mod mls;
 pub mod presence;

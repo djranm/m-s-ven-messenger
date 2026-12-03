@@ -241,6 +241,9 @@ impl From<mc::Settings> for Settings {
             nudges: s.nudges,
             sounds: s.sounds,
             discoverable: s.discoverable,
+            link_previews: s.link_previews,
+            auto_download_unmetered: s.auto_download_unmetered,
+            auto_download_metered: s.auto_download_metered,
         }
     }
 }
@@ -254,7 +257,9 @@ impl From<Settings> for mc::Settings {
             nudges: s.nudges,
             sounds: s.sounds,
             discoverable: s.discoverable,
-            ..Default::default()
+            link_previews: s.link_previews,
+            auto_download_unmetered: s.auto_download_unmetered,
+            auto_download_metered: s.auto_download_metered,
         }
     }
 }
@@ -398,22 +403,97 @@ fn system_event(e: mc::SystemEvent) -> Option<SystemEvent> {
     Some(ev)
 }
 
+impl From<mc::AttachmentKind> for AttachmentKind {
+    fn from(k: mc::AttachmentKind) -> Self {
+        match k {
+            mc::AttachmentKind::File => AttachmentKind::File,
+            mc::AttachmentKind::Image => AttachmentKind::Image,
+            mc::AttachmentKind::VoiceNote => AttachmentKind::VoiceNote,
+            mc::AttachmentKind::VideoNote => AttachmentKind::VideoNote,
+            mc::AttachmentKind::Video => AttachmentKind::Video,
+        }
+    }
+}
+
+impl From<AttachmentKind> for mc::AttachmentKind {
+    fn from(k: AttachmentKind) -> Self {
+        match k {
+            AttachmentKind::File => mc::AttachmentKind::File,
+            AttachmentKind::Image => mc::AttachmentKind::Image,
+            AttachmentKind::VoiceNote => mc::AttachmentKind::VoiceNote,
+            AttachmentKind::VideoNote => mc::AttachmentKind::VideoNote,
+            AttachmentKind::Video => mc::AttachmentKind::Video,
+        }
+    }
+}
+
+impl From<mc::AttachmentView> for AttachmentView {
+    fn from(a: mc::AttachmentView) -> Self {
+        Self {
+            blob_id: bytes(a.blob_id),
+            mime_type: a.mime_type,
+            size: a.size,
+            file_name: a.file_name,
+            thumbnail: a.thumbnail,
+            width: a.width,
+            height: a.height,
+            kind: a.kind.into(),
+            duration_ms: a.duration_ms,
+            waveform: a.waveform,
+            caption: a.caption,
+            dangerous: a.dangerous,
+        }
+    }
+}
+
+impl From<mc::LinkPreviewView> for LinkPreviewView {
+    fn from(lp: mc::LinkPreviewView) -> Self {
+        Self {
+            url: lp.url,
+            title: lp.title,
+            description: lp.description,
+            site_name: lp.site_name,
+            thumbnail: lp.thumbnail,
+        }
+    }
+}
+
+impl From<LinkPreviewView> for mc::LinkPreviewView {
+    fn from(lp: LinkPreviewView) -> Self {
+        Self {
+            url: lp.url,
+            title: lp.title,
+            description: lp.description,
+            site_name: lp.site_name,
+            thumbnail: lp.thumbnail,
+        }
+    }
+}
+
 impl From<mc::MessageBody> for MessageBody {
     fn from(b: mc::MessageBody) -> Self {
         let body = |kind| MessageBody {
             kind,
             text: String::new(),
             markdown: false,
+            link_preview: None,
+            attachment: None,
             system: None,
         };
         match b {
             mc::MessageBody::Text {
                 body: text,
                 markdown,
+                link_preview,
             } => MessageBody {
                 text,
                 markdown,
+                link_preview: link_preview.map(Into::into),
                 ..body(MessageBodyKind::Text)
+            },
+            mc::MessageBody::Attachment(a) => MessageBody {
+                attachment: Some(a.into()),
+                ..body(MessageBodyKind::Attachment)
             },
             mc::MessageBody::Nudge => body(MessageBodyKind::Nudge),
             mc::MessageBody::System(e) => match system_event(e) {
@@ -517,8 +597,100 @@ impl TryFrom<SendText> for mc::SendText {
                 .collect::<Result<_, _>>()?,
             urgent: t.urgent,
             silent: t.silent,
-            ..Default::default()
+            link_preview: t.link_preview.map(Into::into),
         })
+    }
+}
+
+impl TryFrom<SendAttachment> for mc::SendAttachment {
+    type Error = CoreError;
+    fn try_from(a: SendAttachment) -> Result<Self, CoreError> {
+        Ok(Self {
+            kind: a.kind.into(),
+            file_name: a.file_name,
+            mime_type: a.mime_type,
+            data: a.data,
+            thumbnail: a.thumbnail,
+            width: a.width,
+            height: a.height,
+            duration_ms: a.duration_ms,
+            waveform: a.waveform,
+            caption: a.caption,
+            reply_to: opt_id(a.reply_to, "reply_to")?,
+            urgent: a.urgent,
+            silent: a.silent,
+        })
+    }
+}
+
+impl From<MediaFilter> for mc::MediaFilter {
+    fn from(f: MediaFilter) -> Self {
+        match f {
+            MediaFilter::All => mc::MediaFilter::All,
+            MediaFilter::Media => mc::MediaFilter::Media,
+            MediaFilter::Files => mc::MediaFilter::Files,
+            MediaFilter::Voice => mc::MediaFilter::Voice,
+        }
+    }
+}
+
+impl From<PushMode> for mc::PushMode {
+    fn from(m: PushMode) -> Self {
+        match m {
+            PushMode::None => mc::PushMode::None,
+            PushMode::BuiltIn => mc::PushMode::BuiltIn,
+            PushMode::External => mc::PushMode::External,
+        }
+    }
+}
+
+impl From<mc::PushMode> for PushMode {
+    fn from(m: mc::PushMode) -> Self {
+        match m {
+            mc::PushMode::None => PushMode::None,
+            mc::PushMode::BuiltIn => PushMode::BuiltIn,
+            mc::PushMode::External => PushMode::External,
+        }
+    }
+}
+
+impl From<PushConfig> for mc::PushConfig {
+    fn from(c: PushConfig) -> Self {
+        Self {
+            mode: c.mode.into(),
+            endpoint: c.endpoint,
+            p256dh: c.p256dh,
+            auth: c.auth,
+        }
+    }
+}
+
+impl From<mc::PushConfigInfo> for PushConfigInfo {
+    fn from(i: mc::PushConfigInfo) -> Self {
+        Self {
+            mode: i.mode.into(),
+            vapid_public_key: i.vapid_public_key,
+            endpoint_base: i.endpoint_base,
+        }
+    }
+}
+
+impl From<mc::UpAppRegistration> for UpAppRegistration {
+    fn from(r: mc::UpAppRegistration) -> Self {
+        Self {
+            token: r.token,
+            endpoint: r.endpoint,
+            vapid_public_key: r.vapid_public_key,
+        }
+    }
+}
+
+impl From<mc::BackupInfo> for BackupInfo {
+    fn from(b: mc::BackupInfo) -> Self {
+        Self {
+            created_at: b.created_at,
+            size: b.size,
+        }
     }
 }
 
@@ -602,6 +774,7 @@ fn event(kind: CoreEventKind) -> CoreEvent {
         stage: None,
         error: None,
         detail: None,
+        payload: None,
         flag: false,
     }
 }
@@ -706,6 +879,12 @@ pub(crate) fn core_event(e: mc::Event) -> Option<CoreEvent> {
             detail: Some(detail),
             ..event(K::IntegrityWarning)
         },
+        E::PushWake { token, payload } => CoreEvent {
+            detail: Some(token),
+            payload: Some(payload),
+            ..event(K::PushWake)
+        },
+        E::AccountDeleted => event(K::AccountDeleted),
         #[allow(unreachable_patterns)]
         _ => return None,
     };

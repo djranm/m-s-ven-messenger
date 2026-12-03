@@ -166,8 +166,13 @@ class ChatController extends ChangeNotifier {
 
   // Commands ----------------------------------------------------------------
 
-  Future<void> send(String text,
-      {List<Mention> mentions = const [], bool urgent = false, bool silent = false}) async {
+  Future<void> send(
+    String text, {
+    List<Mention> mentions = const [],
+    bool urgent = false,
+    bool silent = false,
+    LinkPreviewView? linkPreview,
+  }) async {
     final body = text.trim();
     if (body.isEmpty) return;
     final edit = editing;
@@ -189,6 +194,33 @@ class ChatController extends ChangeNotifier {
         mentions: mentions,
         urgent: urgent,
         silent: silent,
+        linkPreview: linkPreview,
+      ),
+    );
+    firstUnread = null;
+  }
+
+  Future<void> sendAttachment(SendAttachment att) async {
+    final reply = replyTo;
+    replyTo = null;
+    _notify();
+    if (!atLatest) await jumpToLatest();
+    await app.core.sendAttachment(
+      id,
+      SendAttachment(
+        kind: att.kind,
+        fileName: att.fileName,
+        mimeType: att.mimeType,
+        data: att.data,
+        thumbnail: att.thumbnail,
+        width: att.width,
+        height: att.height,
+        durationMs: att.durationMs,
+        waveform: att.waveform,
+        caption: att.caption,
+        replyTo: att.replyTo ?? reply?.id,
+        urgent: att.urgent,
+        silent: att.silent,
       ),
     );
     firstUnread = null;

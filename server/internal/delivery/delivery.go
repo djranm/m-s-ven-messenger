@@ -34,14 +34,29 @@ type Service struct {
 	// DeviceTTL: Sweep removes devices unseen for this long if their account has
 	// a device seen since (F179). 0 disables.
 	DeviceTTL time.Duration
+	// OnQueued is called after commit with devices that received a new inbox row
+	// (used to trigger external UnifiedPush wakes for offline devices).
+	OnQueued func(ctx context.Context, devs ...DeviceID)
 }
 
 // CreateGroup registers groupID at epoch 0 with dev as its only member.
-func (s *Service) CreateGroup(ctx context.Context, dev DeviceID, groupID []byte) error {
+// Optional groupInfo (VerifiableGroupInfo) is stored for external-commit rejoin.
+func (s *Service) CreateGroup(ctx context.Context, dev DeviceID, groupID []byte, groupInfo ...[]byte) error {
 	if len(groupID) != 16 {
 		return apierr.BadRequest("group id must be 16 bytes")
 	}
+	var gi []byte
+	if len(groupInfo) > 0 {
+		gi = groupInfo[0]
+	}
+	if len(gi) > s.MaxHandshakeBytes {
+		return apierr.TooLarge("group_info too large")
+	}
 	return s.DB.Tx(ctx, func(tx *sql.Tx) error {
+		var acct []byte
+		if err := tx.QueryRowContext(ctx, `SELECT account_id FROM devices WHERE id = ?`, dev[:]).Scan(&acct); err != nil {
+			return err
+		}
 		res, err := tx.ExecContext(ctx,
 			`INSERT INTO groups(id, epoch, next_seq, created_at) VALUES (?, 0, 1, ?) ON CONFLICT DO NOTHING`,
 			groupID, s.Now().UnixMilli())
@@ -51,8 +66,18 @@ func (s *Service) CreateGroup(ctx context.Context, dev DeviceID, groupID []byte)
 		if n, _ := res.RowsAffected(); n != 1 {
 			return apierr.Conflict("group exists")
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO group_members(group_id, queue_id) VALUES (?, ?)`, groupID, dev[:])
-		return err
+		if _, err := tx.ExecContext(ctx, `INSERT INTO group_members(group_id, queue_id) VALUES (?, ?)`, groupID, dev[:]); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO group_accounts(group_id, account_id) VALUES (?, ?)`, groupID, acct); err != nil {
+			return err
+		}
+		if len(gi) > 0 {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO group_infos(group_id, epoch, data) VALUES (?, 0, ?)`, groupID, gi); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 
@@ -80,20 +105,31 @@ func (s *Service) Submit(ctx context.Context, dev DeviceID, req *wirepb.Submit) 
 	if len(req.GetClientMsgId()) != 16 {
 		return nil, apierr.BadRequest("client_msg_id must be 16 bytes")
 	}
-	if req.GetKind() != wirepb.MessageKind_MESSAGE_KIND_COMMIT && (req.GetRouting() != nil || len(req.GetWelcome()) > 0) {
-		return nil, apierr.BadRequest("routing/welcome only allowed on commits")
+	if req.GetKind() != wirepb.MessageKind_MESSAGE_KIND_COMMIT &&
+		(req.GetRouting() != nil || len(req.GetWelcome()) > 0 || len(req.GetGroupInfo()) > 0 || req.GetExternalCommit()) {
+		return nil, apierr.BadRequest("routing/welcome/group_info only allowed on commits")
+	}
+	if len(req.GetGroupInfo()) > s.MaxHandshakeBytes {
+		return nil, apierr.TooLarge("group_info too large")
 	}
 
 	var acc *wirepb.Accepted
 	var poke []DeviceID
 	err := s.DB.Tx(ctx, func(tx *sql.Tx) error {
 		acc, poke = nil, nil
-		members, epoch, nextSeq, err := s.loadGroup(ctx, tx, req.GetGroupId(), dev)
-		if err != nil {
-			return err
-		}
 		var sender []byte
 		if err := tx.QueryRowContext(ctx, `SELECT account_id FROM devices WHERE id = ?`, dev[:]).Scan(&sender); err != nil {
+			return err
+		}
+		var members []DeviceID
+		var epoch, nextSeq uint64
+		var err error
+		if req.GetExternalCommit() {
+			members, epoch, nextSeq, err = s.loadGroupForAccount(ctx, tx, req.GetGroupId(), sender)
+		} else {
+			members, epoch, nextSeq, err = s.loadGroup(ctx, tx, req.GetGroupId(), dev)
+		}
+		if err != nil {
 			return err
 		}
 
@@ -115,7 +151,12 @@ func (s *Service) Submit(ctx context.Context, dev DeviceID, req *wirepb.Submit) 
 
 		var adds, removes []DeviceID
 		if isCommit {
-			if adds, removes, err = s.checkRouting(ctx, tx, members, req); err != nil {
+			if req.GetExternalCommit() {
+				adds, removes, err = s.checkExternalRouting(members, dev, req)
+			} else {
+				adds, removes, err = s.checkRouting(ctx, tx, members, req)
+			}
+			if err != nil {
 				return err
 			}
 		}
@@ -150,17 +191,43 @@ func (s *Service) Submit(ctx context.Context, dev DeviceID, req *wirepb.Submit) 
 				if _, err := tx.ExecContext(ctx, `DELETE FROM group_members WHERE group_id = ? AND queue_id = ?`, req.GetGroupId(), d[:]); err != nil {
 					return err
 				}
-			}
-			for _, d := range adds {
-				if _, err := tx.ExecContext(ctx, `INSERT INTO group_members(group_id, queue_id) VALUES (?, ?)`, req.GetGroupId(), d[:]); err != nil {
-					return err
+				var remAcct []byte
+				if err := tx.QueryRowContext(ctx, `SELECT account_id FROM devices WHERE id = ?`, d[:]).Scan(&remAcct); err == nil {
+					var remaining int
+					if err := tx.QueryRowContext(ctx,
+						`SELECT count(*) FROM group_members gm JOIN devices dv ON dv.id = gm.queue_id WHERE gm.group_id = ? AND dv.account_id = ?`,
+						req.GetGroupId(), remAcct).Scan(&remaining); err == nil && remaining == 0 {
+						if _, err := tx.ExecContext(ctx, `DELETE FROM group_accounts WHERE group_id = ? AND account_id = ?`, req.GetGroupId(), remAcct); err != nil {
+							return err
+						}
+					}
 				}
 			}
-			if len(adds) > 0 {
+			for _, d := range adds {
+				if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO group_members(group_id, queue_id) VALUES (?, ?)`, req.GetGroupId(), d[:]); err != nil {
+					return err
+				}
+				var addAcct []byte
+				if err := tx.QueryRowContext(ctx, `SELECT account_id FROM devices WHERE id = ?`, d[:]).Scan(&addAcct); err == nil {
+					if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO group_accounts(group_id, account_id) VALUES (?, ?)`, req.GetGroupId(), addAcct); err != nil {
+						return err
+					}
+				}
+			}
+			if len(adds) > 0 && !req.GetExternalCommit() {
 				if err := s.enqueue(ctx, tx, now, req.GetGroupId(), seq, newEpoch, wirepb.MessageKind_MESSAGE_KIND_WELCOME, req.GetWelcome(), nil, nil, adds); err != nil {
 					return err
 				}
 				poke = append(poke, adds...)
+			}
+			if gi := req.GetGroupInfo(); len(gi) > 0 {
+				if _, err := tx.ExecContext(ctx,
+					`INSERT INTO group_infos(group_id, epoch, data) VALUES (?, ?, ?)
+					 ON CONFLICT(group_id) DO UPDATE SET epoch = excluded.epoch, data = excluded.data
+					 WHERE excluded.epoch >= group_infos.epoch`,
+					req.GetGroupId(), newEpoch, gi); err != nil {
+					return err
+				}
 			}
 		}
 
@@ -179,6 +246,9 @@ func (s *Service) Submit(ctx context.Context, dev DeviceID, req *wirepb.Submit) 
 		return nil, err
 	}
 	s.Hub.Poke(poke...) // after commit: a crash can never lose an accepted message
+	if s.OnQueued != nil && len(poke) > 0 {
+		s.OnQueued(ctx, poke...)
+	}
 	return acc, nil
 }
 
@@ -238,6 +308,119 @@ func (s *Service) loadGroup(ctx context.Context, q querier, groupID []byte, dev 
 		return nil, 0, 0, apierr.NotFound("no such group")
 	}
 	return members, epoch, nextSeq, nil
+}
+
+// loadGroupForAccount loads a group when the calling device's account belongs to it
+// (used for MLS external-commit rejoin after restore or queue expiry).
+func (s *Service) loadGroupForAccount(ctx context.Context, q querier, groupID, acct []byte) (members []DeviceID, epoch, nextSeq uint64, err error) {
+	if len(groupID) != 16 {
+		return nil, 0, 0, apierr.BadRequest("group id must be 16 bytes")
+	}
+	var allowed int
+	if err := q.QueryRowContext(ctx, `SELECT count(*) FROM group_accounts WHERE group_id = ? AND account_id = ?`, groupID, acct).Scan(&allowed); err != nil {
+		return nil, 0, 0, err
+	}
+	if allowed == 0 {
+		return nil, 0, 0, apierr.NotFound("no such group")
+	}
+	err = q.QueryRowContext(ctx, `SELECT epoch, next_seq FROM groups WHERE id = ?`, groupID).Scan(&epoch, &nextSeq)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, 0, 0, apierr.NotFound("no such group")
+	}
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	rows, err := q.QueryContext(ctx, `SELECT queue_id FROM group_members WHERE group_id = ? ORDER BY queue_id`, groupID)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var b []byte
+		if err := rows.Scan(&b); err != nil {
+			return nil, 0, 0, err
+		}
+		members = append(members, DeviceID(b))
+	}
+	return members, epoch, nextSeq, rows.Err()
+}
+
+func (s *Service) checkExternalRouting(members []DeviceID, dev DeviceID, req *wirepb.Submit) (adds, removes []DeviceID, err error) {
+	if len(req.GetWelcome()) > 0 {
+		return nil, nil, apierr.BadRequest("external commit cannot carry welcome")
+	}
+	if len(req.GetRouting().GetRemoveDevices()) > 0 {
+		return nil, nil, apierr.BadRequest("external commit cannot remove devices")
+	}
+	rawAdds := req.GetRouting().GetAddDevices()
+	if len(rawAdds) != 1 || len(rawAdds[0]) != 16 || DeviceID(rawAdds[0]) != dev {
+		return nil, nil, apierr.BadRequest("external commit must add only the calling device")
+	}
+	if len(members)+1 > s.MaxGroupDevices {
+		return nil, nil, apierr.TooLarge("group full")
+	}
+	return []DeviceID{dev}, nil, nil
+}
+
+// PutGroupInfo stores an updated VerifiableGroupInfo for a group dev belongs to.
+func (s *Service) PutGroupInfo(ctx context.Context, dev DeviceID, req *wirepb.PutGroupInfo) error {
+	if len(req.GetData()) == 0 {
+		return apierr.BadRequest("empty group_info")
+	}
+	if len(req.GetData()) > s.MaxHandshakeBytes {
+		return apierr.TooLarge("group_info too large")
+	}
+	return s.DB.Tx(ctx, func(tx *sql.Tx) error {
+		if _, _, _, err := s.loadGroup(ctx, tx, req.GetGroupId(), dev); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx,
+			`INSERT INTO group_infos(group_id, epoch, data) VALUES (?, ?, ?)
+			 ON CONFLICT(group_id) DO UPDATE SET epoch = excluded.epoch, data = excluded.data
+			 WHERE excluded.epoch >= group_infos.epoch`,
+			req.GetGroupId(), req.GetEpoch(), req.GetData())
+		return err
+	})
+}
+
+// FetchGroupInfo returns the latest VerifiableGroupInfo for a group acct belongs to.
+func (s *Service) FetchGroupInfo(ctx context.Context, acct [16]byte, groupID []byte) (*wirepb.GroupInfoBlob, error) {
+	if len(groupID) != 16 {
+		return nil, apierr.BadRequest("group id must be 16 bytes")
+	}
+	var allowed int
+	if err := s.DB.QueryRowContext(ctx,
+		`SELECT count(*) FROM group_accounts WHERE group_id = ? AND account_id = ?`, groupID, acct[:]).Scan(&allowed); err != nil {
+		return nil, err
+	}
+	if allowed == 0 {
+		return nil, apierr.NotFound("no such group")
+	}
+	out := &wirepb.GroupInfoBlob{GroupId: groupID}
+	err := s.DB.QueryRowContext(ctx, `SELECT epoch, data FROM group_infos WHERE group_id = ?`, groupID).
+		Scan(&out.Epoch, &out.Data)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, apierr.NotFound("no group info available")
+	}
+	return out, err
+}
+
+// ListAccountGroups returns the IDs of all groups acct belongs to.
+func (s *Service) ListAccountGroups(ctx context.Context, acct [16]byte) (*wirepb.AccountGroups, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT group_id FROM group_accounts WHERE account_id = ? ORDER BY group_id`, acct[:])
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := &wirepb.AccountGroups{}
+	for rows.Next() {
+		var gid []byte
+		if err := rows.Scan(&gid); err != nil {
+			return nil, err
+		}
+		out.GroupIds = append(out.GroupIds, gid)
+	}
+	return out, rows.Err()
 }
 
 // dropBlocked removes targets whose account has blocked the sender's account.

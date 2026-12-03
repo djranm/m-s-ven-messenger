@@ -214,12 +214,48 @@ pub enum SystemEvent {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AttachmentKind {
+    File,
+    Image,
+    VoiceNote,
+    VideoNote,
+    Video,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttachmentView {
+    pub blob_id: [u8; 16],
+    pub mime_type: String,
+    pub size: u64,
+    pub file_name: String,
+    pub thumbnail: Option<Vec<u8>>,
+    pub width: u32,
+    pub height: u32,
+    pub kind: AttachmentKind,
+    pub duration_ms: u32,
+    pub waveform: Vec<u8>,
+    pub caption: String,
+    pub dangerous: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkPreviewView {
+    pub url: String,
+    pub title: String,
+    pub description: String,
+    pub site_name: String,
+    pub thumbnail: Option<Vec<u8>>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MessageBody {
     Text {
         body: String,
         markdown: bool,
+        link_preview: Option<LinkPreviewView>,
     },
+    Attachment(AttachmentView),
     Nudge,
     System(SystemEvent),
     /// Content from a newer client that this version can't show (F235).
@@ -289,6 +325,67 @@ pub struct SendText {
     pub mentions: Vec<Mention>,
     pub urgent: bool,
     pub silent: bool,
+    pub link_preview: Option<LinkPreviewView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SendAttachment {
+    pub kind: AttachmentKind,
+    pub file_name: String,
+    pub mime_type: String,
+    pub data: Vec<u8>,
+    pub thumbnail: Option<Vec<u8>>,
+    pub width: u32,
+    pub height: u32,
+    pub duration_ms: u32,
+    pub waveform: Vec<u8>,
+    pub caption: String,
+    pub reply_to: Option<MessageId>,
+    pub urgent: bool,
+    pub silent: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MediaFilter {
+    All,
+    Media,
+    Files,
+    Voice,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PushMode {
+    None,
+    BuiltIn,
+    External,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PushConfig {
+    pub mode: PushMode,
+    pub endpoint: String,
+    pub p256dh: Vec<u8>,
+    pub auth: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PushConfigInfo {
+    pub mode: PushMode,
+    pub vapid_public_key: String,
+    pub endpoint_base: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpAppRegistration {
+    pub token: String,
+    pub endpoint: String,
+    pub vapid_public_key: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupInfo {
+    pub created_at: i64,
+    pub size: u64,
 }
 
 impl SendText {
@@ -373,6 +470,13 @@ pub enum Event {
         conv: ConversationId,
         detail: String,
     },
+    /// M4 (F219): push payload for a third-party UnifiedPush app using msv as distributor.
+    PushWake {
+        token: String,
+        payload: Vec<u8>,
+    },
+    /// M4 (F019): this account was deleted from another device or by an operator.
+    AccountDeleted,
 }
 
 // ---------------------------------------------------------------------------
@@ -412,6 +516,12 @@ pub struct Settings {
     pub sounds: bool,
     /// Contact requests by exact email find this account (F010).
     pub discoverable: bool,
+    /// M4 (F103): generate sender-side link previews.
+    pub link_previews: bool,
+    /// M4 (F102): auto-download threshold on unmetered networks (bytes; 0 = manual).
+    pub auto_download_unmetered: u64,
+    /// M4 (F102): auto-download threshold on metered mobile networks (bytes; 0 = manual).
+    pub auto_download_metered: u64,
 }
 
 impl Default for Settings {
@@ -422,6 +532,9 @@ impl Default for Settings {
             nudges: true,
             sounds: true,
             discoverable: true,
+            link_previews: true,
+            auto_download_unmetered: 10 << 20,
+            auto_download_metered: 1 << 20,
         }
     }
 }

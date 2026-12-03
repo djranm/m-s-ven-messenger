@@ -40,6 +40,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Anchor dco_decode_anchor(dynamic raw);
 
   @protected
+  AttachmentKind dco_decode_attachment_kind(dynamic raw);
+
+  @protected
+  AttachmentView dco_decode_attachment_view(dynamic raw);
+
+  @protected
+  BackupInfo dco_decode_backup_info(dynamic raw);
+
+  @protected
   bool dco_decode_bool(dynamic raw);
 
   @protected
@@ -47,6 +56,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Anchor dco_decode_box_autoadd_anchor(dynamic raw);
+
+  @protected
+  AttachmentView dco_decode_box_autoadd_attachment_view(dynamic raw);
 
   @protected
   bool dco_decode_box_autoadd_bool(dynamic raw);
@@ -70,6 +82,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
 
   @protected
+  LinkPreviewView dco_decode_box_autoadd_link_preview_view(dynamic raw);
+
+  @protected
   MessageView dco_decode_box_autoadd_message_view(dynamic raw);
 
   @protected
@@ -85,7 +100,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ProfileView dco_decode_box_autoadd_profile_view(dynamic raw);
 
   @protected
+  PushConfig dco_decode_box_autoadd_push_config(dynamic raw);
+
+  @protected
   QuotedView dco_decode_box_autoadd_quoted_view(dynamic raw);
+
+  @protected
+  SendAttachment dco_decode_box_autoadd_send_attachment(dynamic raw);
 
   @protected
   SendText dco_decode_box_autoadd_send_text(dynamic raw);
@@ -154,6 +175,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   InviteLink dco_decode_invite_link(dynamic raw);
 
   @protected
+  LinkPreviewView dco_decode_link_preview_view(dynamic raw);
+
+  @protected
   LinkSession dco_decode_link_session(dynamic raw);
 
   @protected
@@ -199,6 +223,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<SearchHit> dco_decode_list_search_hit(dynamic raw);
 
   @protected
+  MediaFilter dco_decode_media_filter(dynamic raw);
+
+  @protected
   MemberView dco_decode_member_view(dynamic raw);
 
   @protected
@@ -223,6 +250,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AccountSummary? dco_decode_opt_box_autoadd_account_summary(dynamic raw);
 
   @protected
+  AttachmentView? dco_decode_opt_box_autoadd_attachment_view(dynamic raw);
+
+  @protected
   bool? dco_decode_opt_box_autoadd_bool(dynamic raw);
 
   @protected
@@ -236,6 +266,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
+
+  @protected
+  LinkPreviewView? dco_decode_opt_box_autoadd_link_preview_view(dynamic raw);
 
   @protected
   MessageView? dco_decode_opt_box_autoadd_message_view(dynamic raw);
@@ -277,6 +310,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ProfileView dco_decode_profile_view(dynamic raw);
 
   @protected
+  PushConfig dco_decode_push_config(dynamic raw);
+
+  @protected
+  PushConfigInfo dco_decode_push_config_info(dynamic raw);
+
+  @protected
+  PushMode dco_decode_push_mode(dynamic raw);
+
+  @protected
   QuotedView dco_decode_quoted_view(dynamic raw);
 
   @protected
@@ -290,6 +332,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SearchHit dco_decode_search_hit(dynamic raw);
+
+  @protected
+  SendAttachment dco_decode_send_attachment(dynamic raw);
 
   @protected
   SendText dco_decode_send_text(dynamic raw);
@@ -307,10 +352,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int dco_decode_u_32(dynamic raw);
 
   @protected
+  BigInt dco_decode_u_64(dynamic raw);
+
+  @protected
   int dco_decode_u_8(dynamic raw);
 
   @protected
   void dco_decode_unit(dynamic raw);
+
+  @protected
+  UpAppRegistration dco_decode_up_app_registration(dynamic raw);
 
   @protected
   AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
@@ -330,6 +381,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Anchor sse_decode_anchor(SseDeserializer deserializer);
 
   @protected
+  AttachmentKind sse_decode_attachment_kind(SseDeserializer deserializer);
+
+  @protected
+  AttachmentView sse_decode_attachment_view(SseDeserializer deserializer);
+
+  @protected
+  BackupInfo sse_decode_backup_info(SseDeserializer deserializer);
+
+  @protected
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
@@ -339,6 +399,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Anchor sse_decode_box_autoadd_anchor(SseDeserializer deserializer);
+
+  @protected
+  AttachmentView sse_decode_box_autoadd_attachment_view(
+    SseDeserializer deserializer,
+  );
 
   @protected
   bool sse_decode_box_autoadd_bool(SseDeserializer deserializer);
@@ -364,6 +429,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
+  LinkPreviewView sse_decode_box_autoadd_link_preview_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   MessageView sse_decode_box_autoadd_message_view(SseDeserializer deserializer);
 
   @protected
@@ -385,7 +455,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ProfileView sse_decode_box_autoadd_profile_view(SseDeserializer deserializer);
 
   @protected
+  PushConfig sse_decode_box_autoadd_push_config(SseDeserializer deserializer);
+
+  @protected
   QuotedView sse_decode_box_autoadd_quoted_view(SseDeserializer deserializer);
+
+  @protected
+  SendAttachment sse_decode_box_autoadd_send_attachment(
+    SseDeserializer deserializer,
+  );
 
   @protected
   SendText sse_decode_box_autoadd_send_text(SseDeserializer deserializer);
@@ -454,6 +532,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   InviteLink sse_decode_invite_link(SseDeserializer deserializer);
 
   @protected
+  LinkPreviewView sse_decode_link_preview_view(SseDeserializer deserializer);
+
+  @protected
   LinkSession sse_decode_link_session(SseDeserializer deserializer);
 
   @protected
@@ -505,6 +586,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<SearchHit> sse_decode_list_search_hit(SseDeserializer deserializer);
 
   @protected
+  MediaFilter sse_decode_media_filter(SseDeserializer deserializer);
+
+  @protected
   MemberView sse_decode_member_view(SseDeserializer deserializer);
 
   @protected
@@ -531,6 +615,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  AttachmentView? sse_decode_opt_box_autoadd_attachment_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer);
 
   @protected
@@ -548,6 +637,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
+  LinkPreviewView? sse_decode_opt_box_autoadd_link_preview_view(
+    SseDeserializer deserializer,
+  );
 
   @protected
   MessageView? sse_decode_opt_box_autoadd_message_view(
@@ -601,6 +695,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ProfileView sse_decode_profile_view(SseDeserializer deserializer);
 
   @protected
+  PushConfig sse_decode_push_config(SseDeserializer deserializer);
+
+  @protected
+  PushConfigInfo sse_decode_push_config_info(SseDeserializer deserializer);
+
+  @protected
+  PushMode sse_decode_push_mode(SseDeserializer deserializer);
+
+  @protected
   QuotedView sse_decode_quoted_view(SseDeserializer deserializer);
 
   @protected
@@ -614,6 +717,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SearchHit sse_decode_search_hit(SseDeserializer deserializer);
+
+  @protected
+  SendAttachment sse_decode_send_attachment(SseDeserializer deserializer);
 
   @protected
   SendText sse_decode_send_text(SseDeserializer deserializer);
@@ -631,10 +737,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int sse_decode_u_32(SseDeserializer deserializer);
 
   @protected
+  BigInt sse_decode_u_64(SseDeserializer deserializer);
+
+  @protected
   int sse_decode_u_8(SseDeserializer deserializer);
 
   @protected
   void sse_decode_unit(SseDeserializer deserializer);
+
+  @protected
+  UpAppRegistration sse_decode_up_app_registration(
+    SseDeserializer deserializer,
+  );
 
   @protected
   void sse_encode_AnyhowException(
@@ -661,6 +775,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_anchor(Anchor self, SseSerializer serializer);
 
   @protected
+  void sse_encode_attachment_kind(
+    AttachmentKind self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_attachment_view(
+    AttachmentView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_backup_info(BackupInfo self, SseSerializer serializer);
+
+  @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
@@ -671,6 +800,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_box_autoadd_anchor(Anchor self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_attachment_view(
+    AttachmentView self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer);
@@ -709,6 +844,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_link_preview_view(
+    LinkPreviewView self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_message_view(
     MessageView self,
     SseSerializer serializer,
@@ -739,8 +880,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_push_config(
+    PushConfig self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_quoted_view(
     QuotedView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_send_attachment(
+    SendAttachment self,
     SseSerializer serializer,
   );
 
@@ -826,6 +979,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_invite_link(InviteLink self, SseSerializer serializer);
 
   @protected
+  void sse_encode_link_preview_view(
+    LinkPreviewView self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_link_session(LinkSession self, SseSerializer serializer);
 
   @protected
@@ -904,6 +1063,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_media_filter(MediaFilter self, SseSerializer serializer);
+
+  @protected
   void sse_encode_member_view(MemberView self, SseSerializer serializer);
 
   @protected
@@ -934,6 +1096,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_attachment_view(
+    AttachmentView? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_bool(bool? self, SseSerializer serializer);
 
   @protected
@@ -954,6 +1122,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_i_64(
     PlatformInt64? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_link_preview_view(
+    LinkPreviewView? self,
     SseSerializer serializer,
   );
 
@@ -1021,6 +1195,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_profile_view(ProfileView self, SseSerializer serializer);
 
   @protected
+  void sse_encode_push_config(PushConfig self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_push_config_info(
+    PushConfigInfo self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_push_mode(PushMode self, SseSerializer serializer);
+
+  @protected
   void sse_encode_quoted_view(QuotedView self, SseSerializer serializer);
 
   @protected
@@ -1034,6 +1220,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_search_hit(SearchHit self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_send_attachment(
+    SendAttachment self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_send_text(SendText self, SseSerializer serializer);
@@ -1054,10 +1246,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_u_32(int self, SseSerializer serializer);
 
   @protected
+  void sse_encode_u_64(BigInt self, SseSerializer serializer);
+
+  @protected
   void sse_encode_u_8(int self, SseSerializer serializer);
 
   @protected
   void sse_encode_unit(void self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_up_app_registration(
+    UpAppRegistration self,
+    SseSerializer serializer,
+  );
 }
 
 // Section: wire_class

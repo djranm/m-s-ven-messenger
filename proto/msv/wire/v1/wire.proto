@@ -89,6 +89,38 @@ message Frame {
     GetKeyPackageStatus get_key_package_status = 111;
     KeyPackageStatus key_packages_held = 112;
 
+    // Blobs and resumable transfer (M4: F100, F101, F158).
+    BlobInitUpload blob_init_upload = 120;
+    BlobUploadReady blob_upload_ready = 121;
+    BlobFinishUpload blob_finish_upload = 122;
+    BlobInitDownload blob_init_download = 123;
+    BlobDownloadReady blob_download_ready = 124;
+    BlobDelete blob_delete = 125;
+
+    // GroupInfo for MLS external-commit rejoin (M4: F166).
+    PutGroupInfo put_group_info = 126;
+    FetchGroupInfo fetch_group_info = 127;
+    GroupInfoBlob group_info_blob = 128;
+    ListAccountGroups list_account_groups = 129;
+    AccountGroups account_groups = 130;
+
+    // Backups and account recovery (M4: F149, F166).
+    FetchAccountBackup fetch_account_backup = 131;
+    AccountBackupInfo account_backup_info = 132;
+    ResetIdentity reset_identity = 133;
+
+    // Account deletion (M4: F019).
+    DeleteAccount delete_account = 134;
+    AccountDeleted account_deleted = 135;
+
+    // UnifiedPush and Web Push (M4: F219, F227).
+    SetPushConfig set_push_config = 136;
+    PushConfigInfo push_config_info = 137;
+    RegisterUpApp register_up_app = 138;
+    UpAppRegistered up_app_registered = 139;
+    UnregisterUpApp unregister_up_app = 140;
+    PushWake push_wake = 141;
+
     // Generic responses.
     Ok ok = 90;
     Error error = 99;
@@ -134,6 +166,8 @@ message Limits {
   uint32 max_group_devices = 3;
   uint32 max_key_packages = 4;
   uint32 queue_ttl_seconds = 5;
+  uint64 max_blob_bytes = 9;
+  uint32 max_blob_chunk_bytes = 10;
 }
 
 message Authenticate {
@@ -350,6 +384,7 @@ message DeviceKeyPackage {
 // Registers a new MLS group at epoch 0 with the calling device as its only member.
 message CreateGroup {
   bytes group_id = 1;              // 16 random bytes chosen by the client
+  bytes group_info = 2;            // M4: initial VerifiableGroupInfo for external-commit rejoin
 }
 
 enum MessageKind {
@@ -374,6 +409,8 @@ message Submit {
   bytes mls_message = 5;
   Routing routing = 6;             // COMMIT only
   bytes welcome = 7;               // COMMIT only, if routing.add_devices is non-empty
+  bytes group_info = 8;            // M4: updated VerifiableGroupInfo on COMMIT
+  bool external_commit = 9;        // M4: true when rejoining an existing group via external commit
 }
 
 message Accepted {
@@ -530,4 +567,149 @@ message Delivered {
   bytes group_id = 1;
   uint64 group_seq = 2;
   bytes account_id = 3;
+}
+
+// ---------------------------------------------------------------------------
+// Blobs and resumable transfer (M4: F100, F101, F158).
+
+enum BlobKind {
+  BLOB_KIND_UNSPECIFIED = 0;
+  BLOB_KIND_ATTACHMENT = 1;
+  BLOB_KIND_BACKUP = 2;
+  BLOB_KIND_HISTORY = 3;
+}
+
+message BlobInitUpload {
+  bytes blob_id = 1;               // optional 16-byte UUID to resume an uncommitted upload
+  BlobKind kind = 2;
+  uint64 total_size = 3;           // full ciphertext size in bytes
+}
+
+message BlobUploadReady {
+  bytes blob_id = 1;
+  string token = 2;                // short-lived bearer token for PATCH /v1/blobs/{hex}
+  uint64 offset = 3;               // bytes already uploaded
+  uint32 max_chunk_bytes = 4;
+  int64 expires_at_ms = 5;
+}
+
+message BlobFinishUpload {
+  bytes blob_id = 1;
+  bytes sha256 = 2;                // SHA-256 of full ciphertext
+}
+
+message BlobInitDownload {
+  bytes blob_id = 1;
+}
+
+message BlobDownloadReady {
+  bytes blob_id = 1;
+  string token = 2;                // short-lived bearer token for GET /v1/blobs/{hex}
+  uint64 size = 3;
+  bytes sha256 = 4;
+}
+
+message BlobDelete {
+  bytes blob_id = 1;
+}
+
+// ---------------------------------------------------------------------------
+// GroupInfo for MLS external-commit rejoin (M4: F166).
+
+message PutGroupInfo {
+  bytes group_id = 1;
+  uint64 epoch = 2;
+  bytes data = 3;
+}
+
+message FetchGroupInfo {
+  bytes group_id = 1;
+}
+
+message GroupInfoBlob {
+  bytes group_id = 1;
+  uint64 epoch = 2;
+  bytes data = 3;
+}
+
+message ListAccountGroups {}
+
+message AccountGroups {
+  repeated bytes group_ids = 1;
+}
+
+// ---------------------------------------------------------------------------
+// Backups and account recovery (M4: F149, F166).
+
+message FetchAccountBackup {
+  string email = 1;                // required when unauthenticated
+  string password = 2;             // required when unauthenticated
+}
+
+message AccountBackupInfo {
+  bytes account_id = 1;
+  bytes blob_id = 2;
+  string token = 3;
+  uint64 size = 4;
+  bytes sha256 = 5;
+  int64 created_at_ms = 6;
+}
+
+message ResetIdentity {
+  string email = 1;
+  string password = 2;
+  bytes account_identity_key = 3;  // new ML-DSA-65 public key
+  DeviceCert device_cert = 4;      // signed by the new AIK
+}
+
+// ---------------------------------------------------------------------------
+// Account deletion (M4: F019).
+
+message DeleteAccount {
+  string password = 1;
+}
+
+message AccountDeleted {}
+
+// ---------------------------------------------------------------------------
+// UnifiedPush and Web Push (M4: F219, F227).
+
+enum PushMode {
+  PUSH_MODE_UNSPECIFIED = 0;
+  PUSH_MODE_NONE = 1;
+  PUSH_MODE_BUILT_IN = 2;
+  PUSH_MODE_EXTERNAL = 3;
+}
+
+message SetPushConfig {
+  PushMode mode = 1;
+  string endpoint = 2;             // EXTERNAL only: Web Push endpoint URL
+  bytes p256dh = 3;                // EXTERNAL only: 65-byte uncompressed P-256 public key
+  bytes auth = 4;                  // EXTERNAL only: 16-byte Web Push auth secret
+}
+
+message PushConfigInfo {
+  PushMode mode = 1;
+  string vapid_public_key = 2;     // base64url uncompressed P-256 server VAPID public key
+  string endpoint_base = 3;        // e.g. "/v1/up/"
+}
+
+message RegisterUpApp {
+  string app_id = 1;
+  string token = 2;
+}
+
+message UpAppRegistered {
+  string token = 1;
+  string endpoint = 2;             // path "/v1/up/<server_token>"
+  string vapid_public_key = 3;
+}
+
+message UnregisterUpApp {
+  string token = 1;
+}
+
+message PushWake {
+  string token = 1;
+  bytes payload = 2;
 }

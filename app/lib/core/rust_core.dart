@@ -230,6 +230,9 @@ class RustCore implements MsvCore {
       nudges: s.nudges,
       sounds: s.sounds,
       discoverable: s.discoverable,
+      linkPreviews: s.linkPreviews,
+      autoDownloadUnmetered: s.autoDownloadUnmetered.toInt(),
+      autoDownloadMetered: s.autoDownloadMetered.toInt(),
     );
   }
 
@@ -241,6 +244,9 @@ class RustCore implements MsvCore {
           nudges: settings.nudges,
           sounds: settings.sounds,
           discoverable: settings.discoverable,
+          linkPreviews: settings.linkPreviews,
+          autoDownloadUnmetered: BigInt.from(settings.autoDownloadUnmetered),
+          autoDownloadMetered: BigInt.from(settings.autoDownloadMetered),
         ),
       ));
 
@@ -300,6 +306,7 @@ class RustCore implements MsvCore {
               ],
               urgent: msg.urgent,
               silent: msg.silent,
+              linkPreview: msg.linkPreview == null ? null : _toLinkPreview(msg.linkPreview!),
             ),
           )));
 
@@ -476,6 +483,152 @@ class RustCore implements MsvCore {
   @override
   Future<void> markVerified(AccountId accountId, bool verified) =>
       _guard(() => rs.markVerified(accountId: accountId.bytes, verified: verified));
+
+  // -------------------------------------------------------------------------
+  // M4: Attachments, gallery, link previews, backups, recovery, deletion, push
+  // -------------------------------------------------------------------------
+
+  @override
+  Future<MessageId> sendAttachment(ConversationId conv, SendAttachment attachment) async =>
+      Uuid(await _guard(() => rs.sendAttachment(
+            conv: conv.bytes,
+            attachment: rs.SendAttachment(
+              kind: _toAttachmentKind(attachment.kind),
+              fileName: attachment.fileName,
+              mimeType: attachment.mimeType,
+              data: attachment.data,
+              thumbnail: attachment.thumbnail,
+              width: attachment.width,
+              height: attachment.height,
+              durationMs: attachment.durationMs,
+              waveform: Uint8List.fromList(attachment.waveform),
+              caption: attachment.caption,
+              replyTo: attachment.replyTo?.bytes,
+              urgent: attachment.urgent,
+              silent: attachment.silent,
+            ),
+          )));
+
+  @override
+  Future<Uint8List> downloadAttachment(ConversationId conv, MessageId messageId) =>
+      _guard(() => rs.downloadAttachment(conv: conv.bytes, messageId: messageId.bytes));
+
+  @override
+  Future<List<MessageView>> conversationMedia(ConversationId conv,
+          {MediaFilter filter = MediaFilter.all, int limit = 100}) async =>
+      (await _guard(() => rs.conversationMedia(
+            conv: conv.bytes,
+            filter: _toMediaFilter(filter),
+            limit: limit,
+          )))
+          .map(_message)
+          .toList();
+
+  @override
+  Future<LinkPreviewView?> fetchLinkPreview(String url) async {
+    final p = await _guard(() => rs.fetchLinkPreview(url: url));
+    return p == null ? null : _fromLinkPreview(p);
+  }
+
+  @override
+  Future<String> recoveryKey() => _guard(rs.recoveryKey);
+
+  @override
+  Future<void> setRecoveryKey(String words) => _guard(() => rs.setRecoveryKey(words: words));
+
+  @override
+  Future<BackupInfo> createBackup() async {
+    final b = await _guard(rs.createBackup);
+    return BackupInfo(createdAt: b.createdAt, size: b.size.toInt());
+  }
+
+  @override
+  Future<BackupInfo> exportBackupFile(String path) async {
+    final b = await _guard(() => rs.exportBackupFile(path: path));
+    return BackupInfo(createdAt: b.createdAt, size: b.size.toInt());
+  }
+
+  @override
+  Future<AccountSummary> restoreFromServer({
+    required String serverUrl,
+    required String email,
+    required String password,
+    required String recoveryKey,
+    required DeviceKind deviceKind,
+    required String deviceName,
+  }) async =>
+      _account(await _guard(() => rs.restoreFromServer(
+            serverUrl: serverUrl,
+            email: email,
+            password: password,
+            recoveryKey: recoveryKey,
+            deviceKind: _toDeviceKind(deviceKind),
+            deviceName: deviceName,
+          )));
+
+  @override
+  Future<AccountSummary> restoreFromFile({
+    required String path,
+    required String recoveryKey,
+    required DeviceKind deviceKind,
+    required String deviceName,
+  }) async =>
+      _account(await _guard(() => rs.restoreFromFile(
+            path: path,
+            recoveryKey: recoveryKey,
+            deviceKind: _toDeviceKind(deviceKind),
+            deviceName: deviceName,
+          )));
+
+  @override
+  Future<AccountSummary> resetIdentity({
+    required String serverUrl,
+    required String email,
+    required String password,
+    required DeviceKind deviceKind,
+    required String deviceName,
+  }) async =>
+      _account(await _guard(() => rs.resetIdentity(
+            serverUrl: serverUrl,
+            email: email,
+            password: password,
+            deviceKind: _toDeviceKind(deviceKind),
+            deviceName: deviceName,
+          )));
+
+  @override
+  Future<void> deleteAccount(String password) =>
+      _guard(() => rs.deleteAccount(password: password));
+
+  @override
+  Future<PushConfigInfo> setPushConfig(PushConfig config) async {
+    final info = await _guard(() => rs.setPushConfig(
+          config: rs.PushConfig(
+            mode: _toPushMode(config.mode),
+            endpoint: config.endpoint,
+            p256Dh: config.p256dh ?? Uint8List(0),
+            auth: config.auth ?? Uint8List(0),
+          ),
+        ));
+    return PushConfigInfo(
+      mode: _fromPushMode(info.mode),
+      vapidPublicKey: info.vapidPublicKey,
+      endpointBase: info.endpointBase,
+    );
+  }
+
+  @override
+  Future<UpAppRegistration> registerUpApp(String appId, String token) async {
+    final r = await _guard(() => rs.registerUpApp(appId: appId, token: token));
+    return UpAppRegistration(
+      token: r.token,
+      endpoint: r.endpoint,
+      vapidPublicKey: r.vapidPublicKey,
+    );
+  }
+
+  @override
+  Future<void> unregisterUpApp(String token) => _guard(() => rs.unregisterUpApp(token: token));
 }
 
 // ---------------------------------------------------------------------------
@@ -618,14 +771,83 @@ MessageStatus _status(rs.MessageStatus s) => switch (s) {
       rs.MessageStatus.failed => MessageStatus.failed,
     };
 
+rs.AttachmentKind _toAttachmentKind(AttachmentKind k) => switch (k) {
+      AttachmentKind.file => rs.AttachmentKind.file,
+      AttachmentKind.image => rs.AttachmentKind.image,
+      AttachmentKind.voiceNote => rs.AttachmentKind.voiceNote,
+      AttachmentKind.videoNote => rs.AttachmentKind.videoNote,
+      AttachmentKind.video => rs.AttachmentKind.video,
+    };
+
+AttachmentKind _fromAttachmentKind(rs.AttachmentKind k) => switch (k) {
+      rs.AttachmentKind.file => AttachmentKind.file,
+      rs.AttachmentKind.image => AttachmentKind.image,
+      rs.AttachmentKind.voiceNote => AttachmentKind.voiceNote,
+      rs.AttachmentKind.videoNote => AttachmentKind.videoNote,
+      rs.AttachmentKind.video => AttachmentKind.video,
+    };
+
+rs.MediaFilter _toMediaFilter(MediaFilter f) => switch (f) {
+      MediaFilter.all => rs.MediaFilter.all,
+      MediaFilter.media => rs.MediaFilter.media,
+      MediaFilter.files => rs.MediaFilter.files,
+      MediaFilter.voice => rs.MediaFilter.voice,
+    };
+
+rs.PushMode _toPushMode(PushMode m) => switch (m) {
+      PushMode.none => rs.PushMode.none,
+      PushMode.builtIn => rs.PushMode.builtIn,
+      PushMode.external => rs.PushMode.external_,
+    };
+
+PushMode _fromPushMode(rs.PushMode m) => switch (m) {
+      rs.PushMode.none => PushMode.none,
+      rs.PushMode.builtIn => PushMode.builtIn,
+      rs.PushMode.external_ => PushMode.external,
+    };
+
+rs.LinkPreviewView _toLinkPreview(LinkPreviewView lp) => rs.LinkPreviewView(
+      url: lp.url,
+      title: lp.title,
+      description: lp.description,
+      siteName: lp.siteName,
+      thumbnail: lp.thumbnail,
+    );
+
+LinkPreviewView _fromLinkPreview(rs.LinkPreviewView lp) => LinkPreviewView(
+      url: lp.url,
+      title: lp.title,
+      description: lp.description,
+      siteName: lp.siteName,
+      thumbnail: lp.thumbnail,
+    );
+
 MessageBody _body(rs.MessageBody b) => switch (b.kind) {
-      rs.MessageBodyKind.text => TextBody(b.text, markdown: b.markdown),
+      rs.MessageBodyKind.text => TextBody(
+          b.text,
+          markdown: b.markdown,
+          linkPreview: b.linkPreview == null ? null : _fromLinkPreview(b.linkPreview!),
+        ),
+      rs.MessageBodyKind.attachment when b.attachment != null => AttachmentBody(AttachmentView(
+          blobId: Uuid(b.attachment!.blobId),
+          mimeType: b.attachment!.mimeType,
+          size: b.attachment!.size.toInt(),
+          fileName: b.attachment!.fileName,
+          thumbnail: b.attachment!.thumbnail,
+          width: b.attachment!.width,
+          height: b.attachment!.height,
+          kind: _fromAttachmentKind(b.attachment!.kind),
+          durationMs: b.attachment!.durationMs,
+          waveform: b.attachment!.waveform,
+          caption: b.attachment!.caption,
+          dangerous: b.attachment!.dangerous,
+        )),
       rs.MessageBodyKind.nudge => const NudgeBody(),
       rs.MessageBodyKind.system => switch (_system(b.system)) {
           final e? => SystemBody(e),
           null => const UnsupportedBody(),
         },
-      rs.MessageBodyKind.unsupported => const UnsupportedBody(),
+      rs.MessageBodyKind.unsupported || rs.MessageBodyKind.attachment => const UnsupportedBody(),
     };
 
 SystemEvent? _system(rs.SystemEvent? e) {
@@ -758,6 +980,8 @@ CoreEvent? _event(rs.CoreEvent e) {
     rs.CoreEventKind.deviceRevoked => const DeviceRevoked(),
     rs.CoreEventKind.integrityWarning when conv != null =>
       IntegrityWarning(conv, e.detail ?? ''),
+    rs.CoreEventKind.pushWake => PushWakeEvent(e.detail ?? '', e.payload ?? Uint8List(0)),
+    rs.CoreEventKind.accountDeleted => const AccountDeletedEvent(),
     _ => null,
   };
 }

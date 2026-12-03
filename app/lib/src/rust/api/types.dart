@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 class AccountSummary {
   final Uint8List accountId;
@@ -61,6 +61,89 @@ class Anchor {
           runtimeType == other.runtimeType &&
           messageId == other.messageId &&
           atTime == other.atTime;
+}
+
+enum AttachmentKind { file, image, voiceNote, videoNote, video }
+
+class AttachmentView {
+  final Uint8List blobId;
+  final String mimeType;
+  final BigInt size;
+  final String fileName;
+  final Uint8List? thumbnail;
+  final int width;
+  final int height;
+  final AttachmentKind kind;
+  final int durationMs;
+  final Uint8List waveform;
+  final String caption;
+  final bool dangerous;
+
+  const AttachmentView({
+    required this.blobId,
+    required this.mimeType,
+    required this.size,
+    required this.fileName,
+    this.thumbnail,
+    required this.width,
+    required this.height,
+    required this.kind,
+    required this.durationMs,
+    required this.waveform,
+    required this.caption,
+    required this.dangerous,
+  });
+
+  @override
+  int get hashCode =>
+      blobId.hashCode ^
+      mimeType.hashCode ^
+      size.hashCode ^
+      fileName.hashCode ^
+      thumbnail.hashCode ^
+      width.hashCode ^
+      height.hashCode ^
+      kind.hashCode ^
+      durationMs.hashCode ^
+      waveform.hashCode ^
+      caption.hashCode ^
+      dangerous.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AttachmentView &&
+          runtimeType == other.runtimeType &&
+          blobId == other.blobId &&
+          mimeType == other.mimeType &&
+          size == other.size &&
+          fileName == other.fileName &&
+          thumbnail == other.thumbnail &&
+          width == other.width &&
+          height == other.height &&
+          kind == other.kind &&
+          durationMs == other.durationMs &&
+          waveform == other.waveform &&
+          caption == other.caption &&
+          dangerous == other.dangerous;
+}
+
+class BackupInfo {
+  final PlatformInt64 createdAt;
+  final BigInt size;
+
+  const BackupInfo({required this.createdAt, required this.size});
+
+  @override
+  int get hashCode => createdAt.hashCode ^ size.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BackupInfo &&
+          runtimeType == other.runtimeType &&
+          createdAt == other.createdAt &&
+          size == other.size;
 }
 
 class BuddyGroup {
@@ -377,6 +460,7 @@ class CoreEvent {
   final String? stage;
   final String? error;
   final String? detail;
+  final Uint8List? payload;
   final bool flag;
 
   const CoreEvent({
@@ -394,6 +478,7 @@ class CoreEvent {
     this.stage,
     this.error,
     this.detail,
+    this.payload,
     required this.flag,
   });
 
@@ -413,6 +498,7 @@ class CoreEvent {
       stage.hashCode ^
       error.hashCode ^
       detail.hashCode ^
+      payload.hashCode ^
       flag.hashCode;
 
   @override
@@ -434,6 +520,7 @@ class CoreEvent {
           stage == other.stage &&
           error == other.error &&
           detail == other.detail &&
+          payload == other.payload &&
           flag == other.flag;
 }
 
@@ -454,6 +541,8 @@ enum CoreEventKind {
   notificationCleared,
   deviceRevoked,
   integrityWarning,
+  pushWake,
+  accountDeleted,
 }
 
 enum DeviceKind { desktop, phone, bot }
@@ -542,6 +631,41 @@ class InviteLink {
           expiresAt == other.expiresAt;
 }
 
+class LinkPreviewView {
+  final String url;
+  final String title;
+  final String description;
+  final String siteName;
+  final Uint8List? thumbnail;
+
+  const LinkPreviewView({
+    required this.url,
+    required this.title,
+    required this.description,
+    required this.siteName,
+    this.thumbnail,
+  });
+
+  @override
+  int get hashCode =>
+      url.hashCode ^
+      title.hashCode ^
+      description.hashCode ^
+      siteName.hashCode ^
+      thumbnail.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LinkPreviewView &&
+          runtimeType == other.runtimeType &&
+          url == other.url &&
+          title == other.title &&
+          description == other.description &&
+          siteName == other.siteName &&
+          thumbnail == other.thumbnail;
+}
+
 class LinkSession {
   final String? qr;
 
@@ -557,6 +681,8 @@ class LinkSession {
           runtimeType == other.runtimeType &&
           qr == other.qr;
 }
+
+enum MediaFilter { all, media, files, voice }
 
 class MemberView {
   final Uint8List accountId;
@@ -614,25 +740,34 @@ class Mention {
           length == other.length;
 }
 
-/// `Text { body, markdown } | Nudge | System(SystemEvent) | Unsupported`.
+/// `Text { body, markdown, link_preview } | Attachment | Nudge | System | Unsupported`.
 class MessageBody {
   final MessageBodyKind kind;
 
   /// The text of a `Text` body (empty otherwise).
   final String text;
   final bool markdown;
+  final LinkPreviewView? linkPreview;
+  final AttachmentView? attachment;
   final SystemEvent? system;
 
   const MessageBody({
     required this.kind,
     required this.text,
     required this.markdown,
+    this.linkPreview,
+    this.attachment,
     this.system,
   });
 
   @override
   int get hashCode =>
-      kind.hashCode ^ text.hashCode ^ markdown.hashCode ^ system.hashCode;
+      kind.hashCode ^
+      text.hashCode ^
+      markdown.hashCode ^
+      linkPreview.hashCode ^
+      attachment.hashCode ^
+      system.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -642,10 +777,12 @@ class MessageBody {
           kind == other.kind &&
           text == other.text &&
           markdown == other.markdown &&
+          linkPreview == other.linkPreview &&
+          attachment == other.attachment &&
           system == other.system;
 }
 
-enum MessageBodyKind { text, nudge, system, unsupported }
+enum MessageBodyKind { text, attachment, nudge, system, unsupported }
 
 enum MessageStatus { queued, sent, delivered, read, failed }
 
@@ -823,6 +960,61 @@ class ProfileView {
           awayMessage == other.awayMessage;
 }
 
+class PushConfig {
+  final PushMode mode;
+  final String endpoint;
+  final Uint8List p256Dh;
+  final Uint8List auth;
+
+  const PushConfig({
+    required this.mode,
+    required this.endpoint,
+    required this.p256Dh,
+    required this.auth,
+  });
+
+  @override
+  int get hashCode =>
+      mode.hashCode ^ endpoint.hashCode ^ p256Dh.hashCode ^ auth.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PushConfig &&
+          runtimeType == other.runtimeType &&
+          mode == other.mode &&
+          endpoint == other.endpoint &&
+          p256Dh == other.p256Dh &&
+          auth == other.auth;
+}
+
+class PushConfigInfo {
+  final PushMode mode;
+  final String vapidPublicKey;
+  final String endpointBase;
+
+  const PushConfigInfo({
+    required this.mode,
+    required this.vapidPublicKey,
+    required this.endpointBase,
+  });
+
+  @override
+  int get hashCode =>
+      mode.hashCode ^ vapidPublicKey.hashCode ^ endpointBase.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PushConfigInfo &&
+          runtimeType == other.runtimeType &&
+          mode == other.mode &&
+          vapidPublicKey == other.vapidPublicKey &&
+          endpointBase == other.endpointBase;
+}
+
+enum PushMode { none, builtIn, external_ }
+
 class QuotedView {
   final Uint8List messageId;
   final Uint8List sender;
@@ -936,6 +1128,73 @@ class SearchHit {
           snippet == other.snippet;
 }
 
+class SendAttachment {
+  final AttachmentKind kind;
+  final String fileName;
+  final String mimeType;
+  final Uint8List data;
+  final Uint8List? thumbnail;
+  final int width;
+  final int height;
+  final int durationMs;
+  final Uint8List waveform;
+  final String caption;
+  final Uint8List? replyTo;
+  final bool urgent;
+  final bool silent;
+
+  const SendAttachment({
+    required this.kind,
+    required this.fileName,
+    required this.mimeType,
+    required this.data,
+    this.thumbnail,
+    required this.width,
+    required this.height,
+    required this.durationMs,
+    required this.waveform,
+    required this.caption,
+    this.replyTo,
+    required this.urgent,
+    required this.silent,
+  });
+
+  @override
+  int get hashCode =>
+      kind.hashCode ^
+      fileName.hashCode ^
+      mimeType.hashCode ^
+      data.hashCode ^
+      thumbnail.hashCode ^
+      width.hashCode ^
+      height.hashCode ^
+      durationMs.hashCode ^
+      waveform.hashCode ^
+      caption.hashCode ^
+      replyTo.hashCode ^
+      urgent.hashCode ^
+      silent.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SendAttachment &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          fileName == other.fileName &&
+          mimeType == other.mimeType &&
+          data == other.data &&
+          thumbnail == other.thumbnail &&
+          width == other.width &&
+          height == other.height &&
+          durationMs == other.durationMs &&
+          waveform == other.waveform &&
+          caption == other.caption &&
+          replyTo == other.replyTo &&
+          urgent == other.urgent &&
+          silent == other.silent;
+}
+
 class SendText {
   final String body;
   final bool markdown;
@@ -943,6 +1202,7 @@ class SendText {
   final List<Mention> mentions;
   final bool urgent;
   final bool silent;
+  final LinkPreviewView? linkPreview;
 
   const SendText({
     required this.body,
@@ -951,6 +1211,7 @@ class SendText {
     required this.mentions,
     required this.urgent,
     required this.silent,
+    this.linkPreview,
   });
 
   @override
@@ -960,7 +1221,8 @@ class SendText {
       replyTo.hashCode ^
       mentions.hashCode ^
       urgent.hashCode ^
-      silent.hashCode;
+      silent.hashCode ^
+      linkPreview.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -972,7 +1234,8 @@ class SendText {
           replyTo == other.replyTo &&
           mentions == other.mentions &&
           urgent == other.urgent &&
-          silent == other.silent;
+          silent == other.silent &&
+          linkPreview == other.linkPreview;
 }
 
 class Settings {
@@ -981,6 +1244,9 @@ class Settings {
   final bool nudges;
   final bool sounds;
   final bool discoverable;
+  final bool linkPreviews;
+  final BigInt autoDownloadUnmetered;
+  final BigInt autoDownloadMetered;
 
   const Settings({
     required this.readReceipts,
@@ -988,6 +1254,9 @@ class Settings {
     required this.nudges,
     required this.sounds,
     required this.discoverable,
+    required this.linkPreviews,
+    required this.autoDownloadUnmetered,
+    required this.autoDownloadMetered,
   });
 
   @override
@@ -996,7 +1265,10 @@ class Settings {
       typingIndicators.hashCode ^
       nudges.hashCode ^
       sounds.hashCode ^
-      discoverable.hashCode;
+      discoverable.hashCode ^
+      linkPreviews.hashCode ^
+      autoDownloadUnmetered.hashCode ^
+      autoDownloadMetered.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1007,7 +1279,10 @@ class Settings {
           typingIndicators == other.typingIndicators &&
           nudges == other.nudges &&
           sounds == other.sounds &&
-          discoverable == other.discoverable;
+          discoverable == other.discoverable &&
+          linkPreviews == other.linkPreviews &&
+          autoDownloadUnmetered == other.autoDownloadUnmetered &&
+          autoDownloadMetered == other.autoDownloadMetered;
 }
 
 /// A system message; which fields are set depends on `kind` (as in CORE_API).
@@ -1072,4 +1347,29 @@ enum SystemEventKind {
   disappearingChanged,
   adminChanged,
   avatarChanged,
+}
+
+class UpAppRegistration {
+  final String token;
+  final String endpoint;
+  final String vapidPublicKey;
+
+  const UpAppRegistration({
+    required this.token,
+    required this.endpoint,
+    required this.vapidPublicKey,
+  });
+
+  @override
+  int get hashCode =>
+      token.hashCode ^ endpoint.hashCode ^ vapidPublicKey.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is UpAppRegistration &&
+          runtimeType == other.runtimeType &&
+          token == other.token &&
+          endpoint == other.endpoint &&
+          vapidPublicKey == other.vapidPublicKey;
 }

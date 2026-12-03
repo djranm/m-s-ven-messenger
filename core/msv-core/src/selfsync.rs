@@ -50,19 +50,24 @@ const SNAPSHOT_BUDGET: usize = 160 << 10;
 
 /// The synced settings; defaults (all on) until a snapshot was stored.
 pub fn content_settings(c: &Connection) -> Result<account_data::Settings> {
+    let def = Settings::default();
     Ok(match kv_get(c, KV_SETTINGS)? {
         Some(b) => account_data::Settings::decode(b.as_slice())?,
         None => account_data::Settings {
-            read_receipts: true,
-            typing_indicators: true,
-            nudges: true,
+            read_receipts: def.read_receipts,
+            typing_indicators: def.typing_indicators,
+            nudges: def.nudges,
             urgent_allowed: vec![],
-            sounds: true,
+            sounds: def.sounds,
+            link_previews: Some(def.link_previews),
+            auto_download_unmetered: Some(def.auto_download_unmetered),
+            auto_download_metered: Some(def.auto_download_metered),
         },
     })
 }
 
 pub fn settings(c: &Connection) -> Result<Settings> {
+    let def = Settings::default();
     let s = content_settings(c)?;
     Ok(Settings {
         read_receipts: s.read_receipts,
@@ -70,6 +75,11 @@ pub fn settings(c: &Connection) -> Result<Settings> {
         nudges: s.nudges,
         sounds: s.sounds,
         discoverable: kv_get_u64(c, KV_DISCOVERABLE)? != 2,
+        link_previews: s.link_previews.unwrap_or(def.link_previews),
+        auto_download_unmetered: s
+            .auto_download_unmetered
+            .unwrap_or(def.auto_download_unmetered),
+        auto_download_metered: s.auto_download_metered.unwrap_or(def.auto_download_metered),
     })
 }
 
@@ -82,6 +92,9 @@ pub fn set_settings(c: &Connection, s: &Settings) -> Result<bool> {
         nudges: s.nudges,
         sounds: s.sounds,
         urgent_allowed: old.urgent_allowed.clone(),
+        link_previews: Some(s.link_previews),
+        auto_download_unmetered: Some(s.auto_download_unmetered),
+        auto_download_metered: Some(s.auto_download_metered),
     };
     if new == old && kv_get(c, KV_SETTINGS)?.is_some() {
         return Ok(false);

@@ -647,6 +647,58 @@ pub fn process_with_policy(
         .map_err(|e| MlsError::Rejected(format!("not a protocol message: {e:?}")))?;
     let processed = group.process_message(p, pm).map_err(classify("process"))?;
     let sender_cred = processed.credential().clone();
+    if matches!(processed.sender(), Sender::NewMemberCommit) {
+        let ProcessedMessageContent::StagedCommitMessage(sc) = processed.into_content() else {
+            return Err(MlsError::Rejected("external sender with non-commit".into()));
+        };
+        if sc.group_context().ciphersuite() != CIPHERSUITE {
+            return Err(MlsError::Rejected(
+                "external commit changes ciphersuite".into(),
+            ));
+        }
+        let leaf = sc
+            .update_path_leaf_node()
+            .ok_or_else(|| MlsError::Rejected("external commit missing leaf".into()))?;
+        let joiner = verify_leaf(leaf.credential(), leaf.signature_key().as_slice(), aiks)?;
+        let before = leaves(group);
+        if !before.iter().any(|l| l.account == joiner.account_id) {
+            return Err(MlsError::Rejected(
+                "external commit from account not in group".into(),
+            ));
+        }
+        if sc.add_proposals().next().is_some()
+            || sc.remove_proposals().next().is_some()
+            || sc.update_proposals().next().is_some()
+        {
+            return Err(MlsError::Rejected(
+                "external commit carries unexpected proposals".into(),
+            ));
+        }
+        let info = CommitInfo {
+            committer: Leaf {
+                index: u32::MAX,
+                account: joiner.account_id,
+                device: joiner.device_id,
+                kind: joiner.kind,
+            },
+            before,
+            before_meta: meta_bytes(group.extensions()),
+            adds: vec![joiner.clone()],
+            removes: vec![],
+            new_meta: None,
+            self_removed: false,
+        };
+        policy(&info)?;
+        group
+            .merge_staged_commit(p, *sc)
+            .map_err(classify("merge external commit"))?;
+        let members = verify_members(group.members(), aiks)?;
+        return Ok(Processed::Commit {
+            sender: joiner,
+            members,
+            info,
+        });
+    }
     let sender_idx = match processed.sender() {
         Sender::Member(idx) => *idx,
         other => return Ok(Processed::Ignored(format!("sender {other:?}"))),
@@ -798,4 +850,71 @@ pub fn member_devices(group: &MlsGroup) -> Vec<(Id, Id)> {
             ))
         })
         .collect()
+}
+
+/// Exports the group's signed `VerifiableGroupInfo` (including ratchet tree)
+/// so restored or queue-expired devices can rejoin via MLS external commit (F166).
+pub fn export_group_info(p: &MlsProvider<'_>, group: &MlsGroup, id: &Identity) -> Result<Vec<u8>> {
+    let out = group
+        .export_group_info(p.crypto(), &id.device.signature_key_pair(), true)
+        .map_err(crate::error::mls_err("export group info"))?;
+    Ok(out.tls_serialize_detached()?)
+}
+
+/// Joins an existing MLS group via an External Commit (F166).
+/// Returns `(Joined, serialized_commit)` with the external commit pending until
+/// the server accepts it ([`merge_pending`]).
+pub fn join_by_external_commit(
+    p: &MlsProvider<'_>,
+    id: &Identity,
+    group_info_bytes: &[u8],
+    aiks: &dyn AikResolver,
+) -> Result<(Joined, Vec<u8>), MlsError> {
+    let msg_in = MlsMessageIn::tls_deserialize_exact(group_info_bytes)
+        .map_err(|e| MlsError::Rejected(format!("group info: {e}")))?;
+    let verifiable = match msg_in.extract() {
+        MlsMessageBodyIn::GroupInfo(gi) => gi,
+        _ => return Err(MlsError::Rejected("not a GroupInfo message".into())),
+    };
+    if verifiable.ciphersuite() != CIPHERSUITE {
+        return Err(MlsError::Rejected(format!(
+            "group info ciphersuite {:?} not allowed",
+            verifiable.ciphersuite()
+        )));
+    }
+    let signer = id.device.signature_key_pair();
+    let leaf_params = LeafNodeParameters::builder()
+        .with_capabilities(capabilities())
+        .build();
+    let (group, bundle) = MlsGroup::external_commit_builder()
+        .with_config(group_config())
+        .build_group(p, verifiable, credential_with_key(id))
+        .map_err(classify("external commit build_group"))?
+        .leaf_node_parameters(leaf_params)
+        .load_psks(p.storage())
+        .map_err(|e| MlsError::Core(CoreError::storage(format!("external commit psk: {e:?}"))))?
+        .build(p.rand(), p.crypto(), &signer, |_| true)
+        .map_err(classify("external commit build"))?
+        .finalize(p)
+        .map_err(classify("external commit finalize"))?;
+    let members = verify_members(group.members(), aiks)?;
+    let meta_bytes = meta_bytes(group.extensions()).unwrap_or_default();
+    let meta = GroupMeta::decode(meta_bytes.as_slice())
+        .map_err(|e| MlsError::Rejected(format!("group meta: {e}")))?;
+    let group_id = id_from(group.group_id().as_slice(), "group id").map_err(MlsError::Core)?;
+    let commit = bundle
+        .commit()
+        .tls_serialize_detached()
+        .map_err(|e| MlsError::Core(CoreError::from(e)))?;
+    Ok((
+        Joined {
+            group,
+            meta,
+            meta_bytes,
+            adder: None,
+            members,
+            group_id,
+        },
+        commit,
+    ))
 }

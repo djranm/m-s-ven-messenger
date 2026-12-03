@@ -315,6 +315,8 @@ fn stage(
         mls_message: commit,
         routing: Some(groups::routing_for(&info)),
         welcome,
+        group_info: vec![],
+        external_commit: false,
     };
     tracing::debug!(group = %hex::encode(&gid[..4]), %intent, commit = submit.mls_message.len(), welcome = submit.welcome.len(), "group commit");
     outbox_insert(

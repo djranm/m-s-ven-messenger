@@ -393,6 +393,9 @@ async fn existing_as_a(sh: &Arc<Shared>, mut mb: Mailbox, me: Ephemeral, psk: &[
     mb.post(seal(&peer, psk, &mb.link_id, SIDE_A, &ident)?)
         .await?;
     progress(sh, "identity_sent");
+    if let Some(hist) = upload_history_payload(sh).await {
+        let _ = mb.post(seal(&peer, psk, &mb.link_id, SIDE_A, &hist)?).await;
+    }
     let done = mb.next_sealed(&me, psk, SIDE_B).await?;
     existing_done(sh, done).await
 }
@@ -432,8 +435,80 @@ async fn existing_as_b(sh: &Arc<Shared>, q: LinkQr) -> Result<()> {
     mb.post(seal(&peer, &q.psk, &q.link_id, SIDE_B, &ident)?)
         .await?;
     progress(sh, "identity_sent");
+    if let Some(hist) = upload_history_payload(sh).await {
+        let _ = mb
+            .post(seal(&peer, &q.psk, &q.link_id, SIDE_B, &hist)?)
+            .await;
+    }
     let done = mb.next_sealed(&me, &q.psk, SIDE_A).await?;
     existing_done(sh, done).await
+}
+
+/// F167: builds and uploads a history archive (reusing the BackupArchive format)
+/// encrypted under a fresh random key, returning a `LinkHistory` payload for the HPKE channel.
+async fn upload_history_payload(sh: &Arc<Shared>) -> Option<LinkPayload> {
+    let conn = sh.connection().ok()?;
+    let (url, ct, key, sum) = {
+        let db = sh.db().ok()?;
+        let c = db.store.conn();
+        let ident = db.ident().ok()?;
+        let pin = storage::load_server_pin(c).ok()??;
+        let arch = crate::backup::export_archive(c, ident, &pin, false, sh.now()).ok()?;
+        let raw = arch.encode_to_vec();
+        let (ct, key, sum) = crate::blobs::encrypt_blob(&raw).ok()?;
+        (pin.url, ct, key, sum)
+    };
+    let blob_id = crate::blobs::upload_blob(
+        &conn,
+        &sh.tls,
+        &url,
+        wire::BlobKind::History,
+        &ct,
+        &sum,
+        None,
+    )
+    .await
+    .ok()?;
+    Some(LinkPayload {
+        body: Some(LBody::History(content::LinkHistory {
+            blob_id: blob_id.to_vec(),
+            key: key.to_vec(),
+            sha256: sum.to_vec(),
+        })),
+    })
+}
+
+async fn apply_link_history(
+    sh: &Arc<Shared>,
+    conn: &Arc<Connection>,
+    url: &str,
+    h: content::LinkHistory,
+) {
+    let Ok(blob_id) = id_from(&h.blob_id, "history blob") else {
+        return;
+    };
+    if h.key.len() != 32 || h.sha256.len() != 32 {
+        return;
+    }
+    let Ok(ct) = crate::blobs::download_blob(conn, &sh.tls, url, &blob_id, &h.sha256).await else {
+        return;
+    };
+    let mut key = [0u8; 32];
+    key.copy_from_slice(&h.key);
+    let Ok(plain) = crate::blobs::decrypt_blob(&ct, &key, &h.sha256) else {
+        return;
+    };
+    let Ok(arch) = content::BackupArchive::decode(plain.as_slice()) else {
+        return;
+    };
+    if let Ok(db) = sh.db()
+        && let Ok(ident) = db.ident()
+    {
+        let me = ident.account_id;
+        let _ = crate::backup::import_archive(db.store.conn(), &me, &arch, sh.now());
+    }
+    sh.emit(Event::ContactsChanged);
+    sh.emit(Event::ConversationsChanged);
 }
 
 async fn existing_done(sh: &Arc<Shared>, done: LinkPayload) -> Result<()> {
@@ -527,6 +602,14 @@ async fn new_as_a(
     };
     progress(sh, "identity_received");
     let res = adopt_identity(sh, &conn, url, ident, dev).await;
+    if res.is_ok()
+        && let Ok(Ok(LinkPayload {
+            body: Some(LBody::History(h)),
+        })) =
+            tokio::time::timeout(Duration::from_secs(10), mb.next_sealed(&me, psk, SIDE_B)).await
+    {
+        apply_link_history(sh, &conn, url, h).await;
+    }
     let done = LinkPayload {
         body: Some(LBody::Done(content::LinkDone {
             device_id: res
@@ -588,6 +671,14 @@ async fn new_as_b(
     };
     progress(sh, "identity_received");
     let res = adopt_identity(sh, &conn, url, ident, dev).await;
+    if res.is_ok()
+        && let Ok(Ok(LinkPayload {
+            body: Some(LBody::History(h)),
+        })) =
+            tokio::time::timeout(Duration::from_secs(10), mb.next_sealed(&me, &q.psk, SIDE_A)).await
+    {
+        apply_link_history(sh, &conn, url, h).await;
+    }
     let done = LinkPayload {
         body: Some(LBody::Done(content::LinkDone {
             device_id: res

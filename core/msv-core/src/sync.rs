@@ -25,6 +25,7 @@ use openmls_libcrux_crypto::CryptoProvider;
 use prost::Message as _;
 use rusqlite::{Connection as Sql, OptionalExtension, params};
 use rustls::ClientConfig;
+use sha2::Digest as _;
 use tokio::sync::{Notify, mpsc, watch};
 
 use crate::api::types::{ConnectionState, CoreOptions, Event, MessageStatus, SystemEvent};
@@ -123,6 +124,8 @@ pub(crate) struct PendingNotify {
 
 /// Set once the server refused this device as revoked (DEVICE_REVOKED).
 pub(crate) const KV_REVOKED: &str = "device_revoked";
+/// Set after restore from backup or QUEUE_EXPIRED so the engine rejoins via external commit.
+pub(crate) const KV_NEEDS_REJOIN: &str = "needs_rejoin";
 /// Diagnostics counter of commits whose Routing didn't match (§5.3).
 pub(crate) const KV_ROUTING_MISMATCHES: &str = "stat_routing_mismatches";
 
@@ -453,12 +456,232 @@ impl Session {
     async fn maintenance(&mut self) -> Result<()> {
         self.replenish_key_packages().await?;
         self.ensure_self_group().await?;
+        self.rejoin_missing_groups().await?;
         self.sync_own_devices().await?;
         self.ensure_dms().await?;
         self.self_updates().await?;
         queue_profile_keys(&*self.sh.db()?)?;
         self.fetch_profiles().await?;
-        self.flush_outbox().await
+        self.flush_outbox().await?;
+        self.maybe_daily_backup().await;
+        Ok(())
+    }
+
+    /// F166: rejoins groups our account belongs to (from backup or queue expiry)
+    /// that we don't yet hold locally, using MLS external commit.
+    async fn rejoin_missing_groups(&mut self) -> Result<()> {
+        let needed = {
+            let db = self.sh.db()?;
+            storage::kv_get_u64(db.store.conn(), KV_NEEDS_REJOIN)? != 0
+        };
+        if !needed {
+            return Ok(());
+        }
+        let resp = match self
+            .conn
+            .request(Body::ListAccountGroups(wire::ListAccountGroups {}))
+            .await
+        {
+            Ok(Body::AccountGroups(g)) => g,
+            Ok(_) => return Ok(()),
+            Err(e) => {
+                tracing::debug!(err = %e, "list account groups skipped");
+                return Ok(());
+            }
+        };
+        let mut missing = Vec::new();
+        {
+            let db = self.sh.db()?;
+            let c = db.store.conn();
+            let p = MlsProvider::new(&db.crypto, c);
+            for raw in resp.group_ids {
+                if let Ok(gid) = id_from(&raw, "group id")
+                    && mls::load_group(&p, &gid)?.is_none()
+                {
+                    missing.push(gid);
+                }
+            }
+        }
+        let mut any_failed = false;
+        for gid in missing {
+            let gi = match self
+                .conn
+                .request(Body::FetchGroupInfo(wire::FetchGroupInfo {
+                    group_id: gid.to_vec(),
+                }))
+                .await
+            {
+                Ok(Body::GroupInfoBlob(b)) if !b.data.is_empty() => b,
+                _ => continue,
+            };
+            let submit = {
+                let db = self.sh.db()?;
+                let id = db.ident()?;
+                let c = db.store.conn();
+                let p = MlsProvider::new(&db.crypto, c);
+                let aiks = Aiks {
+                    c,
+                    me: id.account_id,
+                    my_aik: &db.my_aik,
+                };
+                let (joined, commit_bytes) = match mls::join_by_external_commit(
+                    &p, id, &gi.data, &aiks,
+                ) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        tracing::warn!(group = %hex::encode(&gid[..4]), err = ?e, "external commit build failed");
+                        continue;
+                    }
+                };
+                let new_gi = mls::export_group_info(&p, &joined.group, id).unwrap_or_default();
+                let kind_i = match msv_proto::content::group_meta::Kind::try_from(joined.meta.kind)
+                    .unwrap_or(msv_proto::content::group_meta::Kind::Group)
+                {
+                    msv_proto::content::group_meta::Kind::Self_ => messages::CONV_SELF,
+                    msv_proto::content::group_meta::Kind::Dm => messages::CONV_DM,
+                    msv_proto::content::group_meta::Kind::Group => messages::CONV_GROUP,
+                };
+                let peer = if kind_i == messages::CONV_DM {
+                    joined
+                        .members
+                        .iter()
+                        .find(|m| m.account_id != id.account_id)
+                        .map(|m| m.account_id)
+                } else {
+                    None
+                };
+                let _ = messages::insert_conversation(
+                    c,
+                    &gid,
+                    kind_i,
+                    peer.as_ref(),
+                    &joined.meta.name,
+                    messages::STATE_ACTIVE,
+                );
+                let _ = group_ops::refresh_cache(c, &gid, &joined.group, &id.account_id);
+                wire::Submit {
+                    group_id: gid.to_vec(),
+                    epoch: gi.epoch,
+                    kind: KIND_COMMIT,
+                    client_msg_id: new_uuid_v7().to_vec(),
+                    mls_message: commit_bytes,
+                    routing: Some(wire::Routing {
+                        add_devices: vec![id.device_id.to_vec()],
+                        remove_devices: vec![],
+                    }),
+                    welcome: vec![],
+                    group_info: new_gi,
+                    external_commit: true,
+                }
+            };
+            match self.conn.request(Body::Submit(submit)).await {
+                Ok(Body::Accepted(_)) => {
+                    {
+                        let db = self.sh.db()?;
+                        let c = db.store.conn();
+                        let p = MlsProvider::new(&db.crypto, c);
+                        if let Some(mut g) = mls::load_group(&p, &gid)?
+                            && g.pending_commit().is_some()
+                        {
+                            let _ = mls::merge_pending(&p, &mut g);
+                            let _ = group_ops::refresh_cache(c, &gid, &g, &db.ident()?.account_id);
+                        }
+                    }
+                    self.upload_group_info(&gid).await;
+                    self.sh.emit(Event::ConversationsChanged);
+                }
+                Err(e) => {
+                    any_failed = true;
+                    tracing::debug!(group = %hex::encode(&gid[..4]), err = %e, "external commit submit rejected");
+                    if let Ok(db) = self.sh.db() {
+                        let c = db.store.conn();
+                        let p = MlsProvider::new(&db.crypto, c);
+                        if let Some(mut g) = mls::load_group(&p, &gid)? {
+                            let _ = mls::delete_group(&p, &mut g);
+                        }
+                    }
+                }
+                Ok(_) => {}
+            }
+        }
+        if !any_failed {
+            let db = self.sh.db()?;
+            storage::kv_set_u64(db.store.conn(), KV_NEEDS_REJOIN, 0)?;
+        }
+        Ok(())
+    }
+
+    /// F149: uploads a daily encrypted backup when a recovery key is set.
+    async fn maybe_daily_backup(&mut self) {
+        const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+        let now = self.sh.now();
+        let prep = (|| -> Result<Option<(String, Vec<u8>, [u8; 32])>> {
+            let db = self.sh.db()?;
+            let c = db.store.conn();
+            let Some(raw_rk) = storage::kv_get(c, crate::backup::KV_RECOVERY_KEY)? else {
+                return Ok(None);
+            };
+            if raw_rk.len() != 32 {
+                return Ok(None);
+            }
+            let last = storage::kv_get_u64(c, crate::backup::KV_LAST_BACKUP_AT)? as i64;
+            if last > 0 && now - last < DAY_MS {
+                return Ok(None);
+            }
+            let Some(pin) = storage::load_server_pin(c)? else {
+                return Ok(None);
+            };
+            let arch = crate::backup::export_archive(c, db.ident()?, &pin, true, now)?;
+            let mut rk = [0u8; 32];
+            rk.copy_from_slice(&raw_rk);
+            let sealed = crate::backup::seal_archive(&arch, &rk)?;
+            let sum: [u8; 32] = sha2::Sha256::digest(&sealed).into();
+            Ok(Some((pin.url, sealed, sum)))
+        })();
+        if let Ok(Some((url, sealed, sum))) = prep {
+            if crate::blobs::upload_blob(
+                &self.conn,
+                &self.sh.tls,
+                &url,
+                wire::BlobKind::Backup,
+                &sealed,
+                &sum,
+                None,
+            )
+            .await
+            .is_ok()
+                && let Ok(db) = self.sh.db()
+            {
+                let _ = storage::kv_set_u64(
+                    db.store.conn(),
+                    crate::backup::KV_LAST_BACKUP_AT,
+                    now as u64,
+                );
+            }
+        }
+    }
+
+    async fn upload_group_info(&self, gid: &Id) {
+        let info = (|| -> Result<Option<(u64, Vec<u8>)>> {
+            let db = self.sh.db()?;
+            let c = db.store.conn();
+            let p = MlsProvider::new(&db.crypto, c);
+            let Some(g) = mls::load_group(&p, gid)? else {
+                return Ok(None);
+            };
+            let gi = mls::export_group_info(&p, &g, db.ident()?)?;
+            Ok(Some((g.epoch().as_u64(), gi)))
+        })();
+        if let Ok(Some((epoch, data))) = info {
+            let _ = self
+                .conn
+                .request_ok(Body::PutGroupInfo(wire::PutGroupInfo {
+                    group_id: gid.to_vec(),
+                    epoch,
+                    data,
+                }))
+                .await;
+        }
     }
 
     /// F026: typing indicators expire without a refresh.
@@ -555,12 +778,28 @@ impl Session {
             }
             Some(Body::Error(e)) => {
                 if e.code == wire::ErrorCode::QueueExpired as i32 {
-                    // Recovery (re-add / external join) is M2/M3 work.
-                    tracing::warn!("server reports our queue expired; some messages were lost");
+                    tracing::warn!(
+                        "server reports our queue expired; attempting external-commit rejoin"
+                    );
+                    if let Ok(db) = self.sh.db() {
+                        let _ = storage::kv_set_u64(db.store.conn(), KV_NEEDS_REJOIN, 1);
+                    }
+                    let _ = self.rejoin_missing_groups().await;
                 } else {
                     tracing::warn!(code = e.code, msg = %e.message, "server error event");
                 }
                 Ok(())
+            }
+            Some(Body::PushWake(pw)) => {
+                self.sh.emit(Event::PushWake {
+                    token: pw.token,
+                    payload: pw.payload,
+                });
+                Ok(())
+            }
+            Some(Body::AccountDeleted(_)) => {
+                self.sh.emit(Event::AccountDeleted);
+                Err(CoreError::network("account deleted"))
             }
             Some(other) => {
                 tracing::debug!(kind = transport::body_name(&other), "ignoring server event");
@@ -927,11 +1166,20 @@ impl Session {
             (id.account_id, id.device_id, gid)
         };
 
+        let gi = {
+            let db = self.sh.db()?;
+            let c = db.store.conn();
+            let p = MlsProvider::new(&db.crypto, c);
+            mls::load_group(&p, &gid)?
+                .and_then(|g| mls::export_group_info(&p, &g, db.ident().ok()?).ok())
+                .unwrap_or_default()
+        };
         // Another device of ours may race us; the loser finds out on Submit (NOT_FOUND).
         match self
             .conn
             .request_ok(Body::CreateGroup(wire::CreateGroup {
                 group_id: gid.to_vec(),
+                group_info: gi,
             }))
             .await
         {
@@ -999,6 +1247,8 @@ impl Session {
                     mls_message: commit,
                     routing: Some(wire::Routing { add_devices: devices, remove_devices: vec![] }),
                     welcome,
+                    group_info: vec![],
+                    external_commit: false,
                 };
                 tracing::debug!(commit = submit.mls_message.len(), welcome = submit.welcome.len(), "DM add commit");
                 outbox_insert(c, &submit.client_msg_id, &gid, KIND_COMMIT, "dm_create", &submit.encode_to_vec(), None)?;
@@ -1094,10 +1344,19 @@ impl Session {
                 )
             })?;
         }
+        let gi = {
+            let db = self.sh.db()?;
+            let c = db.store.conn();
+            let p = MlsProvider::new(&db.crypto, c);
+            mls::load_group(&p, &gid)?
+                .and_then(|g| mls::export_group_info(&p, &g, db.ident().ok()?).ok())
+                .unwrap_or_default()
+        };
         match self
             .conn
             .request_ok(Body::CreateGroup(wire::CreateGroup {
                 group_id: gid.to_vec(),
+                group_info: gi,
             }))
             .await
         {
@@ -1390,72 +1649,75 @@ impl Session {
         let res = self.conn.request(Body::Submit(submit)).await;
         tracing::debug!(ok = res.is_ok(), err = ?res.as_ref().err(), "submit result");
         let sh = self.sh.clone();
-        let db = sh.db()?;
-        match res {
-            Ok(Body::Accepted(a)) => {
-                let evs = accept_item(&db, item, &a)?;
-                drop(db);
-                self.sh.emit_all(evs);
-                Ok(Step::Done)
-            }
-            Ok(_) => Err(CoreError::network("expected accepted")),
-            Err(e) if e.is_server(wire::ErrorCode::EpochConflict) => {
-                tracing::debug!(group = %hex::encode(item.group_id), intent = %item.intent, "epoch conflict");
-                let n = storage::kv_get_u64(db.store.conn(), KV_EPOCH_CONFLICTS)?;
-                storage::kv_set_u64(db.store.conn(), KV_EPOCH_CONFLICTS, n + 1)?;
-                if item.kind == KIND_COMMIT {
-                    // Drop our commit; process the winner's first. Self-updates are
-                    // re-planned by maintenance, DM creation by ensure_dm.
+        let step = {
+            let db = sh.db()?;
+            match res {
+                Ok(Body::Accepted(a)) => {
+                    let evs = accept_item(&db, item, &a)?;
+                    drop(db);
+                    self.sh.emit_all(evs);
+                    Ok(Step::Done)
+                }
+                Ok(_) => Err(CoreError::network("expected accepted")),
+                Err(e) if e.is_server(wire::ErrorCode::EpochConflict) => {
+                    tracing::debug!(group = %hex::encode(item.group_id), intent = %item.intent, "epoch conflict");
+                    let n = storage::kv_get_u64(db.store.conn(), KV_EPOCH_CONFLICTS)?;
+                    storage::kv_set_u64(db.store.conn(), KV_EPOCH_CONFLICTS, n + 1)?;
+                    if item.kind == KIND_COMMIT {
+                        db.store.tx(|c| {
+                            let p = MlsProvider::new(&db.crypto, c);
+                            if let Some(mut g) = mls::load_group(&p, &item.group_id)?
+                                && g.pending_commit().is_some()
+                            {
+                                mls::clear_pending(&p, &mut g)?;
+                            }
+                            outbox_delete(c, item.seq)
+                        })?;
+                    } else {
+                        self.defer(&db, item)?;
+                    }
+                    Ok(Step::Blocked)
+                }
+                Err(e) if item.intent == "dm_create" && e.kind == ErrorKind::NotFound => {
                     db.store.tx(|c| {
                         let p = MlsProvider::new(&db.crypto, c);
-                        if let Some(mut g) = mls::load_group(&p, &item.group_id)?
-                            && g.pending_commit().is_some()
-                        {
-                            mls::clear_pending(&p, &mut g)?;
+                        if let Some(mut g) = mls::load_group(&p, &item.group_id)? {
+                            mls::delete_group(&p, &mut g)?;
                         }
-                        outbox_delete(c, item.seq)
+                        c.execute(
+                            "DELETE FROM outbox WHERE group_id = ?",
+                            [item.group_id.as_slice()],
+                        )?;
+                        messages::delete_conversation(c, &item.group_id)
                     })?;
-                } else {
-                    self.defer(&db, item)?;
+                    Ok(Step::Done)
                 }
-                Ok(Step::Blocked)
+                Err(e) if matches!(e.kind, ErrorKind::Network) => Err(e),
+                Err(e) if e.is_transient() => {
+                    let wait = match e.kind {
+                        ErrorKind::RateLimited { retry_after_ms } => {
+                            let n = storage::kv_get_u64(db.store.conn(), KV_RATE_LIMITED)?;
+                            storage::kv_set_u64(db.store.conn(), KV_RATE_LIMITED, n + 1)?;
+                            u64::from(retry_after_ms)
+                        }
+                        _ => 0,
+                    };
+                    self.defer_at_least(&db, item, Duration::from_millis(wait))?;
+                    Ok(Step::Blocked)
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, intent = %item.intent, "outbox item failed permanently");
+                    let evs = fail_item(&db, item)?;
+                    drop(db);
+                    self.sh.emit_all(evs);
+                    Ok(Step::Done)
+                }
             }
-            Err(e) if item.intent == "dm_create" && e.kind == ErrorKind::NotFound => {
-                // Another of our devices created this DM; we'll get its Welcome.
-                db.store.tx(|c| {
-                    let p = MlsProvider::new(&db.crypto, c);
-                    if let Some(mut g) = mls::load_group(&p, &item.group_id)? {
-                        mls::delete_group(&p, &mut g)?;
-                    }
-                    c.execute(
-                        "DELETE FROM outbox WHERE group_id = ?",
-                        [item.group_id.as_slice()],
-                    )?;
-                    messages::delete_conversation(c, &item.group_id)
-                })?;
-                Ok(Step::Done)
-            }
-            Err(e) if matches!(e.kind, ErrorKind::Network) => Err(e),
-            Err(e) if e.is_transient() => {
-                let wait = match e.kind {
-                    ErrorKind::RateLimited { retry_after_ms } => {
-                        let n = storage::kv_get_u64(db.store.conn(), KV_RATE_LIMITED)?;
-                        storage::kv_set_u64(db.store.conn(), KV_RATE_LIMITED, n + 1)?;
-                        u64::from(retry_after_ms)
-                    }
-                    _ => 0,
-                };
-                self.defer_at_least(&db, item, Duration::from_millis(wait))?;
-                Ok(Step::Blocked)
-            }
-            Err(e) => {
-                tracing::warn!(error = %e, intent = %item.intent, "outbox item failed permanently");
-                let evs = fail_item(&db, item)?;
-                drop(db);
-                self.sh.emit_all(evs);
-                Ok(Step::Done)
-            }
+        }?;
+        if matches!(step, Step::Done) && item.kind == KIND_COMMIT {
+            self.upload_group_info(&item.group_id).await;
         }
+        Ok(step)
     }
 
     /// Schedules a retry with exponential delay.
@@ -1517,6 +1779,8 @@ pub(crate) fn queue_self_update(db: &Db, gid: &Id, force: bool) -> Result<bool> 
             mls_message: commit,
             routing,
             welcome: vec![],
+            group_info: vec![],
+            external_commit: false,
         };
         outbox_insert(
             c,
@@ -1557,6 +1821,8 @@ pub(crate) fn prepare_ephemeral(
             mls_message,
             routing: None,
             welcome: vec![],
+            group_info: vec![],
+            external_commit: false,
         }))
     })
 }
@@ -1672,9 +1938,11 @@ fn handle_welcome(
             }
         }
         Some(_) => {
-            return Err(MlsError::Rejected(
-                "welcome for a group we're already in".into(),
-            ));
+            if mls::load_group(p, gid)?.is_some() {
+                return Err(MlsError::Rejected(
+                    "welcome for a group we're already in".into(),
+                ));
+            }
         }
         None => {}
     }
@@ -2220,6 +2488,8 @@ fn prepare_submit(db: &Db, item: &OutboxItem) -> Result<Prepared> {
                         mls_message: msg,
                         routing: None,
                         welcome: vec![],
+                        group_info: vec![],
+                        external_commit: false,
                     }),
                     None => {
                         outbox_delete(c, item.seq)?;
@@ -2256,6 +2526,8 @@ fn prepare_submit(db: &Db, item: &OutboxItem) -> Result<Prepared> {
             mls_message,
             routing: None,
             welcome: vec![],
+            group_info: vec![],
+            external_commit: false,
         }))
     })
 }

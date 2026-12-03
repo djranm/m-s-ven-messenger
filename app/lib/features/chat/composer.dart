@@ -1,9 +1,11 @@
 // Message input: reply/edit banner, emoji, @mention autocomplete (groups),
 // urgent/silent send options, Enter to send.
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../app/android_bridge.dart';
 import '../../app/app_controller.dart';
 import '../../app/chat_controller.dart';
 import '../../app/prefs.dart';
@@ -32,6 +34,10 @@ class ComposerState extends State<Composer> {
   bool _silent = false;
   bool _typing = false;
   MessageId? _draftFor;
+  LinkPreviewView? _linkPreview;
+  String? _previewUrl;
+  bool _previewDismissed = false;
+  bool _attaching = false;
 
   ChatController get chat => widget.chat;
 
@@ -87,6 +93,7 @@ class ComposerState extends State<Composer> {
       return text.substring(m.start, m.start + m.length) != '@$name';
     });
     _updateSuggestions();
+    _maybeFetchPreview();
   }
 
   void _updateSuggestions() {
@@ -143,23 +150,98 @@ class ComposerState extends State<Composer> {
     if (text.trim().isEmpty) return;
     final mentions = List<Mention>.of(_mentions)..sort((a, b) => a.start.compareTo(b.start));
     final urgent = _urgent, silent = _silent;
+    final preview = _previewDismissed ? null : _linkPreview;
     _ctrl.clear();
     _mentions.clear();
     setState(() {
       _urgent = false;
       _silent = false;
       _suggestions = [];
+      _linkPreview = null;
+      _previewUrl = null;
+      _previewDismissed = false;
     });
     _typing = false;
     chat.setTyping(false);
     try {
-      await chat.send(text, mentions: mentions, urgent: urgent, silent: silent);
+      await chat.send(text, mentions: mentions, urgent: urgent, silent: silent, linkPreview: preview);
     } on CoreError catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
       if (_ctrl.text.isEmpty) _ctrl.text = text;
     }
     focus.requestFocus();
+  }
+
+  Future<void> _attach(AttachmentKind kind) async {
+    if (kind == AttachmentKind.voiceNote) {
+      await AndroidBridge.instance.requestPermission('microphone');
+    } else if (kind == AttachmentKind.videoNote) {
+      await AndroidBridge.instance.requestPermission('camera');
+    }
+    final group = switch (kind) {
+      AttachmentKind.image => const XTypeGroup(label: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif']),
+      AttachmentKind.voiceNote => const XTypeGroup(label: 'Audio', extensions: ['ogg', 'opus', 'm4a', 'mp3', 'wav', 'flac']),
+      AttachmentKind.videoNote || AttachmentKind.video =>
+        const XTypeGroup(label: 'Video', extensions: ['mp4', 'webm', 'mov', 'mkv']),
+      AttachmentKind.file => const XTypeGroup(label: 'Files'),
+    };
+    final file = await openFile(acceptedTypeGroups: [group]);
+    if (file == null || !mounted) return;
+    setState(() => _attaching = true);
+    try {
+      final bytes = await file.readAsBytes();
+      final mime = file.mimeType ??
+          switch (kind) {
+            AttachmentKind.image => 'image/jpeg',
+            AttachmentKind.voiceNote => 'audio/ogg',
+            AttachmentKind.videoNote || AttachmentKind.video => 'video/mp4',
+            AttachmentKind.file => 'application/octet-stream',
+          };
+      await chat.sendAttachment(SendAttachment(
+        kind: kind,
+        fileName: file.name,
+        mimeType: mime,
+        data: bytes,
+        thumbnail: kind == AttachmentKind.image && bytes.length <= 16384 ? bytes : null,
+        caption: _ctrl.text.trim(),
+        urgent: _urgent,
+        silent: _silent,
+      ));
+      _ctrl.clear();
+    } on CoreError catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      }
+    } finally {
+      if (mounted) setState(() => _attaching = false);
+    }
+  }
+
+  Future<void> _maybeFetchPreview() async {
+    final app = context.read<AppController>();
+    if (!app.settings.linkPreviews) return;
+    final match = RegExp(r'https?://\S+').firstMatch(_ctrl.text);
+    final url = match?.group(0);
+    if (url == null) {
+      if (_linkPreview != null) {
+        setState(() {
+          _linkPreview = null;
+          _previewUrl = null;
+          _previewDismissed = false;
+        });
+      }
+      return;
+    }
+    if (url == _previewUrl) return;
+    _previewUrl = url;
+    _previewDismissed = false;
+    try {
+      final lp = await app.core.fetchLinkPreview(url);
+      if (mounted && _previewUrl == url) setState(() => _linkPreview = lp);
+    } catch (_) {
+      // Sender-side link preview is best-effort.
+    }
   }
 
   Future<void> _emoji() async {
@@ -298,11 +380,50 @@ class ComposerState extends State<Composer> {
                     ),
                 ]),
               ),
+            if (_linkPreview != null && !_previewDismissed && editing == null)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                color: t.colorScheme.surfaceContainer,
+                child: Row(
+                  children: [
+                    const Icon(Icons.link, size: 16),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        '${_linkPreview!.title} · ${_linkPreview!.url}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.textTheme.bodySmall,
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Remove link preview',
+                      icon: const Icon(Icons.close, size: 16),
+                      onPressed: () => setState(() => _previewDismissed = true),
+                    ),
+                  ],
+                ),
+              ),
             Padding(
               padding: const EdgeInsets.fromLTRB(4, 6, 6, 6),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
+                  if (editing == null)
+                    PopupMenuButton<AttachmentKind>(
+                      tooltip: 'Attach media or file',
+                      icon: _attaching
+                          ? const SizedBox(
+                              width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                          : const Icon(Icons.attach_file),
+                      onSelected: _attach,
+                      itemBuilder: (_) => const [
+                        PopupMenuItem(value: AttachmentKind.image, child: Text('Photo / image')),
+                        PopupMenuItem(value: AttachmentKind.file, child: Text('File')),
+                        PopupMenuItem(value: AttachmentKind.voiceNote, child: Text('Voice note')),
+                        PopupMenuItem(value: AttachmentKind.videoNote, child: Text('Video note')),
+                      ],
+                    ),
                   IconButton(
                     tooltip: context.l10n.emoji,
                     icon: const Icon(Icons.emoji_emotions_outlined),

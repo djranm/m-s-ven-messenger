@@ -1,5 +1,11 @@
 // One row in a chat: bubble, nudge, or system line.
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:file_selector/file_selector.dart';
+import 'package:just_audio/just_audio.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 
 import '../../app/app_controller.dart';
@@ -59,7 +65,7 @@ class MessageTile extends StatelessWidget {
           time: m.sentAt,
           bold: true,
         );
-      case TextBody() || UnsupportedBody():
+      case TextBody() || AttachmentBody() || UnsupportedBody():
         return _Bubble(
           message: m,
           isGroup: isGroup,
@@ -137,9 +143,17 @@ class _Bubble extends StatelessWidget {
     } else if (m.body is UnsupportedBody) {
       body = Text(context.l10n.messageUnsupported,
           style: TextStyle(color: fg.withValues(alpha: 0.7), fontStyle: FontStyle.italic));
+    } else if (m.body is AttachmentBody) {
+      final ab = m.body as AttachmentBody;
+      body = _AttachmentView(
+        conv: m.conv,
+        messageId: m.id,
+        attachment: ab.attachment,
+        fg: fg,
+      );
     } else {
       final tb = m.body as TextBody;
-      body = MessageText(
+      final textWidget = MessageText(
         body: tb.body,
         markdown: tb.markdown,
         mentions: m.mentions,
@@ -148,6 +162,17 @@ class _Bubble extends StatelessWidget {
         onLink: onLink,
         style: t.textTheme.bodyMedium?.copyWith(color: fg),
       );
+      body = tb.linkPreview == null
+          ? textWidget
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                textWidget,
+                const SizedBox(height: 6),
+                _LinkPreviewCard(preview: tb.linkPreview!, fg: fg, onLink: onLink),
+              ],
+            );
     }
 
     final bubble = Container(
@@ -438,6 +463,265 @@ class _StatusIcon extends StatelessWidget {
     return Tooltip(
       message: statusLabel(context.l10n, status),
       child: Icon(icon, size: 14, color: c, semanticLabel: statusLabel(context.l10n, status)),
+    );
+  }
+}
+
+class _LinkPreviewCard extends StatelessWidget {
+  const _LinkPreviewCard({required this.preview, required this.fg, required this.onLink});
+  final LinkPreviewView preview;
+  final Color fg;
+  final void Function(String url) onLink;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    return InkWell(
+      onTap: () => onLink(preview.url),
+      child: Container(
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(
+          border: Border(left: BorderSide(color: t.colorScheme.primary, width: 3)),
+          color: fg.withValues(alpha: 0.06),
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (preview.siteName.isNotEmpty)
+              Text(preview.siteName,
+                  style: t.textTheme.labelSmall?.copyWith(color: fg.withValues(alpha: 0.7))),
+            if (preview.title.isNotEmpty)
+              Text(preview.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: t.textTheme.bodySmall?.copyWith(color: fg, fontWeight: FontWeight.w600)),
+            if (preview.description.isNotEmpty)
+              Text(preview.description,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: t.textTheme.bodySmall?.copyWith(color: fg.withValues(alpha: 0.8))),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AttachmentView extends StatefulWidget {
+  const _AttachmentView({
+    required this.conv,
+    required this.messageId,
+    required this.attachment,
+    required this.fg,
+  });
+  final ConversationId conv;
+  final MessageId messageId;
+  final AttachmentView attachment;
+  final Color fg;
+
+  @override
+  State<_AttachmentView> createState() => _AttachmentViewState();
+}
+
+class _AttachmentViewState extends State<_AttachmentView> {
+  bool _loading = false;
+  Uint8List? _imageBytes;
+  AudioPlayer? _player;
+  bool _playing = false;
+
+  @override
+  void dispose() {
+    _player?.dispose();
+    super.dispose();
+  }
+
+  Future<Uint8List?> _download() async {
+    setState(() => _loading = true);
+    try {
+      return await context.read<AppController>().core.downloadAttachment(widget.conv, widget.messageId);
+    } on CoreError catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      }
+      return null;
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _saveAs() async {
+    final att = widget.attachment;
+    if (att.dangerous) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Potentially executable file'),
+          content: Text(
+            '${att.fileName} has an executable or script file extension. '
+            'Only save files from people you trust. m-s-ven will never run it automatically.',
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save anyway')),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
+    }
+    final bytes = await _download();
+    if (bytes == null || !mounted) return;
+    final loc = await getSaveLocation(suggestedName: att.fileName);
+    if (loc == null) return;
+    await File(loc.path).writeAsBytes(bytes);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Saved ${att.fileName}')));
+    }
+  }
+
+  Future<void> _toggleVoice() async {
+    if (_playing) {
+      await _player?.pause();
+      if (mounted) setState(() => _playing = false);
+      return;
+    }
+    final bytes = await _download();
+    if (bytes == null || !mounted) return;
+    try {
+      final dir = await getTemporaryDirectory();
+      final tmp = File('${dir.path}/voice_${widget.messageId.hex}.audio');
+      await tmp.writeAsBytes(bytes);
+      _player ??= AudioPlayer();
+      await _player!.setFilePath(tmp.path);
+      if (mounted) setState(() => _playing = true);
+      await _player!.play();
+      if (mounted) setState(() => _playing = false);
+    } catch (_) {
+      if (mounted) setState(() => _playing = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final att = widget.attachment;
+    final t = Theme.of(context);
+    final sizeLabel = att.size < 1024
+        ? '${att.size} B'
+        : att.size < 1024 * 1024
+            ? '${(att.size / 1024).toStringAsFixed(1)} KB'
+            : '${(att.size / (1024 * 1024)).toStringAsFixed(1)} MB';
+
+    if (att.kind == AttachmentKind.image) {
+      final preview = _imageBytes ?? att.thumbnail;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (preview != null && preview.isNotEmpty)
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 260, maxHeight: 260),
+                child: Image.memory(
+                  preview,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, _, _) => const Icon(Icons.broken_image_outlined, size: 48),
+                ),
+              ),
+            ),
+          TextButton.icon(
+            icon: _loading
+                ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.download, size: 16),
+            label: Text(_imageBytes == null ? 'Load ($sizeLabel)' : 'Save'),
+            onPressed: _loading
+                ? null
+                : () async {
+                    if (_imageBytes == null) {
+                      final b = await _download();
+                      if (b != null && mounted) setState(() => _imageBytes = b);
+                    } else {
+                      await _saveAs();
+                    }
+                  },
+          ),
+          if (att.caption.isNotEmpty) Text(att.caption, style: t.textTheme.bodyMedium?.copyWith(color: widget.fg)),
+        ],
+      );
+    }
+
+    if (att.kind == AttachmentKind.voiceNote) {
+      final secs = (att.durationMs / 1000).round();
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            icon: _loading
+                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                : Icon(_playing ? Icons.pause_circle : Icons.play_circle, color: widget.fg),
+            onPressed: _loading ? null : _toggleVoice,
+          ),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('Voice note · ${secs}s',
+                  style: t.textTheme.bodyMedium?.copyWith(color: widget.fg, fontWeight: FontWeight.w500)),
+              Text(sizeLabel, style: t.textTheme.labelSmall?.copyWith(color: widget.fg.withValues(alpha: 0.7))),
+            ],
+          ),
+        ],
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              att.kind == AttachmentKind.videoNote || att.kind == AttachmentKind.video
+                  ? Icons.videocam_outlined
+                  : Icons.insert_drive_file_outlined,
+              color: widget.fg,
+            ),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(att.fileName,
+                      overflow: TextOverflow.ellipsis,
+                      style: t.textTheme.bodyMedium?.copyWith(color: widget.fg, fontWeight: FontWeight.w600)),
+                  Text('${att.mimeType} · $sizeLabel',
+                      style: t.textTheme.labelSmall?.copyWith(color: widget.fg.withValues(alpha: 0.75))),
+                ],
+              ),
+            ),
+            IconButton(
+              tooltip: 'Download & save',
+              icon: _loading
+                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                  : Icon(Icons.download, color: widget.fg),
+              onPressed: _loading ? null : _saveAs,
+            ),
+          ],
+        ),
+        if (att.dangerous)
+          Text(
+            'Warning: executable file — verify sender before saving.',
+            style: t.textTheme.labelSmall?.copyWith(color: t.colorScheme.error),
+          ),
+        if (att.caption.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(att.caption, style: t.textTheme.bodyMedium?.copyWith(color: widget.fg)),
+          ),
+      ],
     );
   }
 }

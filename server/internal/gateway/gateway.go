@@ -21,6 +21,7 @@ import (
 	"github.com/djranm/m-s-ven-messenger/server/gen/wirepb"
 	"github.com/djranm/m-s-ven-messenger/server/internal/accounts"
 	"github.com/djranm/m-s-ven-messenger/server/internal/apierr"
+	"github.com/djranm/m-s-ven-messenger/server/internal/blobs"
 	"github.com/djranm/m-s-ven-messenger/server/internal/contacts"
 	"github.com/djranm/m-s-ven-messenger/server/internal/delivery"
 	"github.com/djranm/m-s-ven-messenger/server/internal/hub"
@@ -29,6 +30,7 @@ import (
 	"github.com/djranm/m-s-ven-messenger/server/internal/pq"
 	"github.com/djranm/m-s-ven-messenger/server/internal/presence"
 	"github.com/djranm/m-s-ven-messenger/server/internal/profiles"
+	"github.com/djranm/m-s-ven-messenger/server/internal/push"
 	"github.com/djranm/m-s-ven-messenger/server/internal/ratelimit"
 )
 
@@ -64,6 +66,8 @@ type Server struct {
 	Linking   *linking.Service
 	Presence  *presence.Service
 	Profiles  *profiles.Service
+	Blobs     *blobs.Service
+	Push      *push.Service
 	Hub       *hub.Hub
 	Metrics   *metrics.Server
 	Limits    *wirepb.Limits
@@ -209,6 +213,9 @@ func (c *conn) run(parent context.Context, binding []byte, mode wirepb.ChannelBi
 	out := make(chan *wirepb.Frame, outboundQueueSize)
 	go func() { cancel(c.writer(ctx, sess, out, auth.GetResumeAfter())) }()
 	go c.pinger(ctx, cancel)
+	if c.s.Push != nil {
+		c.s.Push.FlushQueuedWakes(ctx, c.dev.ID)
+	}
 
 	for {
 		f, err := c.read(ctx)
@@ -314,6 +321,28 @@ func (c *conn) handshake(parent context.Context, binding []byte, mode wirepb.Cha
 				reg, err = c.s.Accounts.RegisterDevice(parent, b.RegisterDevice)
 			}
 			resp = c.reply(f, &wirepb.Frame{Body: &wirepb.Frame_Registered{Registered: reg}}, "register device", err)
+		case *wirepb.Frame_FetchAccountBackup:
+			var info *wirepb.AccountBackupInfo
+			err := limit(c.s.RateLimits.Anon, c.ip)
+			if err == nil {
+				var acct [16]byte
+				acct, err = c.s.Accounts.VerifyCredentials(parent, b.FetchAccountBackup.GetEmail(), b.FetchAccountBackup.GetPassword())
+				if err == nil {
+					if c.s.Blobs == nil {
+						err = apierr.Unsupported("blobs unavailable")
+					} else {
+						info, err = c.s.Blobs.LatestBackup(parent, acct)
+					}
+				}
+			}
+			resp = c.reply(f, &wirepb.Frame{Body: &wirepb.Frame_AccountBackupInfo{AccountBackupInfo: info}}, "fetch backup", err)
+		case *wirepb.Frame_ResetIdentity:
+			var reg *wirepb.Registered
+			err := limit(c.s.RateLimits.Anon, c.ip)
+			if err == nil {
+				reg, err = c.s.Accounts.ResetIdentity(parent, b.ResetIdentity)
+			}
+			resp = c.reply(f, &wirepb.Frame{Body: &wirepb.Frame_Registered{Registered: reg}}, "reset identity", err)
 		default:
 			var handled bool
 			if resp, handled = c.linkOp(parent, f); !handled {
@@ -355,7 +384,7 @@ func (c *conn) dispatch(ctx context.Context, f *wirepb.Frame, out chan<- *wirepb
 		}
 		return c.reply(f, &wirepb.Frame{Body: &wirepb.Frame_Accepted{Accepted: acc}}, "submit", err)
 	case *wirepb.Frame_CreateGroup:
-		return c.reply(f, ok, "create group", c.s.Delivery.CreateGroup(ctx, c.dev.ID, b.CreateGroup.GetGroupId()))
+		return c.reply(f, ok, "create group", c.s.Delivery.CreateGroup(ctx, c.dev.ID, b.CreateGroup.GetGroupId(), b.CreateGroup.GetGroupInfo()))
 	case *wirepb.Frame_GetKeyPackageStatus:
 		st, err := c.s.Accounts.KeyPackageStatus(ctx, c.dev.ID)
 		return c.reply(f, &wirepb.Frame{Body: &wirepb.Frame_KeyPackagesHeld{KeyPackagesHeld: st}}, "key package status", err)
@@ -454,6 +483,70 @@ func (c *conn) dispatch(ctx context.Context, f *wirepb.Frame, out chan<- *wirepb
 			c.pushAccountInfo(ctx)
 		}
 		return c.reply(f, ok, "change email", err)
+
+	case *wirepb.Frame_BlobInitUpload:
+		if c.s.Blobs == nil {
+			return errorFrame(f.GetRequestId(), apierr.Unsupported("blobs unavailable"))
+		}
+		res, err := c.s.Blobs.InitUpload(ctx, me, b.BlobInitUpload)
+		return c.reply(f, &wirepb.Frame{Body: &wirepb.Frame_BlobUploadReady{BlobUploadReady: res}}, "blob init upload", err)
+	case *wirepb.Frame_BlobFinishUpload:
+		if c.s.Blobs == nil {
+			return errorFrame(f.GetRequestId(), apierr.Unsupported("blobs unavailable"))
+		}
+		return c.reply(f, ok, "blob finish upload", c.s.Blobs.FinishUpload(ctx, me, b.BlobFinishUpload))
+	case *wirepb.Frame_BlobInitDownload:
+		if c.s.Blobs == nil {
+			return errorFrame(f.GetRequestId(), apierr.Unsupported("blobs unavailable"))
+		}
+		res, err := c.s.Blobs.InitDownload(ctx, me, b.BlobInitDownload.GetBlobId())
+		return c.reply(f, &wirepb.Frame{Body: &wirepb.Frame_BlobDownloadReady{BlobDownloadReady: res}}, "blob init download", err)
+	case *wirepb.Frame_BlobDelete:
+		if c.s.Blobs == nil {
+			return errorFrame(f.GetRequestId(), apierr.Unsupported("blobs unavailable"))
+		}
+		return c.reply(f, ok, "blob delete", c.s.Blobs.Delete(ctx, me, b.BlobDelete.GetBlobId()))
+
+	case *wirepb.Frame_PutGroupInfo:
+		return c.reply(f, ok, "put group info", c.s.Delivery.PutGroupInfo(ctx, c.dev.ID, b.PutGroupInfo))
+	case *wirepb.Frame_FetchGroupInfo:
+		gi, err := c.s.Delivery.FetchGroupInfo(ctx, me, b.FetchGroupInfo.GetGroupId())
+		return c.reply(f, &wirepb.Frame{Body: &wirepb.Frame_GroupInfoBlob{GroupInfoBlob: gi}}, "fetch group info", err)
+	case *wirepb.Frame_ListAccountGroups:
+		grps, err := c.s.Delivery.ListAccountGroups(ctx, me)
+		return c.reply(f, &wirepb.Frame{Body: &wirepb.Frame_AccountGroups{AccountGroups: grps}}, "list account groups", err)
+
+	case *wirepb.Frame_FetchAccountBackup:
+		if c.s.Blobs == nil {
+			return errorFrame(f.GetRequestId(), apierr.Unsupported("blobs unavailable"))
+		}
+		info, err := c.s.Blobs.LatestBackup(ctx, me)
+		return c.reply(f, &wirepb.Frame{Body: &wirepb.Frame_AccountBackupInfo{AccountBackupInfo: info}}, "fetch backup", err)
+
+	case *wirepb.Frame_DeleteAccount:
+		blobIDs, err := c.s.Accounts.DeleteAccount(ctx, me, c.dev.ID, b.DeleteAccount.GetPassword())
+		if err == nil && c.s.Blobs != nil {
+			c.s.Blobs.RemoveFiles(blobIDs)
+		}
+		return c.reply(f, ok, "delete account", err)
+
+	case *wirepb.Frame_SetPushConfig:
+		if c.s.Push == nil {
+			return errorFrame(f.GetRequestId(), apierr.Unsupported("push unavailable"))
+		}
+		info, err := c.s.Push.SetConfig(ctx, c.dev.ID, b.SetPushConfig)
+		return c.reply(f, &wirepb.Frame{Body: &wirepb.Frame_PushConfigInfo{PushConfigInfo: info}}, "set push config", err)
+	case *wirepb.Frame_RegisterUpApp:
+		if c.s.Push == nil {
+			return errorFrame(f.GetRequestId(), apierr.Unsupported("push unavailable"))
+		}
+		reg, err := c.s.Push.RegisterUpApp(ctx, c.dev.ID, b.RegisterUpApp)
+		return c.reply(f, &wirepb.Frame{Body: &wirepb.Frame_UpAppRegistered{UpAppRegistered: reg}}, "register up app", err)
+	case *wirepb.Frame_UnregisterUpApp:
+		if c.s.Push == nil {
+			return errorFrame(f.GetRequestId(), apierr.Unsupported("push unavailable"))
+		}
+		return c.reply(f, ok, "unregister up app", c.s.Push.UnregisterUpApp(ctx, c.dev.ID, b.UnregisterUpApp.GetToken()))
 
 	case *wirepb.Frame_LinkReceive:
 		// Long-poll: answer asynchronously so the connection keeps working meanwhile.

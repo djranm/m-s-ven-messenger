@@ -10,6 +10,9 @@
   "behind_proxy": false,
   "source_url": "",
   "queue_ttl_days": 30,
+  "max_blob_bytes": 104857600,
+  "allow_email_reuse": false,
+  "vapid_subject": "mailto:admin@example.org",
   "debug": false,
   "metrics_listen": "127.0.0.1:9090"
 }

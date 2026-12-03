@@ -7,7 +7,9 @@ import 'package:provider/provider.dart';
 import '../core/core_api.dart';
 import '../features/devices/revoked_screen.dart';
 import '../features/onboarding/onboarding_screen.dart';
+import '../features/settings/backup_and_push_screens.dart';
 import '../l10n/l10n.dart';
+import 'android_bridge.dart';
 import 'app_controller.dart';
 import 'prefs.dart';
 import 'routing.dart';
@@ -144,7 +146,23 @@ class _HomeHostState extends State<HomeHost> with WidgetsBindingObserver {
       ..add(app.nudges.listen(_onNudge))
       ..add(app.openRequests.listen((r) {
         if (mounted) AppNav.openChat(context, r.$1, at: r.$2);
+      }))
+      ..add(AndroidBridge.instance.shares.listen((s) {
+        if (mounted) showShareTargetPicker(context, s);
+      }))
+      ..add(AndroidBridge.instance.upRegistrations.listen((r) async {
+        try {
+          final reg = await app.core.registerUpApp(r.$1, r.$2);
+          await AndroidBridge.instance.announceUpEndpoint(reg.token, reg.endpoint);
+        } catch (_) {}
+      }))
+      ..add(AndroidBridge.instance.upUnregistrations.listen((tok) {
+        unawaited(app.core.unregisterUpApp(tok));
       }));
+    AndroidBridge.instance.init();
+    unawaited(AndroidBridge.instance.takePendingShare().then((s) {
+      if (s != null && mounted) showShareTargetPicker(context, s);
+    }));
   }
 
   bool _onKey(KeyEvent e) {

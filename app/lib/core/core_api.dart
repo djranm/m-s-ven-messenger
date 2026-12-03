@@ -174,6 +174,9 @@ class Settings {
     this.nudges = true,
     this.sounds = true,
     this.discoverable = true,
+    this.linkPreviews = true,
+    this.autoDownloadUnmetered = 10 * 1024 * 1024,
+    this.autoDownloadMetered = 1024 * 1024,
   });
 
   final bool readReceipts;
@@ -186,12 +189,24 @@ class Settings {
   /// Discoverable by email.
   final bool discoverable;
 
+  /// Sender-generated link previews (F103).
+  final bool linkPreviews;
+
+  /// Auto-download threshold on Wi-Fi / desktop in bytes (0 = manual; F102).
+  final int autoDownloadUnmetered;
+
+  /// Auto-download threshold on metered mobile in bytes (0 = manual; F102).
+  final int autoDownloadMetered;
+
   Settings copyWith({
     bool? readReceipts,
     bool? typingIndicators,
     bool? nudges,
     bool? sounds,
     bool? discoverable,
+    bool? linkPreviews,
+    int? autoDownloadUnmetered,
+    int? autoDownloadMetered,
   }) =>
       Settings(
         readReceipts: readReceipts ?? this.readReceipts,
@@ -199,6 +214,9 @@ class Settings {
         nudges: nudges ?? this.nudges,
         sounds: sounds ?? this.sounds,
         discoverable: discoverable ?? this.discoverable,
+        linkPreviews: linkPreviews ?? this.linkPreviews,
+        autoDownloadUnmetered: autoDownloadUnmetered ?? this.autoDownloadUnmetered,
+        autoDownloadMetered: autoDownloadMetered ?? this.autoDownloadMetered,
       );
 }
 
@@ -268,6 +286,60 @@ class Mention {
   final int length;
 }
 
+enum AttachmentKind { file, image, voiceNote, videoNote, video }
+
+enum MediaFilter { all, media, files, voice }
+
+enum PushMode { none, builtIn, external }
+
+@immutable
+class LinkPreviewView {
+  const LinkPreviewView({
+    required this.url,
+    required this.title,
+    this.description = '',
+    this.siteName = '',
+    this.thumbnail,
+  });
+
+  final String url;
+  final String title;
+  final String description;
+  final String siteName;
+  final Uint8List? thumbnail;
+}
+
+@immutable
+class AttachmentView {
+  const AttachmentView({
+    required this.blobId,
+    required this.mimeType,
+    required this.size,
+    required this.fileName,
+    this.thumbnail,
+    this.width = 0,
+    this.height = 0,
+    this.kind = AttachmentKind.file,
+    this.durationMs = 0,
+    this.waveform = const [],
+    this.caption = '',
+    this.dangerous = false,
+  });
+
+  final Uuid blobId;
+  final String mimeType;
+  final int size;
+  final String fileName;
+  final Uint8List? thumbnail;
+  final int width;
+  final int height;
+  final AttachmentKind kind;
+  final int durationMs;
+  final List<int> waveform;
+  final String caption;
+  final bool dangerous;
+}
+
 @immutable
 class SendText {
   const SendText({
@@ -277,6 +349,7 @@ class SendText {
     this.mentions = const [],
     this.urgent = false,
     this.silent = false,
+    this.linkPreview,
   });
 
   final String body;
@@ -285,6 +358,89 @@ class SendText {
   final List<Mention> mentions;
   final bool urgent;
   final bool silent;
+  final LinkPreviewView? linkPreview;
+}
+
+@immutable
+class SendAttachment {
+  const SendAttachment({
+    required this.kind,
+    required this.fileName,
+    required this.mimeType,
+    required this.data,
+    this.thumbnail,
+    this.width = 0,
+    this.height = 0,
+    this.durationMs = 0,
+    this.waveform = const [],
+    this.caption = '',
+    this.replyTo,
+    this.urgent = false,
+    this.silent = false,
+  });
+
+  final AttachmentKind kind;
+  final String fileName;
+  final String mimeType;
+  final Uint8List data;
+  final Uint8List? thumbnail;
+  final int width;
+  final int height;
+  final int durationMs;
+  final List<int> waveform;
+  final String caption;
+  final MessageId? replyTo;
+  final bool urgent;
+  final bool silent;
+}
+
+@immutable
+class PushConfig {
+  const PushConfig({
+    required this.mode,
+    this.endpoint = '',
+    this.p256dh,
+    this.auth,
+  });
+
+  final PushMode mode;
+  final String endpoint;
+  final Uint8List? p256dh;
+  final Uint8List? auth;
+}
+
+@immutable
+class PushConfigInfo {
+  const PushConfigInfo({
+    required this.mode,
+    required this.vapidPublicKey,
+    required this.endpointBase,
+  });
+
+  final PushMode mode;
+  final String vapidPublicKey;
+  final String endpointBase;
+}
+
+@immutable
+class UpAppRegistration {
+  const UpAppRegistration({
+    required this.token,
+    required this.endpoint,
+    required this.vapidPublicKey,
+  });
+
+  final String token;
+  final String endpoint;
+  final String vapidPublicKey;
+}
+
+@immutable
+class BackupInfo {
+  const BackupInfo({required this.createdAt, required this.size});
+
+  final int createdAt;
+  final int size;
 }
 
 // ---------------------------------------------------------------------------
@@ -423,9 +579,15 @@ sealed class MessageBody {
 }
 
 class TextBody extends MessageBody {
-  const TextBody(this.body, {this.markdown = true});
+  const TextBody(this.body, {this.markdown = true, this.linkPreview});
   final String body;
   final bool markdown;
+  final LinkPreviewView? linkPreview;
+}
+
+class AttachmentBody extends MessageBody {
+  const AttachmentBody(this.attachment);
+  final AttachmentView attachment;
 }
 
 class NudgeBody extends MessageBody {
@@ -785,6 +947,16 @@ class IntegrityWarning extends CoreEvent {
   final String detail;
 }
 
+class PushWakeEvent extends CoreEvent {
+  const PushWakeEvent(this.token, this.payload);
+  final String token;
+  final Uint8List payload;
+}
+
+class AccountDeletedEvent extends CoreEvent {
+  const AccountDeletedEvent();
+}
+
 // ---------------------------------------------------------------------------
 // The core
 // ---------------------------------------------------------------------------
@@ -902,4 +1074,40 @@ abstract class MsvCore {
   Future<LinkSession> linkNewScan(String serverUrl, String qr);
   Future<SafetyNumber> safetyNumber(AccountId accountId);
   Future<void> markVerified(AccountId accountId, bool verified);
+
+  // M4: Attachments, media gallery, link previews, backups, recovery, deletion, UnifiedPush
+  Future<MessageId> sendAttachment(ConversationId conv, SendAttachment attachment);
+  Future<Uint8List> downloadAttachment(ConversationId conv, MessageId messageId);
+  Future<List<MessageView>> conversationMedia(ConversationId conv,
+      {MediaFilter filter = MediaFilter.all, int limit = 100});
+  Future<LinkPreviewView?> fetchLinkPreview(String url);
+  Future<String> recoveryKey();
+  Future<void> setRecoveryKey(String words);
+  Future<BackupInfo> createBackup();
+  Future<BackupInfo> exportBackupFile(String path);
+  Future<AccountSummary> restoreFromServer({
+    required String serverUrl,
+    required String email,
+    required String password,
+    required String recoveryKey,
+    required DeviceKind deviceKind,
+    required String deviceName,
+  });
+  Future<AccountSummary> restoreFromFile({
+    required String path,
+    required String recoveryKey,
+    required DeviceKind deviceKind,
+    required String deviceName,
+  });
+  Future<AccountSummary> resetIdentity({
+    required String serverUrl,
+    required String email,
+    required String password,
+    required DeviceKind deviceKind,
+    required String deviceName,
+  });
+  Future<void> deleteAccount(String password);
+  Future<PushConfigInfo> setPushConfig(PushConfig config);
+  Future<UpAppRegistration> registerUpApp(String appId, String token);
+  Future<void> unregisterUpApp(String token);
 }

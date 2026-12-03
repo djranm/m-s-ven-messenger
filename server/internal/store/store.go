@@ -100,3 +100,9 @@ func (db *DB) migrate(ctx context.Context) error {
 	}
 	return nil
 }
+
+// BackupTo creates a consistent online SQLite snapshot at dest using VACUUM INTO (F250).
+func (db *DB) BackupTo(ctx context.Context, dest string) error {
+	_, err := db.ExecContext(ctx, `VACUUM INTO ?`, dest)
+	return err
+}

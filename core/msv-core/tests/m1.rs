@@ -528,7 +528,7 @@ async fn typing_and_nudges() {
 
     // Nudges.
     let nudge = move |e: &Event| matches!(e, Event::Nudge { account_id, .. } if *account_id == aid);
-    let marker = |n: u32| move |e: &Event| matches!(e, Event::MessageAdded { message, .. } if message.body == MessageBody::Text { body: format!("m{n}"), markdown: false });
+    let marker = |n: u32| move |e: &Event| matches!(e, Event::MessageAdded { message, .. } if message.body == MessageBody::Text { body: format!("m{n}"), markdown: false, link_preview: None });
     alice.core().nudge(conv).await.unwrap();
     next_event(bob.ev(), "nudge", 20, nudge).await;
     // Again right away: ignored by bob.
@@ -678,7 +678,7 @@ async fn message_states_receipts_and_notifications() {
         .await
         .unwrap();
     let notify = move |e: &Event| matches!(e, Event::Notify { .. });
-    let text_added = |t: &'static str| move |e: &Event| matches!(e, Event::MessageAdded { message, .. } if message.body == MessageBody::Text { body: t.into(), markdown: false });
+    let text_added = |t: &'static str| move |e: &Event| matches!(e, Event::MessageAdded { message, .. } if message.body == MessageBody::Text { body: t.into(), markdown: false, link_preview: None });
     common::drain(bob.ev());
     alice
         .core()

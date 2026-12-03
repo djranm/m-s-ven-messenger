@@ -1,7 +1,9 @@
 # msv-core API (contract between the Rust core and the Flutter app)
 
-API contract revision (not a product release): v1.2 for M0–M3. This adds the M3
-notes to v1.1. The Rust crate `core/msv-core` implements every call here. The
+API contract revision (not a product release): v1.3 for M0–M4. This adds the M4
+notes (attachments, media gallery, link previews, backups/recovery, linking history
+transfer, account deletion, UnifiedPush) to v1.2. The Rust crate `core/msv-core`
+implements every call here. The
 Flutter app consumes it through flutter_rust_bridge, and tests use a Dart fake with
 the same shape. Names are given in Rust; flutter_rust_bridge maps them to Dart
 camelCase.
@@ -250,6 +252,37 @@ Event::IntegrityWarning { conv, detail }       // a commit's server Routing didn
 // Group members who aren't contacts: we share our profile key into groups (not into
 //   groups with an account we blocked), so MemberView.display_name shows their
 //   profile name.
+```
+
+Notes from the core's M4 implementation (v1.3; Rust names):
+
+```rust
+// Encrypted attachments, notes & gallery (F098, F099, F100, F101, F102, F104, F105, F126, F127, F158)
+core.send_attachment(conv, SendAttachment) -> MessageId   // strips EXIF, sniffs MIME, bucket-pads, uploads chunked, caches E2EE locally
+core.download_attachment(conv, message_id) -> Vec<u8>     // resumable Range download, verifies SHA-256, decrypts
+core.conversation_media(conv, MediaFilter, limit) -> Vec<MessageView>
+
+// Sender-only link previews (F103)
+core.fetch_link_preview(url) -> Option<LinkPreviewView>   // blocks private/loopback IPs; never called by server
+
+// Backups, 24-word recovery key, restore + external-commit rejoin, identity reset (F149, F166, F167, F269)
+core.recovery_key() -> String                             // 24 checksummed words (256-bit entropy)
+core.set_recovery_key(words)
+core.create_backup() -> BackupInfo                        // HKDF-SHA-512 + XChaCha20-Poly1305 uploaded to msvd
+core.export_backup_file(path) -> BackupInfo
+core.restore_from_server(url, email, password, recovery_key, kind, name) -> AccountSummary
+core.restore_from_file(path, recovery_key, kind, name) -> AccountSummary
+core.reset_identity(url, email, password, kind, name) -> AccountSummary
+
+// Account deletion (F019)
+core.delete_account(password)                             // hard-deletes server account + blobs, wipes local DB
+Event::AccountDeleted
+
+// UnifiedPush (F219, F227)
+core.set_push_config(PushConfig) -> PushConfigInfo
+core.register_up_app(app_id, token) -> UpAppRegistration
+core.unregister_up_app(token)
+Event::PushWake { token, payload }
 ```
 
 Shapes referenced above:

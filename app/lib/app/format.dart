@@ -99,6 +99,15 @@ String messagePreview(AppLocalizations l, MessageView m, String Function(Account
   if (m.deleted) return l.previewDeleted;
   return switch (m.body) {
     TextBody(:final body) => body.replaceAll('\n', ' '),
+    AttachmentBody(:final attachment) => attachment.caption.isNotEmpty
+        ? attachment.caption
+        : switch (attachment.kind) {
+            AttachmentKind.image => 'Photo: ${attachment.fileName}',
+            AttachmentKind.voiceNote => 'Voice note (${attachment.durationMs ~/ 1000}s)',
+            AttachmentKind.videoNote => 'Video note (${attachment.durationMs ~/ 1000}s)',
+            AttachmentKind.video => 'Video: ${attachment.fileName}',
+            AttachmentKind.file => 'File: ${attachment.fileName}',
+          },
     NudgeBody() => l.previewNudge(name(m.sender)),
     SystemBody(:final event) => systemEventText(l, event, name),
     UnsupportedBody() => l.previewUnsupported,

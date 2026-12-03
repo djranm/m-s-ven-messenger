@@ -166,7 +166,7 @@ async fn linking_revocation_and_safety_numbers() {
     let mut alice3 = Client::new("alice3", srv.options()).await;
     link_device(&srv, &mut alice2, &mut alice3, DeviceKind::Desktop, false).await;
     for conv in [dm, g] {
-        wait_conv(&alice3, conv, "alice3 in every conversation", |_| true).await;
+        wait_conv(&alice3, conv, "alice3 in every conversation", |v| v.members > 0).await;
     }
     let devs = alice3.core().devices().await.unwrap();
     assert_eq!(devs.len(), 3);

@@ -12,11 +12,13 @@ modern core:
   Devices are linked by QR code; encrypted backups use a user-held recovery key.
 - **No Google dependency.** UnifiedPush is built in.
 
-> **Status: M0–M3 implemented** (secure core, buddy list, devices & groups, messaging
-> essentials) across server, Rust core and Flutter app, with end-to-end tests. The
-> desktop app is verified on Linux; Android, Windows and macOS builds run in CI.
-> Not yet usable day to day: Android push, attachments and backups arrive in M4, and
-> the protocol (including the draft PQ MLS ciphersuite) is unreviewed.
+> **Status: M0–M4 implemented (MVP feature scope complete)** across `msvd`,
+> `msv-core`, `msv-bridge` and the Flutter app: secure core, buddy list, devices &
+> groups, messaging essentials, E2EE attachments/media notes/gallery, sender-only
+> link previews, built-in + external UnifiedPush, encrypted backups/recovery with
+> MLS external-commit rejoin, linking history transfer, account deletion, admin CLI,
+> and operator docs. The protocol (including the draft PQ MLS ciphersuite) has not
+> undergone external security review.
 
 ## Repository layout
 
@@ -27,6 +29,8 @@ modern core:
 | [`instant_messaging_feature_catalog.xlsx`](instant_messaging_feature_catalog.xlsx) | 278 catalogued features with scope decisions, priority group and implementation sequence |
 | [`proto/`](proto/) | Protocol schemas: `wire/v1` (client↔server) and `content/v1` (inside E2EE) |
 | [`server/`](server/) | `msvd`, the Go server |
+| [`docs/OPERATIONS.md`](docs/OPERATIONS.md) | Self-hosted deployment, admin CLI, online SQLite backups, restore drill |
+| [`packaging/`](packaging/) | Linux desktop entry, AppImage script and Flatpak manifest |
 | [`docs/CORE_API.md`](docs/CORE_API.md) | Contract between the Rust core and the app |
 | [`core/`](core/) | `msv-core` (Rust client core: PQ MLS, storage, sync) and `msv-bridge` (flutter_rust_bridge wrapper) |
 | [`app/`](app/) | Flutter app for Android, Linux, Windows and macOS |

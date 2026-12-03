@@ -4,6 +4,7 @@ package accounts
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/base32"
 	"errors"
@@ -18,6 +19,7 @@ import (
 	"github.com/djranm/m-s-ven-messenger/server/gen/wirepb"
 	"github.com/djranm/m-s-ven-messenger/server/internal/apierr"
 	"github.com/djranm/m-s-ven-messenger/server/internal/contacts"
+	"github.com/djranm/m-s-ven-messenger/server/internal/hub"
 	"github.com/djranm/m-s-ven-messenger/server/internal/pq"
 	"github.com/djranm/m-s-ven-messenger/server/internal/store"
 )
@@ -40,6 +42,8 @@ type Service struct {
 	Now                  func() time.Time
 	Log                  *slog.Logger
 	Contacts             *contacts.Service // befriends inviter and invitee; email-change fan-out
+	Hub                  *hub.Hub
+	AllowEmailReuse      bool
 	MaxDevicesPerAccount int
 	MaxKeyPackages       int
 }
@@ -153,6 +157,16 @@ func (s *Service) Register(ctx context.Context, req *wirepb.RegisterAccount) (*w
 		}
 		if exists > 0 {
 			return apierr.Conflict("account or device already exists")
+		}
+		if !s.AllowEmailReuse {
+			h := emailHash(email)
+			var tomb int
+			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM deleted_emails WHERE email_hash = ?`, h).Scan(&tomb); err != nil {
+				return err
+			}
+			if tomb > 0 {
+				return apierr.Conflict("email is not available")
+			}
 		}
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO accounts(id, kind, email, pw_hash, aik_pub, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
@@ -389,6 +403,16 @@ func (s *Service) ChangeEmail(ctx context.Context, acct [16]byte, newEmail, pass
 		if taken > 0 {
 			return apierr.Conflict("email already in use")
 		}
+		if !s.AllowEmailReuse {
+			h := emailHash(email)
+			var tomb int
+			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM deleted_emails WHERE email_hash = ?`, h).Scan(&tomb); err != nil {
+				return err
+			}
+			if tomb > 0 {
+				return apierr.Conflict("email is not available")
+			}
+		}
 		_, err := tx.ExecContext(ctx, `UPDATE accounts SET email = ? WHERE id = ?`, email, acct[:])
 		return err
 	})
@@ -518,4 +542,268 @@ func normalizeEmail(s string) (string, error) {
 		return "", apierr.BadRequest("invalid email address")
 	}
 	return s, nil
+}
+
+func emailHash(normalized string) []byte {
+	sum := sha256.Sum256([]byte(normalized))
+	return sum[:]
+}
+
+// VerifyCredentials checks email + password for an enabled account and returns its account ID.
+func (s *Service) VerifyCredentials(ctx context.Context, rawEmail, password string) ([16]byte, error) {
+	email, err := normalizeEmail(rawEmail)
+	if err != nil {
+		return [16]byte{}, apierr.Unauthenticated("invalid credentials")
+	}
+	var rawID []byte
+	var hash string
+	var disabled bool
+	err = s.DB.QueryRowContext(ctx,
+		`SELECT id, pw_hash, disabled FROM accounts WHERE email = ?`, email).Scan(&rawID, &hash, &disabled)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && disabled) {
+		return [16]byte{}, apierr.Unauthenticated("invalid credentials")
+	}
+	if err != nil {
+		return [16]byte{}, err
+	}
+	ok, err := pq.CheckPassword(hash, password)
+	if err != nil {
+		return [16]byte{}, err
+	}
+	if !ok {
+		return [16]byte{}, apierr.Unauthenticated("invalid credentials")
+	}
+	return [16]byte(rawID), nil
+}
+
+// ResetIdentity replaces an account's AIK when every device and recovery key is lost (F166).
+// All old devices and memberships are cleared; contacts get a ContactUpdate with the new AIK.
+func (s *Service) ResetIdentity(ctx context.Context, req *wirepb.ResetIdentity) (*wirepb.Registered, error) {
+	acct, err := s.VerifyCredentials(ctx, req.GetEmail(), req.GetPassword())
+	if err != nil {
+		return nil, err
+	}
+	if req.GetDeviceCert() == nil && len(req.GetAccountIdentityKey()) == 0 {
+		// Probe step: caller verified email+password and needs their account_id to sign a DeviceCert.
+		return &wirepb.Registered{AccountId: acct[:]}, nil
+	}
+	if len(req.GetAccountIdentityKey()) != pq.AccountKeyParams.PublicKeySize() {
+		return nil, apierr.BadRequest("account identity key must be ML-DSA-65")
+	}
+	cert, err := pq.VerifyDeviceCert(req.GetAccountIdentityKey(), req.GetDeviceCert())
+	if err != nil {
+		return nil, apierr.BadRequest(err.Error())
+	}
+	if cert.AccountID != acct {
+		return nil, apierr.BadRequest("device cert account mismatch")
+	}
+	if cert.Kind == wirepb.DeviceKind_DEVICE_KIND_BOT {
+		return nil, apierr.BadRequest("bots enrol via their owner")
+	}
+	oldDevs, _ := contacts.DevicesOf(ctx, s.DB, acct)
+	now := s.Now().UnixMilli()
+	err = s.DB.Tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE accounts SET aik_pub = ? WHERE id = ?`, req.GetAccountIdentityKey(), acct[:]); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM devices WHERE account_id = ?`, acct[:]); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM revoked_devices WHERE account_id = ?`, acct[:]); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM group_accounts WHERE account_id = ?`, acct[:]); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx,
+			`INSERT INTO devices(id, account_id, kind, device_pub, cert_tbs, cert_sig, created_at, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			cert.DeviceID[:], acct[:], int(cert.Kind), cert.DevicePub,
+			req.GetDeviceCert().GetTbs(), req.GetDeviceCert().GetSignature(), now, now)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if s.Hub != nil {
+		for _, d := range oldDevs {
+			s.Hub.Kick(d)
+		}
+	}
+	if s.Contacts != nil {
+		_ = s.Contacts.EmailChanged(ctx, acct)
+	}
+	return &wirepb.Registered{AccountId: acct[:], DeviceId: cert.DeviceID[:]}, nil
+}
+
+// DeleteAccount hard-deletes acct after verifying its password (F019).
+// Returns the list of blob IDs whose files should be deleted from disk.
+func (s *Service) DeleteAccount(ctx context.Context, acct, callerDev [16]byte, password string) ([][16]byte, error) {
+	var hash string
+	if err := s.DB.QueryRowContext(ctx, `SELECT pw_hash FROM accounts WHERE id = ?`, acct[:]).Scan(&hash); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, apierr.NotFound("no such account")
+		}
+		return nil, err
+	}
+	ok, err := pq.CheckPassword(hash, password)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, apierr.Forbidden("wrong password")
+	}
+	return s.HardDelete(ctx, acct, s.AllowEmailReuse, callerDev)
+}
+
+// HardDelete removes acct, its devices, queues, blobs metadata, profiles and contacts.
+// Optional skipKick device IDs are not kicked immediately (so the caller receives its Ok frame).
+func (s *Service) HardDelete(ctx context.Context, acct [16]byte, allowEmailReuse bool, skipKick ...hub.DeviceID) ([][16]byte, error) {
+	devs, _ := contacts.DevicesOf(ctx, s.DB, acct)
+	var watchers []contacts.AccountID
+	if s.Contacts != nil {
+		watchers, _ = s.Contacts.Watchers(ctx, acct)
+	}
+	var blobIDs [][16]byte
+	var email sql.NullString
+	err := s.DB.Tx(ctx, func(tx *sql.Tx) error {
+		blobIDs = nil
+		if err := tx.QueryRowContext(ctx, `SELECT email FROM accounts WHERE id = ?`, acct[:]).Scan(&email); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return apierr.NotFound("no such account")
+			}
+			return err
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT id FROM blobs WHERE owner_account = ?`, acct[:])
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var b []byte
+			if err := rows.Scan(&b); err != nil {
+				rows.Close()
+				return err
+			}
+			if len(b) == 16 {
+				blobIDs = append(blobIDs, [16]byte(b))
+			}
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		if !allowEmailReuse && email.Valid && email.String != "" {
+			if _, err := tx.ExecContext(ctx,
+				`INSERT OR IGNORE INTO deleted_emails(email_hash, deleted_at) VALUES (?, ?)`,
+				emailHash(email.String), s.Now().UnixMilli()); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM revoked_devices WHERE account_id = ?`, acct[:]); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM invites WHERE created_by = ?`, acct[:]); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `DELETE FROM accounts WHERE id = ?`, acct[:])
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if s.Hub != nil {
+		delFrame := &wirepb.Frame{Body: &wirepb.Frame_AccountDeleted{AccountDeleted: &wirepb.AccountDeleted{}}}
+		for _, d := range devs {
+			skipped := false
+			for _, sk := range skipKick {
+				if d == sk {
+					skipped = true
+					break
+				}
+			}
+			if skipped {
+				continue
+			}
+			s.Hub.SendEvent(delFrame, d)
+			s.Hub.Kick(d)
+		}
+	}
+	if s.Contacts != nil {
+		s.Contacts.NotifyAccountDeleted(ctx, acct, watchers)
+	}
+	return blobIDs, nil
+}
+
+// UserSummary is returned by admin CLI user listing (F191).
+type UserSummary struct {
+	ID        [16]byte
+	Email     string
+	Kind      int
+	Devices   int
+	Disabled  bool
+	CreatedAt int64
+}
+
+// ListUsers returns all accounts on the server (F191).
+func (s *Service) ListUsers(ctx context.Context) ([]UserSummary, error) {
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT a.id, COALESCE(a.email, ''), a.kind, a.disabled, a.created_at,
+		       (SELECT count(*) FROM devices d WHERE d.account_id = a.id)
+		FROM accounts a ORDER BY a.created_at`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []UserSummary
+	for rows.Next() {
+		var rawID []byte
+		var u UserSummary
+		if err := rows.Scan(&rawID, &u.Email, &u.Kind, &u.Disabled, &u.CreatedAt, &u.Devices); err != nil {
+			return nil, err
+		}
+		if len(rawID) == 16 {
+			u.ID = [16]byte(rawID)
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+// FindAccount resolves an account by email or 16-byte UUID.
+func (s *Service) FindAccount(ctx context.Context, email string, id []byte) ([16]byte, error) {
+	var raw []byte
+	var err error
+	if len(id) == 16 {
+		err = s.DB.QueryRowContext(ctx, `SELECT id FROM accounts WHERE id = ?`, id).Scan(&raw)
+	} else {
+		norm, nerr := normalizeEmail(email)
+		if nerr != nil {
+			return [16]byte{}, nerr
+		}
+		err = s.DB.QueryRowContext(ctx, `SELECT id FROM accounts WHERE email = ?`, norm).Scan(&raw)
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return [16]byte{}, apierr.NotFound("no such account")
+	}
+	if err != nil {
+		return [16]byte{}, err
+	}
+	return [16]byte(raw), nil
+}
+
+// SetDisabled enables or disables an account (F191). Disabling kicks live sessions.
+func (s *Service) SetDisabled(ctx context.Context, acct [16]byte, disabled bool) error {
+	res, err := s.DB.ExecContext(ctx, `UPDATE accounts SET disabled = ? WHERE id = ?`, disabled, acct[:])
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return apierr.NotFound("no such account")
+	}
+	if disabled && s.Hub != nil {
+		if devs, err := contacts.DevicesOf(ctx, s.DB, acct); err == nil {
+			for _, d := range devs {
+				s.Hub.Kick(d)
+			}
+		}
+	}
+	return nil
 }

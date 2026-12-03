@@ -138,6 +138,9 @@ pub struct Settings {
     pub nudges: bool,
     pub sounds: bool,
     pub discoverable: bool,
+    pub link_previews: bool,
+    pub auto_download_unmetered: u64,
+    pub auto_download_metered: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -188,20 +191,57 @@ pub enum MessageStatus {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AttachmentKind {
+    File,
+    Image,
+    VoiceNote,
+    VideoNote,
+    Video,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttachmentView {
+    pub blob_id: Vec<u8>,
+    pub mime_type: String,
+    pub size: u64,
+    pub file_name: String,
+    pub thumbnail: Option<Vec<u8>>,
+    pub width: u32,
+    pub height: u32,
+    pub kind: AttachmentKind,
+    pub duration_ms: u32,
+    pub waveform: Vec<u8>,
+    pub caption: String,
+    pub dangerous: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkPreviewView {
+    pub url: String,
+    pub title: String,
+    pub description: String,
+    pub site_name: String,
+    pub thumbnail: Option<Vec<u8>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MessageBodyKind {
     Text,
+    Attachment,
     Nudge,
     System,
     Unsupported,
 }
 
-/// `Text { body, markdown } | Nudge | System(SystemEvent) | Unsupported`.
+/// `Text { body, markdown, link_preview } | Attachment | Nudge | System | Unsupported`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MessageBody {
     pub kind: MessageBodyKind,
     /// The text of a `Text` body (empty otherwise).
     pub text: String,
     pub markdown: bool,
+    pub link_preview: Option<LinkPreviewView>,
+    pub attachment: Option<AttachmentView>,
     pub system: Option<SystemEvent>,
 }
 
@@ -295,6 +335,67 @@ pub struct SendText {
     pub mentions: Vec<Mention>,
     pub urgent: bool,
     pub silent: bool,
+    pub link_preview: Option<LinkPreviewView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SendAttachment {
+    pub kind: AttachmentKind,
+    pub file_name: String,
+    pub mime_type: String,
+    pub data: Vec<u8>,
+    pub thumbnail: Option<Vec<u8>>,
+    pub width: u32,
+    pub height: u32,
+    pub duration_ms: u32,
+    pub waveform: Vec<u8>,
+    pub caption: String,
+    pub reply_to: Option<Vec<u8>>,
+    pub urgent: bool,
+    pub silent: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MediaFilter {
+    All,
+    Media,
+    Files,
+    Voice,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PushMode {
+    None,
+    BuiltIn,
+    External,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PushConfig {
+    pub mode: PushMode,
+    pub endpoint: String,
+    pub p256dh: Vec<u8>,
+    pub auth: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PushConfigInfo {
+    pub mode: PushMode,
+    pub vapid_public_key: String,
+    pub endpoint_base: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpAppRegistration {
+    pub token: String,
+    pub endpoint: String,
+    pub vapid_public_key: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupInfo {
+    pub created_at: i64,
+    pub size: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -374,6 +475,8 @@ pub enum CoreEventKind {
     NotificationCleared,
     DeviceRevoked,
     IntegrityWarning,
+    PushWake,
+    AccountDeleted,
 }
 
 /// One `Event` of CORE_API; which fields are set depends on `kind`:
@@ -401,5 +504,6 @@ pub struct CoreEvent {
     pub stage: Option<String>,
     pub error: Option<String>,
     pub detail: Option<String>,
+    pub payload: Option<Vec<u8>>,
     pub flag: bool,
 }

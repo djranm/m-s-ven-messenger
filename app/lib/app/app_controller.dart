@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart' show AppLifecycleState;
 
 import '../core/core_api.dart';
 import '../l10n/l10n.dart';
+import 'android_bridge.dart';
 import 'chat_controller.dart';
 import 'format.dart';
 import 'prefs.dart';
@@ -216,6 +217,62 @@ class AppController extends ChangeNotifier {
       deviceName: deviceName,
     );
     await _loadAll();
+  }
+
+  Future<void> restoreFromServer({
+    required String serverUrl,
+    required String email,
+    required String password,
+    required String recoveryKey,
+    required DeviceKind deviceKind,
+    required String deviceName,
+  }) async {
+    await core.restoreFromServer(
+      serverUrl: serverUrl,
+      email: email,
+      password: password,
+      recoveryKey: recoveryKey,
+      deviceKind: deviceKind,
+      deviceName: deviceName,
+    );
+    await _loadAll();
+  }
+
+  Future<void> restoreFromFile({
+    required String path,
+    required String recoveryKey,
+    required DeviceKind deviceKind,
+    required String deviceName,
+  }) async {
+    await core.restoreFromFile(
+      path: path,
+      recoveryKey: recoveryKey,
+      deviceKind: deviceKind,
+      deviceName: deviceName,
+    );
+    await _loadAll();
+  }
+
+  Future<void> resetIdentity({
+    required String serverUrl,
+    required String email,
+    required String password,
+    required DeviceKind deviceKind,
+    required String deviceName,
+  }) async {
+    await core.resetIdentity(
+      serverUrl: serverUrl,
+      email: email,
+      password: password,
+      deviceKind: deviceKind,
+      deviceName: deviceName,
+    );
+    await _loadAll();
+  }
+
+  Future<void> deleteAccount(String password) async {
+    await core.deleteAccount(password);
+    await wipeLocalData();
   }
 
   void _onRevoked() {
@@ -450,6 +507,10 @@ class AppController extends ChangeNotifier {
       case IntegrityWarning(:final conv, :final detail):
         integrityWarnings[conv] = detail;
         _notify();
+      case PushWakeEvent(:final token, :final payload):
+        unawaited(AndroidBridge.instance.deliverUpMessage(token, payload));
+      case AccountDeletedEvent():
+        unawaited(wipeLocalData());
     }
   }
 

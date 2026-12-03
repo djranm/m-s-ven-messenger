@@ -69,6 +69,13 @@ pub fn text_content(id: &Id, t: &SendText) -> Content {
             } else {
                 content::text::Format::Plain
             } as i32,
+            link_preview: t.link_preview.as_ref().map(|lp| content::LinkPreview {
+                url: lp.url.clone(),
+                title: lp.title.clone(),
+                description: lp.description.clone(),
+                site_name: lp.site_name.clone(),
+                thumbnail: lp.thumbnail.clone().unwrap_or_default(),
+            }),
         })),
         reply_to: t.reply_to.map(|r| r.to_vec()).unwrap_or_default(),
         urgent: t.urgent,
@@ -82,6 +89,51 @@ pub fn text_content(id: &Id, t: &SendText) -> Content {
                 length: m.length,
             })
             .collect(),
+        disappear_after_s: 0,
+    }
+}
+
+/// Builds an attachment Content (F098, F099, F104, F105, F158).
+#[allow(clippy::too_many_arguments)]
+pub fn attachment_content(
+    id: &Id,
+    blob_id: &Id,
+    key: &[u8; 32],
+    sha256: &[u8; 32],
+    mime_type: String,
+    size: u64,
+    file_name: String,
+    att: &SendAttachment,
+) -> Content {
+    let kind = match att.kind {
+        AttachmentKind::File => content::attachment::Kind::File,
+        AttachmentKind::Image => content::attachment::Kind::Image,
+        AttachmentKind::VoiceNote => content::attachment::Kind::VoiceNote,
+        AttachmentKind::VideoNote => content::attachment::Kind::VideoNote,
+        AttachmentKind::Video => content::attachment::Kind::Video,
+    };
+    Content {
+        id: id.to_vec(),
+        sent_at_ms: now_ms(),
+        body: Some(CBody::Attachment(content::Attachment {
+            blob_id: blob_id.to_vec(),
+            key: key.to_vec(),
+            sha256: sha256.to_vec(),
+            mime_type,
+            size,
+            file_name,
+            thumbnail: att.thumbnail.clone().unwrap_or_default(),
+            width: att.width,
+            height: att.height,
+            kind: kind as i32,
+            duration_ms: att.duration_ms,
+            waveform: att.waveform.iter().map(|&b| b as u32).collect(),
+            caption: att.caption.clone(),
+        })),
+        reply_to: att.reply_to.map(|r| r.to_vec()).unwrap_or_default(),
+        urgent: att.urgent,
+        silent: att.silent,
+        mentions: vec![],
         disappear_after_s: 0,
     }
 }
@@ -147,7 +199,43 @@ pub fn body_of(c: &Content) -> MessageBody {
         Some(CBody::Text(t)) => MessageBody::Text {
             body: t.body.clone(),
             markdown: t.format == content::text::Format::Markdown as i32,
+            link_preview: t.link_preview.as_ref().map(|lp| LinkPreviewView {
+                url: lp.url.clone(),
+                title: lp.title.clone(),
+                description: lp.description.clone(),
+                site_name: lp.site_name.clone(),
+                thumbnail: (!lp.thumbnail.is_empty()).then(|| lp.thumbnail.clone()),
+            }),
         },
+        Some(CBody::Attachment(a)) => {
+            let Ok(blob_id) = id_from(&a.blob_id, "blob id") else {
+                return MessageBody::Unsupported;
+            };
+            let clean_name = crate::blobs::sanitize_filename(&a.file_name);
+            let kind = match content::attachment::Kind::try_from(a.kind)
+                .unwrap_or(content::attachment::Kind::File)
+            {
+                content::attachment::Kind::Image => AttachmentKind::Image,
+                content::attachment::Kind::VoiceNote => AttachmentKind::VoiceNote,
+                content::attachment::Kind::VideoNote => AttachmentKind::VideoNote,
+                content::attachment::Kind::Video => AttachmentKind::Video,
+                content::attachment::Kind::File => AttachmentKind::File,
+            };
+            MessageBody::Attachment(AttachmentView {
+                blob_id,
+                mime_type: a.mime_type.clone(),
+                size: a.size,
+                dangerous: crate::blobs::is_dangerous_filename(&clean_name),
+                file_name: clean_name,
+                thumbnail: (!a.thumbnail.is_empty()).then(|| a.thumbnail.clone()),
+                width: a.width,
+                height: a.height,
+                kind,
+                duration_ms: a.duration_ms,
+                waveform: a.waveform.iter().map(|&v| v.min(255) as u8).collect(),
+                caption: a.caption.clone(),
+            })
+        }
         Some(CBody::Nudge(_)) => MessageBody::Nudge,
         // Unknown oneof case (newer client) or not yet supported here (F235).
         _ => MessageBody::Unsupported,
@@ -157,11 +245,23 @@ pub fn body_of(c: &Content) -> MessageBody {
 /// A one-line preview (notifications, quotes): markdown stripped, spoilers hidden.
 pub fn preview(body: &MessageBody) -> String {
     match body {
-        MessageBody::Text { body, markdown } => {
+        MessageBody::Text { body, markdown, .. } => {
             if *markdown {
                 strip_markdown(body, true).chars().take(200).collect()
             } else {
                 body.chars().take(200).collect()
+            }
+        }
+        MessageBody::Attachment(a) => {
+            if !a.caption.is_empty() {
+                return a.caption.chars().take(200).collect();
+            }
+            match a.kind {
+                AttachmentKind::Image => format!("Photo: {}", a.file_name),
+                AttachmentKind::VoiceNote => format!("Voice note ({}s)", a.duration_ms / 1000),
+                AttachmentKind::VideoNote => format!("Video note ({}s)", a.duration_ms / 1000),
+                AttachmentKind::Video => format!("Video: {}", a.file_name),
+                AttachmentKind::File => format!("File: {}", a.file_name),
             }
         }
         MessageBody::Nudge => "Nudge!".into(),
@@ -252,12 +352,29 @@ pub fn plain_text(body: &str, markdown: bool) -> String {
     }
 }
 
+pub fn searchable_plain_text(body: &str, markdown: bool) -> Option<String> {
+    let p = plain_text(body, markdown);
+    (!p.is_empty()).then_some(p)
+}
+
+pub fn searchable_plain(c: &Content) -> Option<String> {
+    searchable(c)
+}
+
 fn searchable(c: &Content) -> Option<String> {
     match &c.body {
         Some(CBody::Text(t)) => Some(plain_text(
             &t.body,
             t.format == content::text::Format::Markdown as i32,
         )),
+        Some(CBody::Attachment(a)) => {
+            let mut s = a.file_name.clone();
+            if !a.caption.is_empty() {
+                s.push(' ');
+                s.push_str(&a.caption);
+            }
+            (!s.trim().is_empty()).then_some(s)
+        }
         _ => None,
     }
 }
@@ -354,6 +471,7 @@ pub fn edit_content(target: &Id, body: &str, markdown: bool, mentions: &[Mention
                 } else {
                     content::text::Format::Plain
                 } as i32,
+                link_preview: None,
             }),
         }))
     }
@@ -809,6 +927,7 @@ fn current_body(
         let body = MessageBody::Text {
             body: String::new(),
             markdown: false,
+            link_preview: None,
         };
         return Ok((body, false, vec![]));
     }
@@ -819,6 +938,7 @@ fn current_body(
         let body = MessageBody::Text {
             body: t.body.clone(),
             markdown: t.format == content::text::Format::Markdown as i32,
+            link_preview: None,
         };
         return Ok((body, true, e.mentions));
     }
@@ -951,6 +1071,65 @@ pub fn mark_delivered(c: &Connection, conv: &Id, group_seq: u64) -> Result<Optio
     id.map(|i| id_from(&i, "message id")).transpose()
 }
 
+/// Loads raw Attachment proto for `message_id` (contains blob_id, key, sha256).
+pub fn attachment_proto(c: &Connection, conv: &Id, id: &Id) -> Result<Option<content::Attachment>> {
+    let raw: Option<Vec<u8>> = c
+        .query_row(
+            "SELECT content FROM messages WHERE conv = ? AND id = ? AND deleted = 0",
+            params![conv.as_slice(), id.as_slice()],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(bytes) = raw else {
+        return Ok(None);
+    };
+    let ct = Content::decode(bytes.as_slice())?;
+    match ct.body {
+        Some(CBody::Attachment(a)) => Ok(Some(a)),
+        _ => Ok(None),
+    }
+}
+
+/// F127: per-conversation media and files gallery from local storage (newest first).
+pub fn list_media(
+    c: &Connection,
+    conv: &Id,
+    filter: MediaFilter,
+    limit: u32,
+) -> Result<Vec<MessageView>> {
+    let cap = limit.clamp(1, 500) as usize;
+    let mut s = c.prepare(&format!(
+        "SELECT {MSG_COLS}
+         FROM messages
+         WHERE conv = ? AND system IS NULL AND deleted = 0
+         ORDER BY seq DESC"
+    ))?;
+    let rows = s.query_map(params![conv.as_slice()], read_row)?;
+    let mut out = Vec::new();
+    for r in rows {
+        let view = build_view(c, r?)?;
+        let MessageBody::Attachment(ref a) = view.body else {
+            continue;
+        };
+        let keep = match filter {
+            MediaFilter::All => true,
+            MediaFilter::Media => matches!(
+                a.kind,
+                AttachmentKind::Image | AttachmentKind::Video | AttachmentKind::VideoNote
+            ),
+            MediaFilter::Files => a.kind == AttachmentKind::File,
+            MediaFilter::Voice => a.kind == AttachmentKind::VoiceNote,
+        };
+        if keep {
+            out.push(view);
+            if out.len() >= cap {
+                break;
+            }
+        }
+    }
+    Ok(out)
+}
+
 pub fn get_message(c: &Connection, conv: &Id, id: &Id) -> Result<Option<MessageView>> {
     find_row(c, conv, id)?.map(|r| build_view(c, r)).transpose()
 }
@@ -1072,7 +1251,7 @@ pub fn target(c: &Connection, conv: &Id, id: &Id) -> Result<Option<Target>> {
     let content = Content::decode(row.content.as_slice())?;
     let (body, _, mention_src) = current_body(c, &row, &content)?;
     let text = match &body {
-        MessageBody::Text { body, markdown } if row.system.is_none() && !row.deleted => {
+        MessageBody::Text { body, markdown, .. } if row.system.is_none() && !row.deleted => {
             Some((body.clone(), *markdown))
         }
         _ => None,
@@ -1756,6 +1935,7 @@ mod tests {
         let body = MessageBody::Text {
             body: "spoiler: ||secret||".into(),
             markdown: true,
+            link_preview: None,
         };
         assert_eq!(preview(&body), "spoiler: ▒▒▒");
     }
@@ -1939,7 +2119,9 @@ mod tests {
         // Delete for everyone: only the sender; a tombstone without reactions.
         assert!(apply_reaction(c, &CONV, &hello, &ALICE, "👍", false, 1).unwrap());
         assert!(apply_delete(c, &CONV, &ALICE, &hello, 0).unwrap().is_none());
-        let v = apply_delete(c, &CONV, &BOB, &hello, now_ms()).unwrap().unwrap();
+        let v = apply_delete(c, &CONV, &BOB, &hello, now_ms())
+            .unwrap()
+            .unwrap();
         assert!(v.deleted && !v.edited && v.reactions.is_empty());
         assert_eq!(body(c, &hello), "");
         assert!(search(c, "again", None, 10).unwrap().is_empty());

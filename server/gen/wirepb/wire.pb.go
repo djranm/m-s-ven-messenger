@@ -369,6 +369,110 @@ func (PresenceState) EnumDescriptor() ([]byte, []int) {
 	return file_msv_wire_v1_wire_proto_rawDescGZIP(), []int{5}
 }
 
+type BlobKind int32
+
+const (
+	BlobKind_BLOB_KIND_UNSPECIFIED BlobKind = 0
+	BlobKind_BLOB_KIND_ATTACHMENT  BlobKind = 1
+	BlobKind_BLOB_KIND_BACKUP      BlobKind = 2
+	BlobKind_BLOB_KIND_HISTORY     BlobKind = 3
+)
+
+// Enum value maps for BlobKind.
+var (
+	BlobKind_name = map[int32]string{
+		0: "BLOB_KIND_UNSPECIFIED",
+		1: "BLOB_KIND_ATTACHMENT",
+		2: "BLOB_KIND_BACKUP",
+		3: "BLOB_KIND_HISTORY",
+	}
+	BlobKind_value = map[string]int32{
+		"BLOB_KIND_UNSPECIFIED": 0,
+		"BLOB_KIND_ATTACHMENT":  1,
+		"BLOB_KIND_BACKUP":      2,
+		"BLOB_KIND_HISTORY":     3,
+	}
+)
+
+func (x BlobKind) Enum() *BlobKind {
+	p := new(BlobKind)
+	*p = x
+	return p
+}
+
+func (x BlobKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (BlobKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_msv_wire_v1_wire_proto_enumTypes[6].Descriptor()
+}
+
+func (BlobKind) Type() protoreflect.EnumType {
+	return &file_msv_wire_v1_wire_proto_enumTypes[6]
+}
+
+func (x BlobKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use BlobKind.Descriptor instead.
+func (BlobKind) EnumDescriptor() ([]byte, []int) {
+	return file_msv_wire_v1_wire_proto_rawDescGZIP(), []int{6}
+}
+
+type PushMode int32
+
+const (
+	PushMode_PUSH_MODE_UNSPECIFIED PushMode = 0
+	PushMode_PUSH_MODE_NONE        PushMode = 1
+	PushMode_PUSH_MODE_BUILT_IN    PushMode = 2
+	PushMode_PUSH_MODE_EXTERNAL    PushMode = 3
+)
+
+// Enum value maps for PushMode.
+var (
+	PushMode_name = map[int32]string{
+		0: "PUSH_MODE_UNSPECIFIED",
+		1: "PUSH_MODE_NONE",
+		2: "PUSH_MODE_BUILT_IN",
+		3: "PUSH_MODE_EXTERNAL",
+	}
+	PushMode_value = map[string]int32{
+		"PUSH_MODE_UNSPECIFIED": 0,
+		"PUSH_MODE_NONE":        1,
+		"PUSH_MODE_BUILT_IN":    2,
+		"PUSH_MODE_EXTERNAL":    3,
+	}
+)
+
+func (x PushMode) Enum() *PushMode {
+	p := new(PushMode)
+	*p = x
+	return p
+}
+
+func (x PushMode) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (PushMode) Descriptor() protoreflect.EnumDescriptor {
+	return file_msv_wire_v1_wire_proto_enumTypes[7].Descriptor()
+}
+
+func (PushMode) Type() protoreflect.EnumType {
+	return &file_msv_wire_v1_wire_proto_enumTypes[7]
+}
+
+func (x PushMode) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use PushMode.Descriptor instead.
+func (PushMode) EnumDescriptor() ([]byte, []int) {
+	return file_msv_wire_v1_wire_proto_rawDescGZIP(), []int{7}
+}
+
 type Frame struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Client-chosen for requests, echoed on the matching response. 0 on server-pushed events.
@@ -423,6 +527,28 @@ type Frame struct {
 	//	*Frame_ChangeEmail
 	//	*Frame_GetKeyPackageStatus
 	//	*Frame_KeyPackagesHeld
+	//	*Frame_BlobInitUpload
+	//	*Frame_BlobUploadReady
+	//	*Frame_BlobFinishUpload
+	//	*Frame_BlobInitDownload
+	//	*Frame_BlobDownloadReady
+	//	*Frame_BlobDelete
+	//	*Frame_PutGroupInfo
+	//	*Frame_FetchGroupInfo
+	//	*Frame_GroupInfoBlob
+	//	*Frame_ListAccountGroups
+	//	*Frame_AccountGroups
+	//	*Frame_FetchAccountBackup
+	//	*Frame_AccountBackupInfo
+	//	*Frame_ResetIdentity
+	//	*Frame_DeleteAccount
+	//	*Frame_AccountDeleted
+	//	*Frame_SetPushConfig
+	//	*Frame_PushConfigInfo
+	//	*Frame_RegisterUpApp
+	//	*Frame_UpAppRegistered
+	//	*Frame_UnregisterUpApp
+	//	*Frame_PushWake
 	//	*Frame_Ok
 	//	*Frame_Error
 	Body          isFrame_Body `protobuf_oneof:"body"`
@@ -906,6 +1032,204 @@ func (x *Frame) GetKeyPackagesHeld() *KeyPackageStatus {
 	return nil
 }
 
+func (x *Frame) GetBlobInitUpload() *BlobInitUpload {
+	if x != nil {
+		if x, ok := x.Body.(*Frame_BlobInitUpload); ok {
+			return x.BlobInitUpload
+		}
+	}
+	return nil
+}
+
+func (x *Frame) GetBlobUploadReady() *BlobUploadReady {
+	if x != nil {
+		if x, ok := x.Body.(*Frame_BlobUploadReady); ok {
+			return x.BlobUploadReady
+		}
+	}
+	return nil
+}
+
+func (x *Frame) GetBlobFinishUpload() *BlobFinishUpload {
+	if x != nil {
+		if x, ok := x.Body.(*Frame_BlobFinishUpload); ok {
+			return x.BlobFinishUpload
+		}
+	}
+	return nil
+}
+
+func (x *Frame) GetBlobInitDownload() *BlobInitDownload {
+	if x != nil {
+		if x, ok := x.Body.(*Frame_BlobInitDownload); ok {
+			return x.BlobInitDownload
+		}
+	}
+	return nil
+}
+
+func (x *Frame) GetBlobDownloadReady() *BlobDownloadReady {
+	if x != nil {
+		if x, ok := x.Body.(*Frame_BlobDownloadReady); ok {
+			return x.BlobDownloadReady
+		}
+	}
+	return nil
+}
+
+func (x *Frame) GetBlobDelete() *BlobDelete {
+	if x != nil {
+		if x, ok := x.Body.(*Frame_BlobDelete); ok {
+			return x.BlobDelete
+		}
+	}
+	return nil
+}
+
+func (x *Frame) GetPutGroupInfo() *PutGroupInfo {
+	if x != nil {
+		if x, ok := x.Body.(*Frame_PutGroupInfo); ok {
+			return x.PutGroupInfo
+		}
+	}
+	return nil
+}
+
+func (x *Frame) GetFetchGroupInfo() *FetchGroupInfo {
+	if x != nil {
+		if x, ok := x.Body.(*Frame_FetchGroupInfo); ok {
+			return x.FetchGroupInfo
+		}
+	}
+	return nil
+}
+
+func (x *Frame) GetGroupInfoBlob() *GroupInfoBlob {
+	if x != nil {
+		if x, ok := x.Body.(*Frame_GroupInfoBlob); ok {
+			return x.GroupInfoBlob
+		}
+	}
+	return nil
+}
+
+func (x *Frame) GetListAccountGroups() *ListAccountGroups {
+	if x != nil {
+		if x, ok := x.Body.(*Frame_ListAccountGroups); ok {
+			return x.ListAccountGroups
+		}
+	}
+	return nil
+}
+
+func (x *Frame) GetAccountGroups() *AccountGroups {
+	if x != nil {
+		if x, ok := x.Body.(*Frame_AccountGroups); ok {
+			return x.AccountGroups
+		}
+	}
+	return nil
+}
+
+func (x *Frame) GetFetchAccountBackup() *FetchAccountBackup {
+	if x != nil {
+		if x, ok := x.Body.(*Frame_FetchAccountBackup); ok {
+			return x.FetchAccountBackup
+		}
+	}
+	return nil
+}
+
+func (x *Frame) GetAccountBackupInfo() *AccountBackupInfo {
+	if x != nil {
+		if x, ok := x.Body.(*Frame_AccountBackupInfo); ok {
+			return x.AccountBackupInfo
+		}
+	}
+	return nil
+}
+
+func (x *Frame) GetResetIdentity() *ResetIdentity {
+	if x != nil {
+		if x, ok := x.Body.(*Frame_ResetIdentity); ok {
+			return x.ResetIdentity
+		}
+	}
+	return nil
+}
+
+func (x *Frame) GetDeleteAccount() *DeleteAccount {
+	if x != nil {
+		if x, ok := x.Body.(*Frame_DeleteAccount); ok {
+			return x.DeleteAccount
+		}
+	}
+	return nil
+}
+
+func (x *Frame) GetAccountDeleted() *AccountDeleted {
+	if x != nil {
+		if x, ok := x.Body.(*Frame_AccountDeleted); ok {
+			return x.AccountDeleted
+		}
+	}
+	return nil
+}
+
+func (x *Frame) GetSetPushConfig() *SetPushConfig {
+	if x != nil {
+		if x, ok := x.Body.(*Frame_SetPushConfig); ok {
+			return x.SetPushConfig
+		}
+	}
+	return nil
+}
+
+func (x *Frame) GetPushConfigInfo() *PushConfigInfo {
+	if x != nil {
+		if x, ok := x.Body.(*Frame_PushConfigInfo); ok {
+			return x.PushConfigInfo
+		}
+	}
+	return nil
+}
+
+func (x *Frame) GetRegisterUpApp() *RegisterUpApp {
+	if x != nil {
+		if x, ok := x.Body.(*Frame_RegisterUpApp); ok {
+			return x.RegisterUpApp
+		}
+	}
+	return nil
+}
+
+func (x *Frame) GetUpAppRegistered() *UpAppRegistered {
+	if x != nil {
+		if x, ok := x.Body.(*Frame_UpAppRegistered); ok {
+			return x.UpAppRegistered
+		}
+	}
+	return nil
+}
+
+func (x *Frame) GetUnregisterUpApp() *UnregisterUpApp {
+	if x != nil {
+		if x, ok := x.Body.(*Frame_UnregisterUpApp); ok {
+			return x.UnregisterUpApp
+		}
+	}
+	return nil
+}
+
+func (x *Frame) GetPushWake() *PushWake {
+	if x != nil {
+		if x, ok := x.Body.(*Frame_PushWake); ok {
+			return x.PushWake
+		}
+	}
+	return nil
+}
+
 func (x *Frame) GetOk() *Ok {
 	if x != nil {
 		if x, ok := x.Body.(*Frame_Ok); ok {
@@ -1133,6 +1457,99 @@ type Frame_KeyPackagesHeld struct {
 	KeyPackagesHeld *KeyPackageStatus `protobuf:"bytes,112,opt,name=key_packages_held,json=keyPackagesHeld,proto3,oneof"`
 }
 
+type Frame_BlobInitUpload struct {
+	// Blobs and resumable transfer (M4: F100, F101, F158).
+	BlobInitUpload *BlobInitUpload `protobuf:"bytes,120,opt,name=blob_init_upload,json=blobInitUpload,proto3,oneof"`
+}
+
+type Frame_BlobUploadReady struct {
+	BlobUploadReady *BlobUploadReady `protobuf:"bytes,121,opt,name=blob_upload_ready,json=blobUploadReady,proto3,oneof"`
+}
+
+type Frame_BlobFinishUpload struct {
+	BlobFinishUpload *BlobFinishUpload `protobuf:"bytes,122,opt,name=blob_finish_upload,json=blobFinishUpload,proto3,oneof"`
+}
+
+type Frame_BlobInitDownload struct {
+	BlobInitDownload *BlobInitDownload `protobuf:"bytes,123,opt,name=blob_init_download,json=blobInitDownload,proto3,oneof"`
+}
+
+type Frame_BlobDownloadReady struct {
+	BlobDownloadReady *BlobDownloadReady `protobuf:"bytes,124,opt,name=blob_download_ready,json=blobDownloadReady,proto3,oneof"`
+}
+
+type Frame_BlobDelete struct {
+	BlobDelete *BlobDelete `protobuf:"bytes,125,opt,name=blob_delete,json=blobDelete,proto3,oneof"`
+}
+
+type Frame_PutGroupInfo struct {
+	// GroupInfo for MLS external-commit rejoin (M4: F166).
+	PutGroupInfo *PutGroupInfo `protobuf:"bytes,126,opt,name=put_group_info,json=putGroupInfo,proto3,oneof"`
+}
+
+type Frame_FetchGroupInfo struct {
+	FetchGroupInfo *FetchGroupInfo `protobuf:"bytes,127,opt,name=fetch_group_info,json=fetchGroupInfo,proto3,oneof"`
+}
+
+type Frame_GroupInfoBlob struct {
+	GroupInfoBlob *GroupInfoBlob `protobuf:"bytes,128,opt,name=group_info_blob,json=groupInfoBlob,proto3,oneof"`
+}
+
+type Frame_ListAccountGroups struct {
+	ListAccountGroups *ListAccountGroups `protobuf:"bytes,129,opt,name=list_account_groups,json=listAccountGroups,proto3,oneof"`
+}
+
+type Frame_AccountGroups struct {
+	AccountGroups *AccountGroups `protobuf:"bytes,130,opt,name=account_groups,json=accountGroups,proto3,oneof"`
+}
+
+type Frame_FetchAccountBackup struct {
+	// Backups and account recovery (M4: F149, F166).
+	FetchAccountBackup *FetchAccountBackup `protobuf:"bytes,131,opt,name=fetch_account_backup,json=fetchAccountBackup,proto3,oneof"`
+}
+
+type Frame_AccountBackupInfo struct {
+	AccountBackupInfo *AccountBackupInfo `protobuf:"bytes,132,opt,name=account_backup_info,json=accountBackupInfo,proto3,oneof"`
+}
+
+type Frame_ResetIdentity struct {
+	ResetIdentity *ResetIdentity `protobuf:"bytes,133,opt,name=reset_identity,json=resetIdentity,proto3,oneof"`
+}
+
+type Frame_DeleteAccount struct {
+	// Account deletion (M4: F019).
+	DeleteAccount *DeleteAccount `protobuf:"bytes,134,opt,name=delete_account,json=deleteAccount,proto3,oneof"`
+}
+
+type Frame_AccountDeleted struct {
+	AccountDeleted *AccountDeleted `protobuf:"bytes,135,opt,name=account_deleted,json=accountDeleted,proto3,oneof"`
+}
+
+type Frame_SetPushConfig struct {
+	// UnifiedPush and Web Push (M4: F219, F227).
+	SetPushConfig *SetPushConfig `protobuf:"bytes,136,opt,name=set_push_config,json=setPushConfig,proto3,oneof"`
+}
+
+type Frame_PushConfigInfo struct {
+	PushConfigInfo *PushConfigInfo `protobuf:"bytes,137,opt,name=push_config_info,json=pushConfigInfo,proto3,oneof"`
+}
+
+type Frame_RegisterUpApp struct {
+	RegisterUpApp *RegisterUpApp `protobuf:"bytes,138,opt,name=register_up_app,json=registerUpApp,proto3,oneof"`
+}
+
+type Frame_UpAppRegistered struct {
+	UpAppRegistered *UpAppRegistered `protobuf:"bytes,139,opt,name=up_app_registered,json=upAppRegistered,proto3,oneof"`
+}
+
+type Frame_UnregisterUpApp struct {
+	UnregisterUpApp *UnregisterUpApp `protobuf:"bytes,140,opt,name=unregister_up_app,json=unregisterUpApp,proto3,oneof"`
+}
+
+type Frame_PushWake struct {
+	PushWake *PushWake `protobuf:"bytes,141,opt,name=push_wake,json=pushWake,proto3,oneof"`
+}
+
 type Frame_Ok struct {
 	// Generic responses.
 	Ok *Ok `protobuf:"bytes,90,opt,name=ok,proto3,oneof"`
@@ -1237,6 +1654,50 @@ func (*Frame_ChangeEmail) isFrame_Body() {}
 func (*Frame_GetKeyPackageStatus) isFrame_Body() {}
 
 func (*Frame_KeyPackagesHeld) isFrame_Body() {}
+
+func (*Frame_BlobInitUpload) isFrame_Body() {}
+
+func (*Frame_BlobUploadReady) isFrame_Body() {}
+
+func (*Frame_BlobFinishUpload) isFrame_Body() {}
+
+func (*Frame_BlobInitDownload) isFrame_Body() {}
+
+func (*Frame_BlobDownloadReady) isFrame_Body() {}
+
+func (*Frame_BlobDelete) isFrame_Body() {}
+
+func (*Frame_PutGroupInfo) isFrame_Body() {}
+
+func (*Frame_FetchGroupInfo) isFrame_Body() {}
+
+func (*Frame_GroupInfoBlob) isFrame_Body() {}
+
+func (*Frame_ListAccountGroups) isFrame_Body() {}
+
+func (*Frame_AccountGroups) isFrame_Body() {}
+
+func (*Frame_FetchAccountBackup) isFrame_Body() {}
+
+func (*Frame_AccountBackupInfo) isFrame_Body() {}
+
+func (*Frame_ResetIdentity) isFrame_Body() {}
+
+func (*Frame_DeleteAccount) isFrame_Body() {}
+
+func (*Frame_AccountDeleted) isFrame_Body() {}
+
+func (*Frame_SetPushConfig) isFrame_Body() {}
+
+func (*Frame_PushConfigInfo) isFrame_Body() {}
+
+func (*Frame_RegisterUpApp) isFrame_Body() {}
+
+func (*Frame_UpAppRegistered) isFrame_Body() {}
+
+func (*Frame_UnregisterUpApp) isFrame_Body() {}
+
+func (*Frame_PushWake) isFrame_Body() {}
 
 func (*Frame_Ok) isFrame_Body() {}
 
@@ -1421,6 +1882,8 @@ type Limits struct {
 	MaxGroupDevices      uint32                 `protobuf:"varint,3,opt,name=max_group_devices,json=maxGroupDevices,proto3" json:"max_group_devices,omitempty"`
 	MaxKeyPackages       uint32                 `protobuf:"varint,4,opt,name=max_key_packages,json=maxKeyPackages,proto3" json:"max_key_packages,omitempty"`
 	QueueTtlSeconds      uint32                 `protobuf:"varint,5,opt,name=queue_ttl_seconds,json=queueTtlSeconds,proto3" json:"queue_ttl_seconds,omitempty"`
+	MaxBlobBytes         uint64                 `protobuf:"varint,9,opt,name=max_blob_bytes,json=maxBlobBytes,proto3" json:"max_blob_bytes,omitempty"`
+	MaxBlobChunkBytes    uint32                 `protobuf:"varint,10,opt,name=max_blob_chunk_bytes,json=maxBlobChunkBytes,proto3" json:"max_blob_chunk_bytes,omitempty"`
 	unknownFields        protoimpl.UnknownFields
 	sizeCache            protoimpl.SizeCache
 }
@@ -1507,6 +1970,20 @@ func (x *Limits) GetMaxKeyPackages() uint32 {
 func (x *Limits) GetQueueTtlSeconds() uint32 {
 	if x != nil {
 		return x.QueueTtlSeconds
+	}
+	return 0
+}
+
+func (x *Limits) GetMaxBlobBytes() uint64 {
+	if x != nil {
+		return x.MaxBlobBytes
+	}
+	return 0
+}
+
+func (x *Limits) GetMaxBlobChunkBytes() uint32 {
+	if x != nil {
+		return x.MaxBlobChunkBytes
 	}
 	return 0
 }
@@ -3301,7 +3778,8 @@ func (x *DeviceKeyPackage) GetKeyPackage() []byte {
 // Registers a new MLS group at epoch 0 with the calling device as its only member.
 type CreateGroup struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	GroupId       []byte                 `protobuf:"bytes,1,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"` // 16 random bytes chosen by the client
+	GroupId       []byte                 `protobuf:"bytes,1,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`       // 16 random bytes chosen by the client
+	GroupInfo     []byte                 `protobuf:"bytes,2,opt,name=group_info,json=groupInfo,proto3" json:"group_info,omitempty"` // M4: initial VerifiableGroupInfo for external-commit rejoin
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3339,6 +3817,13 @@ func (*CreateGroup) Descriptor() ([]byte, []int) {
 func (x *CreateGroup) GetGroupId() []byte {
 	if x != nil {
 		return x.GroupId
+	}
+	return nil
+}
+
+func (x *CreateGroup) GetGroupInfo() []byte {
+	if x != nil {
+		return x.GroupInfo
 	}
 	return nil
 }
@@ -3397,16 +3882,18 @@ func (x *Routing) GetRemoveDevices() [][]byte {
 }
 
 type Submit struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	GroupId       []byte                 `protobuf:"bytes,1,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
-	Epoch         uint64                 `protobuf:"varint,2,opt,name=epoch,proto3" json:"epoch,omitempty"`
-	Kind          MessageKind            `protobuf:"varint,3,opt,name=kind,proto3,enum=msv.wire.v1.MessageKind" json:"kind,omitempty"`
-	ClientMsgId   []byte                 `protobuf:"bytes,4,opt,name=client_msg_id,json=clientMsgId,proto3" json:"client_msg_id,omitempty"` // UUIDv7; idempotency key per device
-	MlsMessage    []byte                 `protobuf:"bytes,5,opt,name=mls_message,json=mlsMessage,proto3" json:"mls_message,omitempty"`
-	Routing       *Routing               `protobuf:"bytes,6,opt,name=routing,proto3" json:"routing,omitempty"` // COMMIT only
-	Welcome       []byte                 `protobuf:"bytes,7,opt,name=welcome,proto3" json:"welcome,omitempty"` // COMMIT only, if routing.add_devices is non-empty
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	GroupId        []byte                 `protobuf:"bytes,1,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
+	Epoch          uint64                 `protobuf:"varint,2,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	Kind           MessageKind            `protobuf:"varint,3,opt,name=kind,proto3,enum=msv.wire.v1.MessageKind" json:"kind,omitempty"`
+	ClientMsgId    []byte                 `protobuf:"bytes,4,opt,name=client_msg_id,json=clientMsgId,proto3" json:"client_msg_id,omitempty"` // UUIDv7; idempotency key per device
+	MlsMessage     []byte                 `protobuf:"bytes,5,opt,name=mls_message,json=mlsMessage,proto3" json:"mls_message,omitempty"`
+	Routing        *Routing               `protobuf:"bytes,6,opt,name=routing,proto3" json:"routing,omitempty"`                                      // COMMIT only
+	Welcome        []byte                 `protobuf:"bytes,7,opt,name=welcome,proto3" json:"welcome,omitempty"`                                      // COMMIT only, if routing.add_devices is non-empty
+	GroupInfo      []byte                 `protobuf:"bytes,8,opt,name=group_info,json=groupInfo,proto3" json:"group_info,omitempty"`                 // M4: updated VerifiableGroupInfo on COMMIT
+	ExternalCommit bool                   `protobuf:"varint,9,opt,name=external_commit,json=externalCommit,proto3" json:"external_commit,omitempty"` // M4: true when rejoining an existing group via external commit
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *Submit) Reset() {
@@ -3486,6 +3973,20 @@ func (x *Submit) GetWelcome() []byte {
 		return x.Welcome
 	}
 	return nil
+}
+
+func (x *Submit) GetGroupInfo() []byte {
+	if x != nil {
+		return x.GroupInfo
+	}
+	return nil
+}
+
+func (x *Submit) GetExternalCommit() bool {
+	if x != nil {
+		return x.ExternalCommit
+	}
+	return false
 }
 
 type Accepted struct {
@@ -4606,11 +5107,1219 @@ func (x *Delivered) GetAccountId() []byte {
 	return nil
 }
 
+type BlobInitUpload struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	BlobId        []byte                 `protobuf:"bytes,1,opt,name=blob_id,json=blobId,proto3" json:"blob_id,omitempty"` // optional 16-byte UUID to resume an uncommitted upload
+	Kind          BlobKind               `protobuf:"varint,2,opt,name=kind,proto3,enum=msv.wire.v1.BlobKind" json:"kind,omitempty"`
+	TotalSize     uint64                 `protobuf:"varint,3,opt,name=total_size,json=totalSize,proto3" json:"total_size,omitempty"` // full ciphertext size in bytes
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BlobInitUpload) Reset() {
+	*x = BlobInitUpload{}
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[62]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BlobInitUpload) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BlobInitUpload) ProtoMessage() {}
+
+func (x *BlobInitUpload) ProtoReflect() protoreflect.Message {
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[62]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BlobInitUpload.ProtoReflect.Descriptor instead.
+func (*BlobInitUpload) Descriptor() ([]byte, []int) {
+	return file_msv_wire_v1_wire_proto_rawDescGZIP(), []int{62}
+}
+
+func (x *BlobInitUpload) GetBlobId() []byte {
+	if x != nil {
+		return x.BlobId
+	}
+	return nil
+}
+
+func (x *BlobInitUpload) GetKind() BlobKind {
+	if x != nil {
+		return x.Kind
+	}
+	return BlobKind_BLOB_KIND_UNSPECIFIED
+}
+
+func (x *BlobInitUpload) GetTotalSize() uint64 {
+	if x != nil {
+		return x.TotalSize
+	}
+	return 0
+}
+
+type BlobUploadReady struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	BlobId        []byte                 `protobuf:"bytes,1,opt,name=blob_id,json=blobId,proto3" json:"blob_id,omitempty"`
+	Token         string                 `protobuf:"bytes,2,opt,name=token,proto3" json:"token,omitempty"`    // short-lived bearer token for PATCH /v1/blobs/{hex}
+	Offset        uint64                 `protobuf:"varint,3,opt,name=offset,proto3" json:"offset,omitempty"` // bytes already uploaded
+	MaxChunkBytes uint32                 `protobuf:"varint,4,opt,name=max_chunk_bytes,json=maxChunkBytes,proto3" json:"max_chunk_bytes,omitempty"`
+	ExpiresAtMs   int64                  `protobuf:"varint,5,opt,name=expires_at_ms,json=expiresAtMs,proto3" json:"expires_at_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BlobUploadReady) Reset() {
+	*x = BlobUploadReady{}
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[63]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BlobUploadReady) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BlobUploadReady) ProtoMessage() {}
+
+func (x *BlobUploadReady) ProtoReflect() protoreflect.Message {
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[63]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BlobUploadReady.ProtoReflect.Descriptor instead.
+func (*BlobUploadReady) Descriptor() ([]byte, []int) {
+	return file_msv_wire_v1_wire_proto_rawDescGZIP(), []int{63}
+}
+
+func (x *BlobUploadReady) GetBlobId() []byte {
+	if x != nil {
+		return x.BlobId
+	}
+	return nil
+}
+
+func (x *BlobUploadReady) GetToken() string {
+	if x != nil {
+		return x.Token
+	}
+	return ""
+}
+
+func (x *BlobUploadReady) GetOffset() uint64 {
+	if x != nil {
+		return x.Offset
+	}
+	return 0
+}
+
+func (x *BlobUploadReady) GetMaxChunkBytes() uint32 {
+	if x != nil {
+		return x.MaxChunkBytes
+	}
+	return 0
+}
+
+func (x *BlobUploadReady) GetExpiresAtMs() int64 {
+	if x != nil {
+		return x.ExpiresAtMs
+	}
+	return 0
+}
+
+type BlobFinishUpload struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	BlobId        []byte                 `protobuf:"bytes,1,opt,name=blob_id,json=blobId,proto3" json:"blob_id,omitempty"`
+	Sha256        []byte                 `protobuf:"bytes,2,opt,name=sha256,proto3" json:"sha256,omitempty"` // SHA-256 of full ciphertext
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BlobFinishUpload) Reset() {
+	*x = BlobFinishUpload{}
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[64]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BlobFinishUpload) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BlobFinishUpload) ProtoMessage() {}
+
+func (x *BlobFinishUpload) ProtoReflect() protoreflect.Message {
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[64]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BlobFinishUpload.ProtoReflect.Descriptor instead.
+func (*BlobFinishUpload) Descriptor() ([]byte, []int) {
+	return file_msv_wire_v1_wire_proto_rawDescGZIP(), []int{64}
+}
+
+func (x *BlobFinishUpload) GetBlobId() []byte {
+	if x != nil {
+		return x.BlobId
+	}
+	return nil
+}
+
+func (x *BlobFinishUpload) GetSha256() []byte {
+	if x != nil {
+		return x.Sha256
+	}
+	return nil
+}
+
+type BlobInitDownload struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	BlobId        []byte                 `protobuf:"bytes,1,opt,name=blob_id,json=blobId,proto3" json:"blob_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BlobInitDownload) Reset() {
+	*x = BlobInitDownload{}
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[65]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BlobInitDownload) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BlobInitDownload) ProtoMessage() {}
+
+func (x *BlobInitDownload) ProtoReflect() protoreflect.Message {
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[65]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BlobInitDownload.ProtoReflect.Descriptor instead.
+func (*BlobInitDownload) Descriptor() ([]byte, []int) {
+	return file_msv_wire_v1_wire_proto_rawDescGZIP(), []int{65}
+}
+
+func (x *BlobInitDownload) GetBlobId() []byte {
+	if x != nil {
+		return x.BlobId
+	}
+	return nil
+}
+
+type BlobDownloadReady struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	BlobId        []byte                 `protobuf:"bytes,1,opt,name=blob_id,json=blobId,proto3" json:"blob_id,omitempty"`
+	Token         string                 `protobuf:"bytes,2,opt,name=token,proto3" json:"token,omitempty"` // short-lived bearer token for GET /v1/blobs/{hex}
+	Size          uint64                 `protobuf:"varint,3,opt,name=size,proto3" json:"size,omitempty"`
+	Sha256        []byte                 `protobuf:"bytes,4,opt,name=sha256,proto3" json:"sha256,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BlobDownloadReady) Reset() {
+	*x = BlobDownloadReady{}
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[66]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BlobDownloadReady) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BlobDownloadReady) ProtoMessage() {}
+
+func (x *BlobDownloadReady) ProtoReflect() protoreflect.Message {
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[66]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BlobDownloadReady.ProtoReflect.Descriptor instead.
+func (*BlobDownloadReady) Descriptor() ([]byte, []int) {
+	return file_msv_wire_v1_wire_proto_rawDescGZIP(), []int{66}
+}
+
+func (x *BlobDownloadReady) GetBlobId() []byte {
+	if x != nil {
+		return x.BlobId
+	}
+	return nil
+}
+
+func (x *BlobDownloadReady) GetToken() string {
+	if x != nil {
+		return x.Token
+	}
+	return ""
+}
+
+func (x *BlobDownloadReady) GetSize() uint64 {
+	if x != nil {
+		return x.Size
+	}
+	return 0
+}
+
+func (x *BlobDownloadReady) GetSha256() []byte {
+	if x != nil {
+		return x.Sha256
+	}
+	return nil
+}
+
+type BlobDelete struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	BlobId        []byte                 `protobuf:"bytes,1,opt,name=blob_id,json=blobId,proto3" json:"blob_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BlobDelete) Reset() {
+	*x = BlobDelete{}
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[67]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BlobDelete) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BlobDelete) ProtoMessage() {}
+
+func (x *BlobDelete) ProtoReflect() protoreflect.Message {
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[67]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BlobDelete.ProtoReflect.Descriptor instead.
+func (*BlobDelete) Descriptor() ([]byte, []int) {
+	return file_msv_wire_v1_wire_proto_rawDescGZIP(), []int{67}
+}
+
+func (x *BlobDelete) GetBlobId() []byte {
+	if x != nil {
+		return x.BlobId
+	}
+	return nil
+}
+
+type PutGroupInfo struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	GroupId       []byte                 `protobuf:"bytes,1,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
+	Epoch         uint64                 `protobuf:"varint,2,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	Data          []byte                 `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PutGroupInfo) Reset() {
+	*x = PutGroupInfo{}
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[68]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PutGroupInfo) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PutGroupInfo) ProtoMessage() {}
+
+func (x *PutGroupInfo) ProtoReflect() protoreflect.Message {
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[68]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PutGroupInfo.ProtoReflect.Descriptor instead.
+func (*PutGroupInfo) Descriptor() ([]byte, []int) {
+	return file_msv_wire_v1_wire_proto_rawDescGZIP(), []int{68}
+}
+
+func (x *PutGroupInfo) GetGroupId() []byte {
+	if x != nil {
+		return x.GroupId
+	}
+	return nil
+}
+
+func (x *PutGroupInfo) GetEpoch() uint64 {
+	if x != nil {
+		return x.Epoch
+	}
+	return 0
+}
+
+func (x *PutGroupInfo) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+type FetchGroupInfo struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	GroupId       []byte                 `protobuf:"bytes,1,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FetchGroupInfo) Reset() {
+	*x = FetchGroupInfo{}
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[69]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FetchGroupInfo) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FetchGroupInfo) ProtoMessage() {}
+
+func (x *FetchGroupInfo) ProtoReflect() protoreflect.Message {
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[69]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FetchGroupInfo.ProtoReflect.Descriptor instead.
+func (*FetchGroupInfo) Descriptor() ([]byte, []int) {
+	return file_msv_wire_v1_wire_proto_rawDescGZIP(), []int{69}
+}
+
+func (x *FetchGroupInfo) GetGroupId() []byte {
+	if x != nil {
+		return x.GroupId
+	}
+	return nil
+}
+
+type GroupInfoBlob struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	GroupId       []byte                 `protobuf:"bytes,1,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
+	Epoch         uint64                 `protobuf:"varint,2,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	Data          []byte                 `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GroupInfoBlob) Reset() {
+	*x = GroupInfoBlob{}
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[70]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GroupInfoBlob) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GroupInfoBlob) ProtoMessage() {}
+
+func (x *GroupInfoBlob) ProtoReflect() protoreflect.Message {
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[70]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GroupInfoBlob.ProtoReflect.Descriptor instead.
+func (*GroupInfoBlob) Descriptor() ([]byte, []int) {
+	return file_msv_wire_v1_wire_proto_rawDescGZIP(), []int{70}
+}
+
+func (x *GroupInfoBlob) GetGroupId() []byte {
+	if x != nil {
+		return x.GroupId
+	}
+	return nil
+}
+
+func (x *GroupInfoBlob) GetEpoch() uint64 {
+	if x != nil {
+		return x.Epoch
+	}
+	return 0
+}
+
+func (x *GroupInfoBlob) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+type ListAccountGroups struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListAccountGroups) Reset() {
+	*x = ListAccountGroups{}
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[71]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListAccountGroups) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListAccountGroups) ProtoMessage() {}
+
+func (x *ListAccountGroups) ProtoReflect() protoreflect.Message {
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[71]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListAccountGroups.ProtoReflect.Descriptor instead.
+func (*ListAccountGroups) Descriptor() ([]byte, []int) {
+	return file_msv_wire_v1_wire_proto_rawDescGZIP(), []int{71}
+}
+
+type AccountGroups struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	GroupIds      [][]byte               `protobuf:"bytes,1,rep,name=group_ids,json=groupIds,proto3" json:"group_ids,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AccountGroups) Reset() {
+	*x = AccountGroups{}
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[72]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AccountGroups) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AccountGroups) ProtoMessage() {}
+
+func (x *AccountGroups) ProtoReflect() protoreflect.Message {
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[72]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AccountGroups.ProtoReflect.Descriptor instead.
+func (*AccountGroups) Descriptor() ([]byte, []int) {
+	return file_msv_wire_v1_wire_proto_rawDescGZIP(), []int{72}
+}
+
+func (x *AccountGroups) GetGroupIds() [][]byte {
+	if x != nil {
+		return x.GroupIds
+	}
+	return nil
+}
+
+type FetchAccountBackup struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Email         string                 `protobuf:"bytes,1,opt,name=email,proto3" json:"email,omitempty"`       // required when unauthenticated
+	Password      string                 `protobuf:"bytes,2,opt,name=password,proto3" json:"password,omitempty"` // required when unauthenticated
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FetchAccountBackup) Reset() {
+	*x = FetchAccountBackup{}
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[73]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FetchAccountBackup) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FetchAccountBackup) ProtoMessage() {}
+
+func (x *FetchAccountBackup) ProtoReflect() protoreflect.Message {
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[73]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FetchAccountBackup.ProtoReflect.Descriptor instead.
+func (*FetchAccountBackup) Descriptor() ([]byte, []int) {
+	return file_msv_wire_v1_wire_proto_rawDescGZIP(), []int{73}
+}
+
+func (x *FetchAccountBackup) GetEmail() string {
+	if x != nil {
+		return x.Email
+	}
+	return ""
+}
+
+func (x *FetchAccountBackup) GetPassword() string {
+	if x != nil {
+		return x.Password
+	}
+	return ""
+}
+
+type AccountBackupInfo struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	AccountId     []byte                 `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	BlobId        []byte                 `protobuf:"bytes,2,opt,name=blob_id,json=blobId,proto3" json:"blob_id,omitempty"`
+	Token         string                 `protobuf:"bytes,3,opt,name=token,proto3" json:"token,omitempty"`
+	Size          uint64                 `protobuf:"varint,4,opt,name=size,proto3" json:"size,omitempty"`
+	Sha256        []byte                 `protobuf:"bytes,5,opt,name=sha256,proto3" json:"sha256,omitempty"`
+	CreatedAtMs   int64                  `protobuf:"varint,6,opt,name=created_at_ms,json=createdAtMs,proto3" json:"created_at_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AccountBackupInfo) Reset() {
+	*x = AccountBackupInfo{}
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[74]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AccountBackupInfo) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AccountBackupInfo) ProtoMessage() {}
+
+func (x *AccountBackupInfo) ProtoReflect() protoreflect.Message {
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[74]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AccountBackupInfo.ProtoReflect.Descriptor instead.
+func (*AccountBackupInfo) Descriptor() ([]byte, []int) {
+	return file_msv_wire_v1_wire_proto_rawDescGZIP(), []int{74}
+}
+
+func (x *AccountBackupInfo) GetAccountId() []byte {
+	if x != nil {
+		return x.AccountId
+	}
+	return nil
+}
+
+func (x *AccountBackupInfo) GetBlobId() []byte {
+	if x != nil {
+		return x.BlobId
+	}
+	return nil
+}
+
+func (x *AccountBackupInfo) GetToken() string {
+	if x != nil {
+		return x.Token
+	}
+	return ""
+}
+
+func (x *AccountBackupInfo) GetSize() uint64 {
+	if x != nil {
+		return x.Size
+	}
+	return 0
+}
+
+func (x *AccountBackupInfo) GetSha256() []byte {
+	if x != nil {
+		return x.Sha256
+	}
+	return nil
+}
+
+func (x *AccountBackupInfo) GetCreatedAtMs() int64 {
+	if x != nil {
+		return x.CreatedAtMs
+	}
+	return 0
+}
+
+type ResetIdentity struct {
+	state              protoimpl.MessageState `protogen:"open.v1"`
+	Email              string                 `protobuf:"bytes,1,opt,name=email,proto3" json:"email,omitempty"`
+	Password           string                 `protobuf:"bytes,2,opt,name=password,proto3" json:"password,omitempty"`
+	AccountIdentityKey []byte                 `protobuf:"bytes,3,opt,name=account_identity_key,json=accountIdentityKey,proto3" json:"account_identity_key,omitempty"` // new ML-DSA-65 public key
+	DeviceCert         *DeviceCert            `protobuf:"bytes,4,opt,name=device_cert,json=deviceCert,proto3" json:"device_cert,omitempty"`                           // signed by the new AIK
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *ResetIdentity) Reset() {
+	*x = ResetIdentity{}
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[75]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResetIdentity) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResetIdentity) ProtoMessage() {}
+
+func (x *ResetIdentity) ProtoReflect() protoreflect.Message {
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[75]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResetIdentity.ProtoReflect.Descriptor instead.
+func (*ResetIdentity) Descriptor() ([]byte, []int) {
+	return file_msv_wire_v1_wire_proto_rawDescGZIP(), []int{75}
+}
+
+func (x *ResetIdentity) GetEmail() string {
+	if x != nil {
+		return x.Email
+	}
+	return ""
+}
+
+func (x *ResetIdentity) GetPassword() string {
+	if x != nil {
+		return x.Password
+	}
+	return ""
+}
+
+func (x *ResetIdentity) GetAccountIdentityKey() []byte {
+	if x != nil {
+		return x.AccountIdentityKey
+	}
+	return nil
+}
+
+func (x *ResetIdentity) GetDeviceCert() *DeviceCert {
+	if x != nil {
+		return x.DeviceCert
+	}
+	return nil
+}
+
+type DeleteAccount struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Password      string                 `protobuf:"bytes,1,opt,name=password,proto3" json:"password,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteAccount) Reset() {
+	*x = DeleteAccount{}
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[76]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteAccount) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteAccount) ProtoMessage() {}
+
+func (x *DeleteAccount) ProtoReflect() protoreflect.Message {
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[76]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteAccount.ProtoReflect.Descriptor instead.
+func (*DeleteAccount) Descriptor() ([]byte, []int) {
+	return file_msv_wire_v1_wire_proto_rawDescGZIP(), []int{76}
+}
+
+func (x *DeleteAccount) GetPassword() string {
+	if x != nil {
+		return x.Password
+	}
+	return ""
+}
+
+type AccountDeleted struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AccountDeleted) Reset() {
+	*x = AccountDeleted{}
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[77]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AccountDeleted) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AccountDeleted) ProtoMessage() {}
+
+func (x *AccountDeleted) ProtoReflect() protoreflect.Message {
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[77]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AccountDeleted.ProtoReflect.Descriptor instead.
+func (*AccountDeleted) Descriptor() ([]byte, []int) {
+	return file_msv_wire_v1_wire_proto_rawDescGZIP(), []int{77}
+}
+
+type SetPushConfig struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Mode          PushMode               `protobuf:"varint,1,opt,name=mode,proto3,enum=msv.wire.v1.PushMode" json:"mode,omitempty"`
+	Endpoint      string                 `protobuf:"bytes,2,opt,name=endpoint,proto3" json:"endpoint,omitempty"` // EXTERNAL only: Web Push endpoint URL
+	P256Dh        []byte                 `protobuf:"bytes,3,opt,name=p256dh,proto3" json:"p256dh,omitempty"`     // EXTERNAL only: 65-byte uncompressed P-256 public key
+	Auth          []byte                 `protobuf:"bytes,4,opt,name=auth,proto3" json:"auth,omitempty"`         // EXTERNAL only: 16-byte Web Push auth secret
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetPushConfig) Reset() {
+	*x = SetPushConfig{}
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[78]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetPushConfig) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetPushConfig) ProtoMessage() {}
+
+func (x *SetPushConfig) ProtoReflect() protoreflect.Message {
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[78]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetPushConfig.ProtoReflect.Descriptor instead.
+func (*SetPushConfig) Descriptor() ([]byte, []int) {
+	return file_msv_wire_v1_wire_proto_rawDescGZIP(), []int{78}
+}
+
+func (x *SetPushConfig) GetMode() PushMode {
+	if x != nil {
+		return x.Mode
+	}
+	return PushMode_PUSH_MODE_UNSPECIFIED
+}
+
+func (x *SetPushConfig) GetEndpoint() string {
+	if x != nil {
+		return x.Endpoint
+	}
+	return ""
+}
+
+func (x *SetPushConfig) GetP256Dh() []byte {
+	if x != nil {
+		return x.P256Dh
+	}
+	return nil
+}
+
+func (x *SetPushConfig) GetAuth() []byte {
+	if x != nil {
+		return x.Auth
+	}
+	return nil
+}
+
+type PushConfigInfo struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Mode           PushMode               `protobuf:"varint,1,opt,name=mode,proto3,enum=msv.wire.v1.PushMode" json:"mode,omitempty"`
+	VapidPublicKey string                 `protobuf:"bytes,2,opt,name=vapid_public_key,json=vapidPublicKey,proto3" json:"vapid_public_key,omitempty"` // base64url uncompressed P-256 server VAPID public key
+	EndpointBase   string                 `protobuf:"bytes,3,opt,name=endpoint_base,json=endpointBase,proto3" json:"endpoint_base,omitempty"`         // e.g. "/v1/up/"
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *PushConfigInfo) Reset() {
+	*x = PushConfigInfo{}
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[79]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PushConfigInfo) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PushConfigInfo) ProtoMessage() {}
+
+func (x *PushConfigInfo) ProtoReflect() protoreflect.Message {
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[79]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PushConfigInfo.ProtoReflect.Descriptor instead.
+func (*PushConfigInfo) Descriptor() ([]byte, []int) {
+	return file_msv_wire_v1_wire_proto_rawDescGZIP(), []int{79}
+}
+
+func (x *PushConfigInfo) GetMode() PushMode {
+	if x != nil {
+		return x.Mode
+	}
+	return PushMode_PUSH_MODE_UNSPECIFIED
+}
+
+func (x *PushConfigInfo) GetVapidPublicKey() string {
+	if x != nil {
+		return x.VapidPublicKey
+	}
+	return ""
+}
+
+func (x *PushConfigInfo) GetEndpointBase() string {
+	if x != nil {
+		return x.EndpointBase
+	}
+	return ""
+}
+
+type RegisterUpApp struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	AppId         string                 `protobuf:"bytes,1,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"`
+	Token         string                 `protobuf:"bytes,2,opt,name=token,proto3" json:"token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RegisterUpApp) Reset() {
+	*x = RegisterUpApp{}
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[80]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RegisterUpApp) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RegisterUpApp) ProtoMessage() {}
+
+func (x *RegisterUpApp) ProtoReflect() protoreflect.Message {
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[80]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RegisterUpApp.ProtoReflect.Descriptor instead.
+func (*RegisterUpApp) Descriptor() ([]byte, []int) {
+	return file_msv_wire_v1_wire_proto_rawDescGZIP(), []int{80}
+}
+
+func (x *RegisterUpApp) GetAppId() string {
+	if x != nil {
+		return x.AppId
+	}
+	return ""
+}
+
+func (x *RegisterUpApp) GetToken() string {
+	if x != nil {
+		return x.Token
+	}
+	return ""
+}
+
+type UpAppRegistered struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Token          string                 `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`
+	Endpoint       string                 `protobuf:"bytes,2,opt,name=endpoint,proto3" json:"endpoint,omitempty"` // path "/v1/up/<server_token>"
+	VapidPublicKey string                 `protobuf:"bytes,3,opt,name=vapid_public_key,json=vapidPublicKey,proto3" json:"vapid_public_key,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *UpAppRegistered) Reset() {
+	*x = UpAppRegistered{}
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[81]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpAppRegistered) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpAppRegistered) ProtoMessage() {}
+
+func (x *UpAppRegistered) ProtoReflect() protoreflect.Message {
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[81]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpAppRegistered.ProtoReflect.Descriptor instead.
+func (*UpAppRegistered) Descriptor() ([]byte, []int) {
+	return file_msv_wire_v1_wire_proto_rawDescGZIP(), []int{81}
+}
+
+func (x *UpAppRegistered) GetToken() string {
+	if x != nil {
+		return x.Token
+	}
+	return ""
+}
+
+func (x *UpAppRegistered) GetEndpoint() string {
+	if x != nil {
+		return x.Endpoint
+	}
+	return ""
+}
+
+func (x *UpAppRegistered) GetVapidPublicKey() string {
+	if x != nil {
+		return x.VapidPublicKey
+	}
+	return ""
+}
+
+type UnregisterUpApp struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Token         string                 `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UnregisterUpApp) Reset() {
+	*x = UnregisterUpApp{}
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[82]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UnregisterUpApp) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UnregisterUpApp) ProtoMessage() {}
+
+func (x *UnregisterUpApp) ProtoReflect() protoreflect.Message {
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[82]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UnregisterUpApp.ProtoReflect.Descriptor instead.
+func (*UnregisterUpApp) Descriptor() ([]byte, []int) {
+	return file_msv_wire_v1_wire_proto_rawDescGZIP(), []int{82}
+}
+
+func (x *UnregisterUpApp) GetToken() string {
+	if x != nil {
+		return x.Token
+	}
+	return ""
+}
+
+type PushWake struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Token         string                 `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`
+	Payload       []byte                 `protobuf:"bytes,2,opt,name=payload,proto3" json:"payload,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PushWake) Reset() {
+	*x = PushWake{}
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[83]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PushWake) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PushWake) ProtoMessage() {}
+
+func (x *PushWake) ProtoReflect() protoreflect.Message {
+	mi := &file_msv_wire_v1_wire_proto_msgTypes[83]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PushWake.ProtoReflect.Descriptor instead.
+func (*PushWake) Descriptor() ([]byte, []int) {
+	return file_msv_wire_v1_wire_proto_rawDescGZIP(), []int{83}
+}
+
+func (x *PushWake) GetToken() string {
+	if x != nil {
+		return x.Token
+	}
+	return ""
+}
+
+func (x *PushWake) GetPayload() []byte {
+	if x != nil {
+		return x.Payload
+	}
+	return nil
+}
+
 var File_msv_wire_v1_wire_proto protoreflect.FileDescriptor
 
 const file_msv_wire_v1_wire_proto_rawDesc = "" +
 	"\n" +
-	"\x16msv/wire/v1/wire.proto\x12\vmsv.wire.v1\"\x91\x19\n" +
+	"\x16msv/wire/v1/wire.proto\x12\vmsv.wire.v1\"\xe5%\n" +
 	"\x05Frame\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\x04R\trequestId\x12=\n" +
@@ -4668,7 +6377,30 @@ const file_msv_wire_v1_wire_proto_rawDesc = "" +
 	"\x10set_discoverable\x18m \x01(\v2\x1c.msv.wire.v1.SetDiscoverableH\x00R\x0fsetDiscoverable\x12=\n" +
 	"\fchange_email\x18n \x01(\v2\x18.msv.wire.v1.ChangeEmailH\x00R\vchangeEmail\x12W\n" +
 	"\x16get_key_package_status\x18o \x01(\v2 .msv.wire.v1.GetKeyPackageStatusH\x00R\x13getKeyPackageStatus\x12K\n" +
-	"\x11key_packages_held\x18p \x01(\v2\x1d.msv.wire.v1.KeyPackageStatusH\x00R\x0fkeyPackagesHeld\x12!\n" +
+	"\x11key_packages_held\x18p \x01(\v2\x1d.msv.wire.v1.KeyPackageStatusH\x00R\x0fkeyPackagesHeld\x12G\n" +
+	"\x10blob_init_upload\x18x \x01(\v2\x1b.msv.wire.v1.BlobInitUploadH\x00R\x0eblobInitUpload\x12J\n" +
+	"\x11blob_upload_ready\x18y \x01(\v2\x1c.msv.wire.v1.BlobUploadReadyH\x00R\x0fblobUploadReady\x12M\n" +
+	"\x12blob_finish_upload\x18z \x01(\v2\x1d.msv.wire.v1.BlobFinishUploadH\x00R\x10blobFinishUpload\x12M\n" +
+	"\x12blob_init_download\x18{ \x01(\v2\x1d.msv.wire.v1.BlobInitDownloadH\x00R\x10blobInitDownload\x12P\n" +
+	"\x13blob_download_ready\x18| \x01(\v2\x1e.msv.wire.v1.BlobDownloadReadyH\x00R\x11blobDownloadReady\x12:\n" +
+	"\vblob_delete\x18} \x01(\v2\x17.msv.wire.v1.BlobDeleteH\x00R\n" +
+	"blobDelete\x12A\n" +
+	"\x0eput_group_info\x18~ \x01(\v2\x19.msv.wire.v1.PutGroupInfoH\x00R\fputGroupInfo\x12G\n" +
+	"\x10fetch_group_info\x18\x7f \x01(\v2\x1b.msv.wire.v1.FetchGroupInfoH\x00R\x0efetchGroupInfo\x12E\n" +
+	"\x0fgroup_info_blob\x18\x80\x01 \x01(\v2\x1a.msv.wire.v1.GroupInfoBlobH\x00R\rgroupInfoBlob\x12Q\n" +
+	"\x13list_account_groups\x18\x81\x01 \x01(\v2\x1e.msv.wire.v1.ListAccountGroupsH\x00R\x11listAccountGroups\x12D\n" +
+	"\x0eaccount_groups\x18\x82\x01 \x01(\v2\x1a.msv.wire.v1.AccountGroupsH\x00R\raccountGroups\x12T\n" +
+	"\x14fetch_account_backup\x18\x83\x01 \x01(\v2\x1f.msv.wire.v1.FetchAccountBackupH\x00R\x12fetchAccountBackup\x12Q\n" +
+	"\x13account_backup_info\x18\x84\x01 \x01(\v2\x1e.msv.wire.v1.AccountBackupInfoH\x00R\x11accountBackupInfo\x12D\n" +
+	"\x0ereset_identity\x18\x85\x01 \x01(\v2\x1a.msv.wire.v1.ResetIdentityH\x00R\rresetIdentity\x12D\n" +
+	"\x0edelete_account\x18\x86\x01 \x01(\v2\x1a.msv.wire.v1.DeleteAccountH\x00R\rdeleteAccount\x12G\n" +
+	"\x0faccount_deleted\x18\x87\x01 \x01(\v2\x1b.msv.wire.v1.AccountDeletedH\x00R\x0eaccountDeleted\x12E\n" +
+	"\x0fset_push_config\x18\x88\x01 \x01(\v2\x1a.msv.wire.v1.SetPushConfigH\x00R\rsetPushConfig\x12H\n" +
+	"\x10push_config_info\x18\x89\x01 \x01(\v2\x1b.msv.wire.v1.PushConfigInfoH\x00R\x0epushConfigInfo\x12E\n" +
+	"\x0fregister_up_app\x18\x8a\x01 \x01(\v2\x1a.msv.wire.v1.RegisterUpAppH\x00R\rregisterUpApp\x12K\n" +
+	"\x11up_app_registered\x18\x8b\x01 \x01(\v2\x1c.msv.wire.v1.UpAppRegisteredH\x00R\x0fupAppRegistered\x12K\n" +
+	"\x11unregister_up_app\x18\x8c\x01 \x01(\v2\x1c.msv.wire.v1.UnregisterUpAppH\x00R\x0funregisterUpApp\x125\n" +
+	"\tpush_wake\x18\x8d\x01 \x01(\v2\x15.msv.wire.v1.PushWakeH\x00R\bpushWake\x12!\n" +
 	"\x02ok\x18Z \x01(\v2\x0f.msv.wire.v1.OkH\x00R\x02ok\x12*\n" +
 	"\x05error\x18c \x01(\v2\x12.msv.wire.v1.ErrorH\x00R\x05errorB\x06\n" +
 	"\x04body\"}\n" +
@@ -4687,7 +6419,7 @@ const file_msv_wire_v1_wire_proto_rawDesc = "" +
 	"\fcapabilities\x18\a \x03(\tR\fcapabilities\x12+\n" +
 	"\x06limits\x18\b \x01(\v2\x13.msv.wire.v1.LimitsR\x06limits\x12\x1d\n" +
 	"\n" +
-	"source_url\x18\t \x01(\tR\tsourceUrl\"\xf9\x02\n" +
+	"source_url\x18\t \x01(\tR\tsourceUrl\"\xd0\x03\n" +
 	"\x06Limits\x12&\n" +
 	"\x0fmax_frame_bytes\x18\x01 \x01(\rR\rmaxFrameBytes\x122\n" +
 	"\x15max_application_bytes\x18\x06 \x01(\rR\x13maxApplicationBytes\x12.\n" +
@@ -4696,7 +6428,10 @@ const file_msv_wire_v1_wire_proto_rawDesc = "" +
 	"\x17max_devices_per_account\x18\x02 \x01(\rR\x14maxDevicesPerAccount\x12*\n" +
 	"\x11max_group_devices\x18\x03 \x01(\rR\x0fmaxGroupDevices\x12(\n" +
 	"\x10max_key_packages\x18\x04 \x01(\rR\x0emaxKeyPackages\x12*\n" +
-	"\x11queue_ttl_seconds\x18\x05 \x01(\rR\x0fqueueTtlSeconds\"l\n" +
+	"\x11queue_ttl_seconds\x18\x05 \x01(\rR\x0fqueueTtlSeconds\x12$\n" +
+	"\x0emax_blob_bytes\x18\t \x01(\x04R\fmaxBlobBytes\x12/\n" +
+	"\x14max_blob_chunk_bytes\x18\n" +
+	" \x01(\rR\x11maxBlobChunkBytes\"l\n" +
 	"\fAuthenticate\x12\x1b\n" +
 	"\tdevice_id\x18\x01 \x01(\fR\bdeviceId\x12\x1c\n" +
 	"\tsignature\x18\x02 \x01(\fR\tsignature\x12!\n" +
@@ -4824,13 +6559,15 @@ const file_msv_wire_v1_wire_proto_rawDesc = "" +
 	"\vdevice_cert\x18\x02 \x01(\v2\x17.msv.wire.v1.DeviceCertR\n" +
 	"deviceCert\x12\x1f\n" +
 	"\vkey_package\x18\x03 \x01(\fR\n" +
-	"keyPackage\"(\n" +
+	"keyPackage\"G\n" +
 	"\vCreateGroup\x12\x19\n" +
-	"\bgroup_id\x18\x01 \x01(\fR\agroupId\"Q\n" +
+	"\bgroup_id\x18\x01 \x01(\fR\agroupId\x12\x1d\n" +
+	"\n" +
+	"group_info\x18\x02 \x01(\fR\tgroupInfo\"Q\n" +
 	"\aRouting\x12\x1f\n" +
 	"\vadd_devices\x18\x01 \x03(\fR\n" +
 	"addDevices\x12%\n" +
-	"\x0eremove_devices\x18\x02 \x03(\fR\rremoveDevices\"\xf6\x01\n" +
+	"\x0eremove_devices\x18\x02 \x03(\fR\rremoveDevices\"\xbe\x02\n" +
 	"\x06Submit\x12\x19\n" +
 	"\bgroup_id\x18\x01 \x01(\fR\agroupId\x12\x14\n" +
 	"\x05epoch\x18\x02 \x01(\x04R\x05epoch\x12,\n" +
@@ -4839,7 +6576,10 @@ const file_msv_wire_v1_wire_proto_rawDesc = "" +
 	"\vmls_message\x18\x05 \x01(\fR\n" +
 	"mlsMessage\x12.\n" +
 	"\arouting\x18\x06 \x01(\v2\x14.msv.wire.v1.RoutingR\arouting\x12\x18\n" +
-	"\awelcome\x18\a \x01(\fR\awelcome\"=\n" +
+	"\awelcome\x18\a \x01(\fR\awelcome\x12\x1d\n" +
+	"\n" +
+	"group_info\x18\b \x01(\fR\tgroupInfo\x12'\n" +
+	"\x0fexternal_commit\x18\t \x01(\bR\x0eexternalCommit\"=\n" +
 	"\bAccepted\x12\x1b\n" +
 	"\tgroup_seq\x18\x01 \x01(\x04R\bgroupSeq\x12\x14\n" +
 	"\x05epoch\x18\x02 \x01(\x04R\x05epoch\"\xf4\x01\n" +
@@ -4914,7 +6654,85 @@ const file_msv_wire_v1_wire_proto_rawDesc = "" +
 	"\bgroup_id\x18\x01 \x01(\fR\agroupId\x12\x1b\n" +
 	"\tgroup_seq\x18\x02 \x01(\x04R\bgroupSeq\x12\x1d\n" +
 	"\n" +
-	"account_id\x18\x03 \x01(\fR\taccountId*p\n" +
+	"account_id\x18\x03 \x01(\fR\taccountId\"s\n" +
+	"\x0eBlobInitUpload\x12\x17\n" +
+	"\ablob_id\x18\x01 \x01(\fR\x06blobId\x12)\n" +
+	"\x04kind\x18\x02 \x01(\x0e2\x15.msv.wire.v1.BlobKindR\x04kind\x12\x1d\n" +
+	"\n" +
+	"total_size\x18\x03 \x01(\x04R\ttotalSize\"\xa4\x01\n" +
+	"\x0fBlobUploadReady\x12\x17\n" +
+	"\ablob_id\x18\x01 \x01(\fR\x06blobId\x12\x14\n" +
+	"\x05token\x18\x02 \x01(\tR\x05token\x12\x16\n" +
+	"\x06offset\x18\x03 \x01(\x04R\x06offset\x12&\n" +
+	"\x0fmax_chunk_bytes\x18\x04 \x01(\rR\rmaxChunkBytes\x12\"\n" +
+	"\rexpires_at_ms\x18\x05 \x01(\x03R\vexpiresAtMs\"C\n" +
+	"\x10BlobFinishUpload\x12\x17\n" +
+	"\ablob_id\x18\x01 \x01(\fR\x06blobId\x12\x16\n" +
+	"\x06sha256\x18\x02 \x01(\fR\x06sha256\"+\n" +
+	"\x10BlobInitDownload\x12\x17\n" +
+	"\ablob_id\x18\x01 \x01(\fR\x06blobId\"n\n" +
+	"\x11BlobDownloadReady\x12\x17\n" +
+	"\ablob_id\x18\x01 \x01(\fR\x06blobId\x12\x14\n" +
+	"\x05token\x18\x02 \x01(\tR\x05token\x12\x12\n" +
+	"\x04size\x18\x03 \x01(\x04R\x04size\x12\x16\n" +
+	"\x06sha256\x18\x04 \x01(\fR\x06sha256\"%\n" +
+	"\n" +
+	"BlobDelete\x12\x17\n" +
+	"\ablob_id\x18\x01 \x01(\fR\x06blobId\"S\n" +
+	"\fPutGroupInfo\x12\x19\n" +
+	"\bgroup_id\x18\x01 \x01(\fR\agroupId\x12\x14\n" +
+	"\x05epoch\x18\x02 \x01(\x04R\x05epoch\x12\x12\n" +
+	"\x04data\x18\x03 \x01(\fR\x04data\"+\n" +
+	"\x0eFetchGroupInfo\x12\x19\n" +
+	"\bgroup_id\x18\x01 \x01(\fR\agroupId\"T\n" +
+	"\rGroupInfoBlob\x12\x19\n" +
+	"\bgroup_id\x18\x01 \x01(\fR\agroupId\x12\x14\n" +
+	"\x05epoch\x18\x02 \x01(\x04R\x05epoch\x12\x12\n" +
+	"\x04data\x18\x03 \x01(\fR\x04data\"\x13\n" +
+	"\x11ListAccountGroups\",\n" +
+	"\rAccountGroups\x12\x1b\n" +
+	"\tgroup_ids\x18\x01 \x03(\fR\bgroupIds\"F\n" +
+	"\x12FetchAccountBackup\x12\x14\n" +
+	"\x05email\x18\x01 \x01(\tR\x05email\x12\x1a\n" +
+	"\bpassword\x18\x02 \x01(\tR\bpassword\"\xb1\x01\n" +
+	"\x11AccountBackupInfo\x12\x1d\n" +
+	"\n" +
+	"account_id\x18\x01 \x01(\fR\taccountId\x12\x17\n" +
+	"\ablob_id\x18\x02 \x01(\fR\x06blobId\x12\x14\n" +
+	"\x05token\x18\x03 \x01(\tR\x05token\x12\x12\n" +
+	"\x04size\x18\x04 \x01(\x04R\x04size\x12\x16\n" +
+	"\x06sha256\x18\x05 \x01(\fR\x06sha256\x12\"\n" +
+	"\rcreated_at_ms\x18\x06 \x01(\x03R\vcreatedAtMs\"\xad\x01\n" +
+	"\rResetIdentity\x12\x14\n" +
+	"\x05email\x18\x01 \x01(\tR\x05email\x12\x1a\n" +
+	"\bpassword\x18\x02 \x01(\tR\bpassword\x120\n" +
+	"\x14account_identity_key\x18\x03 \x01(\fR\x12accountIdentityKey\x128\n" +
+	"\vdevice_cert\x18\x04 \x01(\v2\x17.msv.wire.v1.DeviceCertR\n" +
+	"deviceCert\"+\n" +
+	"\rDeleteAccount\x12\x1a\n" +
+	"\bpassword\x18\x01 \x01(\tR\bpassword\"\x10\n" +
+	"\x0eAccountDeleted\"\x82\x01\n" +
+	"\rSetPushConfig\x12)\n" +
+	"\x04mode\x18\x01 \x01(\x0e2\x15.msv.wire.v1.PushModeR\x04mode\x12\x1a\n" +
+	"\bendpoint\x18\x02 \x01(\tR\bendpoint\x12\x16\n" +
+	"\x06p256dh\x18\x03 \x01(\fR\x06p256dh\x12\x12\n" +
+	"\x04auth\x18\x04 \x01(\fR\x04auth\"\x8a\x01\n" +
+	"\x0ePushConfigInfo\x12)\n" +
+	"\x04mode\x18\x01 \x01(\x0e2\x15.msv.wire.v1.PushModeR\x04mode\x12(\n" +
+	"\x10vapid_public_key\x18\x02 \x01(\tR\x0evapidPublicKey\x12#\n" +
+	"\rendpoint_base\x18\x03 \x01(\tR\fendpointBase\"<\n" +
+	"\rRegisterUpApp\x12\x15\n" +
+	"\x06app_id\x18\x01 \x01(\tR\x05appId\x12\x14\n" +
+	"\x05token\x18\x02 \x01(\tR\x05token\"m\n" +
+	"\x0fUpAppRegistered\x12\x14\n" +
+	"\x05token\x18\x01 \x01(\tR\x05token\x12\x1a\n" +
+	"\bendpoint\x18\x02 \x01(\tR\bendpoint\x12(\n" +
+	"\x10vapid_public_key\x18\x03 \x01(\tR\x0evapidPublicKey\"'\n" +
+	"\x0fUnregisterUpApp\x12\x14\n" +
+	"\x05token\x18\x01 \x01(\tR\x05token\":\n" +
+	"\bPushWake\x12\x14\n" +
+	"\x05token\x18\x01 \x01(\tR\x05token\x12\x18\n" +
+	"\apayload\x18\x02 \x01(\fR\apayload*p\n" +
 	"\x0eChannelBinding\x12\x1f\n" +
 	"\x1bCHANNEL_BINDING_UNSPECIFIED\x10\x00\x12 \n" +
 	"\x1cCHANNEL_BINDING_TLS_EXPORTER\x10\x01\x12\x1b\n" +
@@ -4955,7 +6773,17 @@ const file_msv_wire_v1_wire_proto_rawDesc = "" +
 	"\rPresenceState\x12\x1e\n" +
 	"\x1aPRESENCE_STATE_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15PRESENCE_STATE_ACTIVE\x10\x01\x12\x17\n" +
-	"\x13PRESENCE_STATE_IDLE\x10\x02B>Z<github.com/djranm/m-s-ven-messenger/server/gen/wirepb;wirepbb\x06proto3"
+	"\x13PRESENCE_STATE_IDLE\x10\x02*l\n" +
+	"\bBlobKind\x12\x19\n" +
+	"\x15BLOB_KIND_UNSPECIFIED\x10\x00\x12\x18\n" +
+	"\x14BLOB_KIND_ATTACHMENT\x10\x01\x12\x14\n" +
+	"\x10BLOB_KIND_BACKUP\x10\x02\x12\x15\n" +
+	"\x11BLOB_KIND_HISTORY\x10\x03*i\n" +
+	"\bPushMode\x12\x19\n" +
+	"\x15PUSH_MODE_UNSPECIFIED\x10\x00\x12\x12\n" +
+	"\x0ePUSH_MODE_NONE\x10\x01\x12\x16\n" +
+	"\x12PUSH_MODE_BUILT_IN\x10\x02\x12\x16\n" +
+	"\x12PUSH_MODE_EXTERNAL\x10\x03B>Z<github.com/djranm/m-s-ven-messenger/server/gen/wirepb;wirepbb\x06proto3"
 
 var (
 	file_msv_wire_v1_wire_proto_rawDescOnce sync.Once
@@ -4969,8 +6797,8 @@ func file_msv_wire_v1_wire_proto_rawDescGZIP() []byte {
 	return file_msv_wire_v1_wire_proto_rawDescData
 }
 
-var file_msv_wire_v1_wire_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
-var file_msv_wire_v1_wire_proto_msgTypes = make([]protoimpl.MessageInfo, 62)
+var file_msv_wire_v1_wire_proto_enumTypes = make([]protoimpl.EnumInfo, 8)
+var file_msv_wire_v1_wire_proto_msgTypes = make([]protoimpl.MessageInfo, 84)
 var file_msv_wire_v1_wire_proto_goTypes = []any{
 	(ChannelBinding)(0),         // 0: msv.wire.v1.ChannelBinding
 	(DeviceKind)(0),             // 1: msv.wire.v1.DeviceKind
@@ -4978,148 +6806,198 @@ var file_msv_wire_v1_wire_proto_goTypes = []any{
 	(MessageKind)(0),            // 3: msv.wire.v1.MessageKind
 	(ErrorCode)(0),              // 4: msv.wire.v1.ErrorCode
 	(PresenceState)(0),          // 5: msv.wire.v1.PresenceState
-	(*Frame)(nil),               // 6: msv.wire.v1.Frame
-	(*ClientHello)(nil),         // 7: msv.wire.v1.ClientHello
-	(*ServerHello)(nil),         // 8: msv.wire.v1.ServerHello
-	(*Limits)(nil),              // 9: msv.wire.v1.Limits
-	(*Authenticate)(nil),        // 10: msv.wire.v1.Authenticate
-	(*Authenticated)(nil),       // 11: msv.wire.v1.Authenticated
-	(*DeviceCert)(nil),          // 12: msv.wire.v1.DeviceCert
-	(*DeviceCertTBS)(nil),       // 13: msv.wire.v1.DeviceCertTBS
-	(*RegisterAccount)(nil),     // 14: msv.wire.v1.RegisterAccount
-	(*Registered)(nil),          // 15: msv.wire.v1.Registered
-	(*RegisterDevice)(nil),      // 16: msv.wire.v1.RegisterDevice
-	(*ListDevices)(nil),         // 17: msv.wire.v1.ListDevices
-	(*Devices)(nil),             // 18: msv.wire.v1.Devices
-	(*DeviceInfo)(nil),          // 19: msv.wire.v1.DeviceInfo
-	(*RevokeDevice)(nil),        // 20: msv.wire.v1.RevokeDevice
-	(*DeviceRevocationTBS)(nil), // 21: msv.wire.v1.DeviceRevocationTBS
-	(*Contact)(nil),             // 22: msv.wire.v1.Contact
-	(*RequestContact)(nil),      // 23: msv.wire.v1.RequestContact
-	(*RespondContact)(nil),      // 24: msv.wire.v1.RespondContact
-	(*RemoveContact)(nil),       // 25: msv.wire.v1.RemoveContact
-	(*BlockAccount)(nil),        // 26: msv.wire.v1.BlockAccount
-	(*UnblockAccount)(nil),      // 27: msv.wire.v1.UnblockAccount
-	(*ListContacts)(nil),        // 28: msv.wire.v1.ListContacts
-	(*Contacts)(nil),            // 29: msv.wire.v1.Contacts
-	(*ContactUpdate)(nil),       // 30: msv.wire.v1.ContactUpdate
-	(*LinkOpen)(nil),            // 31: msv.wire.v1.LinkOpen
-	(*LinkOpened)(nil),          // 32: msv.wire.v1.LinkOpened
-	(*LinkPost)(nil),            // 33: msv.wire.v1.LinkPost
-	(*LinkPosted)(nil),          // 34: msv.wire.v1.LinkPosted
-	(*LinkReceive)(nil),         // 35: msv.wire.v1.LinkReceive
-	(*LinkMessages)(nil),        // 36: msv.wire.v1.LinkMessages
-	(*LinkMessage)(nil),         // 37: msv.wire.v1.LinkMessage
-	(*UploadKeyPackages)(nil),   // 38: msv.wire.v1.UploadKeyPackages
-	(*GetKeyPackageStatus)(nil), // 39: msv.wire.v1.GetKeyPackageStatus
-	(*KeyPackageStatus)(nil),    // 40: msv.wire.v1.KeyPackageStatus
-	(*ClaimKeyPackages)(nil),    // 41: msv.wire.v1.ClaimKeyPackages
-	(*ClaimedKeyPackages)(nil),  // 42: msv.wire.v1.ClaimedKeyPackages
-	(*DeviceKeyPackage)(nil),    // 43: msv.wire.v1.DeviceKeyPackage
-	(*CreateGroup)(nil),         // 44: msv.wire.v1.CreateGroup
-	(*Routing)(nil),             // 45: msv.wire.v1.Routing
-	(*Submit)(nil),              // 46: msv.wire.v1.Submit
-	(*Accepted)(nil),            // 47: msv.wire.v1.Accepted
-	(*Delivery)(nil),            // 48: msv.wire.v1.Delivery
-	(*Ack)(nil),                 // 49: msv.wire.v1.Ack
-	(*Ok)(nil),                  // 50: msv.wire.v1.Ok
-	(*Error)(nil),               // 51: msv.wire.v1.Error
-	(*SetPresence)(nil),         // 52: msv.wire.v1.SetPresence
-	(*DevicePresence)(nil),      // 53: msv.wire.v1.DevicePresence
-	(*PresenceUpdate)(nil),      // 54: msv.wire.v1.PresenceUpdate
-	(*PutProfile)(nil),          // 55: msv.wire.v1.PutProfile
-	(*GetProfiles)(nil),         // 56: msv.wire.v1.GetProfiles
-	(*Profile)(nil),             // 57: msv.wire.v1.Profile
-	(*Profiles)(nil),            // 58: msv.wire.v1.Profiles
-	(*ProfileChanged)(nil),      // 59: msv.wire.v1.ProfileChanged
-	(*CreateInvite)(nil),        // 60: msv.wire.v1.CreateInvite
-	(*Invite)(nil),              // 61: msv.wire.v1.Invite
-	(*RedeemInvite)(nil),        // 62: msv.wire.v1.RedeemInvite
-	(*GetAccount)(nil),          // 63: msv.wire.v1.GetAccount
-	(*AccountInfo)(nil),         // 64: msv.wire.v1.AccountInfo
-	(*SetDiscoverable)(nil),     // 65: msv.wire.v1.SetDiscoverable
-	(*ChangeEmail)(nil),         // 66: msv.wire.v1.ChangeEmail
-	(*Delivered)(nil),           // 67: msv.wire.v1.Delivered
+	(BlobKind)(0),               // 6: msv.wire.v1.BlobKind
+	(PushMode)(0),               // 7: msv.wire.v1.PushMode
+	(*Frame)(nil),               // 8: msv.wire.v1.Frame
+	(*ClientHello)(nil),         // 9: msv.wire.v1.ClientHello
+	(*ServerHello)(nil),         // 10: msv.wire.v1.ServerHello
+	(*Limits)(nil),              // 11: msv.wire.v1.Limits
+	(*Authenticate)(nil),        // 12: msv.wire.v1.Authenticate
+	(*Authenticated)(nil),       // 13: msv.wire.v1.Authenticated
+	(*DeviceCert)(nil),          // 14: msv.wire.v1.DeviceCert
+	(*DeviceCertTBS)(nil),       // 15: msv.wire.v1.DeviceCertTBS
+	(*RegisterAccount)(nil),     // 16: msv.wire.v1.RegisterAccount
+	(*Registered)(nil),          // 17: msv.wire.v1.Registered
+	(*RegisterDevice)(nil),      // 18: msv.wire.v1.RegisterDevice
+	(*ListDevices)(nil),         // 19: msv.wire.v1.ListDevices
+	(*Devices)(nil),             // 20: msv.wire.v1.Devices
+	(*DeviceInfo)(nil),          // 21: msv.wire.v1.DeviceInfo
+	(*RevokeDevice)(nil),        // 22: msv.wire.v1.RevokeDevice
+	(*DeviceRevocationTBS)(nil), // 23: msv.wire.v1.DeviceRevocationTBS
+	(*Contact)(nil),             // 24: msv.wire.v1.Contact
+	(*RequestContact)(nil),      // 25: msv.wire.v1.RequestContact
+	(*RespondContact)(nil),      // 26: msv.wire.v1.RespondContact
+	(*RemoveContact)(nil),       // 27: msv.wire.v1.RemoveContact
+	(*BlockAccount)(nil),        // 28: msv.wire.v1.BlockAccount
+	(*UnblockAccount)(nil),      // 29: msv.wire.v1.UnblockAccount
+	(*ListContacts)(nil),        // 30: msv.wire.v1.ListContacts
+	(*Contacts)(nil),            // 31: msv.wire.v1.Contacts
+	(*ContactUpdate)(nil),       // 32: msv.wire.v1.ContactUpdate
+	(*LinkOpen)(nil),            // 33: msv.wire.v1.LinkOpen
+	(*LinkOpened)(nil),          // 34: msv.wire.v1.LinkOpened
+	(*LinkPost)(nil),            // 35: msv.wire.v1.LinkPost
+	(*LinkPosted)(nil),          // 36: msv.wire.v1.LinkPosted
+	(*LinkReceive)(nil),         // 37: msv.wire.v1.LinkReceive
+	(*LinkMessages)(nil),        // 38: msv.wire.v1.LinkMessages
+	(*LinkMessage)(nil),         // 39: msv.wire.v1.LinkMessage
+	(*UploadKeyPackages)(nil),   // 40: msv.wire.v1.UploadKeyPackages
+	(*GetKeyPackageStatus)(nil), // 41: msv.wire.v1.GetKeyPackageStatus
+	(*KeyPackageStatus)(nil),    // 42: msv.wire.v1.KeyPackageStatus
+	(*ClaimKeyPackages)(nil),    // 43: msv.wire.v1.ClaimKeyPackages
+	(*ClaimedKeyPackages)(nil),  // 44: msv.wire.v1.ClaimedKeyPackages
+	(*DeviceKeyPackage)(nil),    // 45: msv.wire.v1.DeviceKeyPackage
+	(*CreateGroup)(nil),         // 46: msv.wire.v1.CreateGroup
+	(*Routing)(nil),             // 47: msv.wire.v1.Routing
+	(*Submit)(nil),              // 48: msv.wire.v1.Submit
+	(*Accepted)(nil),            // 49: msv.wire.v1.Accepted
+	(*Delivery)(nil),            // 50: msv.wire.v1.Delivery
+	(*Ack)(nil),                 // 51: msv.wire.v1.Ack
+	(*Ok)(nil),                  // 52: msv.wire.v1.Ok
+	(*Error)(nil),               // 53: msv.wire.v1.Error
+	(*SetPresence)(nil),         // 54: msv.wire.v1.SetPresence
+	(*DevicePresence)(nil),      // 55: msv.wire.v1.DevicePresence
+	(*PresenceUpdate)(nil),      // 56: msv.wire.v1.PresenceUpdate
+	(*PutProfile)(nil),          // 57: msv.wire.v1.PutProfile
+	(*GetProfiles)(nil),         // 58: msv.wire.v1.GetProfiles
+	(*Profile)(nil),             // 59: msv.wire.v1.Profile
+	(*Profiles)(nil),            // 60: msv.wire.v1.Profiles
+	(*ProfileChanged)(nil),      // 61: msv.wire.v1.ProfileChanged
+	(*CreateInvite)(nil),        // 62: msv.wire.v1.CreateInvite
+	(*Invite)(nil),              // 63: msv.wire.v1.Invite
+	(*RedeemInvite)(nil),        // 64: msv.wire.v1.RedeemInvite
+	(*GetAccount)(nil),          // 65: msv.wire.v1.GetAccount
+	(*AccountInfo)(nil),         // 66: msv.wire.v1.AccountInfo
+	(*SetDiscoverable)(nil),     // 67: msv.wire.v1.SetDiscoverable
+	(*ChangeEmail)(nil),         // 68: msv.wire.v1.ChangeEmail
+	(*Delivered)(nil),           // 69: msv.wire.v1.Delivered
+	(*BlobInitUpload)(nil),      // 70: msv.wire.v1.BlobInitUpload
+	(*BlobUploadReady)(nil),     // 71: msv.wire.v1.BlobUploadReady
+	(*BlobFinishUpload)(nil),    // 72: msv.wire.v1.BlobFinishUpload
+	(*BlobInitDownload)(nil),    // 73: msv.wire.v1.BlobInitDownload
+	(*BlobDownloadReady)(nil),   // 74: msv.wire.v1.BlobDownloadReady
+	(*BlobDelete)(nil),          // 75: msv.wire.v1.BlobDelete
+	(*PutGroupInfo)(nil),        // 76: msv.wire.v1.PutGroupInfo
+	(*FetchGroupInfo)(nil),      // 77: msv.wire.v1.FetchGroupInfo
+	(*GroupInfoBlob)(nil),       // 78: msv.wire.v1.GroupInfoBlob
+	(*ListAccountGroups)(nil),   // 79: msv.wire.v1.ListAccountGroups
+	(*AccountGroups)(nil),       // 80: msv.wire.v1.AccountGroups
+	(*FetchAccountBackup)(nil),  // 81: msv.wire.v1.FetchAccountBackup
+	(*AccountBackupInfo)(nil),   // 82: msv.wire.v1.AccountBackupInfo
+	(*ResetIdentity)(nil),       // 83: msv.wire.v1.ResetIdentity
+	(*DeleteAccount)(nil),       // 84: msv.wire.v1.DeleteAccount
+	(*AccountDeleted)(nil),      // 85: msv.wire.v1.AccountDeleted
+	(*SetPushConfig)(nil),       // 86: msv.wire.v1.SetPushConfig
+	(*PushConfigInfo)(nil),      // 87: msv.wire.v1.PushConfigInfo
+	(*RegisterUpApp)(nil),       // 88: msv.wire.v1.RegisterUpApp
+	(*UpAppRegistered)(nil),     // 89: msv.wire.v1.UpAppRegistered
+	(*UnregisterUpApp)(nil),     // 90: msv.wire.v1.UnregisterUpApp
+	(*PushWake)(nil),            // 91: msv.wire.v1.PushWake
 }
 var file_msv_wire_v1_wire_proto_depIdxs = []int32{
-	7,  // 0: msv.wire.v1.Frame.client_hello:type_name -> msv.wire.v1.ClientHello
-	8,  // 1: msv.wire.v1.Frame.server_hello:type_name -> msv.wire.v1.ServerHello
-	10, // 2: msv.wire.v1.Frame.authenticate:type_name -> msv.wire.v1.Authenticate
-	11, // 3: msv.wire.v1.Frame.authenticated:type_name -> msv.wire.v1.Authenticated
-	14, // 4: msv.wire.v1.Frame.register_account:type_name -> msv.wire.v1.RegisterAccount
-	15, // 5: msv.wire.v1.Frame.registered:type_name -> msv.wire.v1.Registered
-	16, // 6: msv.wire.v1.Frame.register_device:type_name -> msv.wire.v1.RegisterDevice
-	38, // 7: msv.wire.v1.Frame.upload_key_packages:type_name -> msv.wire.v1.UploadKeyPackages
-	41, // 8: msv.wire.v1.Frame.claim_key_packages:type_name -> msv.wire.v1.ClaimKeyPackages
-	42, // 9: msv.wire.v1.Frame.claimed_key_packages:type_name -> msv.wire.v1.ClaimedKeyPackages
-	44, // 10: msv.wire.v1.Frame.create_group:type_name -> msv.wire.v1.CreateGroup
-	46, // 11: msv.wire.v1.Frame.submit:type_name -> msv.wire.v1.Submit
-	47, // 12: msv.wire.v1.Frame.accepted:type_name -> msv.wire.v1.Accepted
-	48, // 13: msv.wire.v1.Frame.delivery:type_name -> msv.wire.v1.Delivery
-	49, // 14: msv.wire.v1.Frame.ack:type_name -> msv.wire.v1.Ack
-	23, // 15: msv.wire.v1.Frame.request_contact:type_name -> msv.wire.v1.RequestContact
-	24, // 16: msv.wire.v1.Frame.respond_contact:type_name -> msv.wire.v1.RespondContact
-	25, // 17: msv.wire.v1.Frame.remove_contact:type_name -> msv.wire.v1.RemoveContact
-	26, // 18: msv.wire.v1.Frame.block_account:type_name -> msv.wire.v1.BlockAccount
-	27, // 19: msv.wire.v1.Frame.unblock_account:type_name -> msv.wire.v1.UnblockAccount
-	28, // 20: msv.wire.v1.Frame.list_contacts:type_name -> msv.wire.v1.ListContacts
-	29, // 21: msv.wire.v1.Frame.contacts:type_name -> msv.wire.v1.Contacts
-	17, // 22: msv.wire.v1.Frame.list_devices:type_name -> msv.wire.v1.ListDevices
-	18, // 23: msv.wire.v1.Frame.devices:type_name -> msv.wire.v1.Devices
-	20, // 24: msv.wire.v1.Frame.revoke_device:type_name -> msv.wire.v1.RevokeDevice
-	31, // 25: msv.wire.v1.Frame.link_open:type_name -> msv.wire.v1.LinkOpen
-	32, // 26: msv.wire.v1.Frame.link_opened:type_name -> msv.wire.v1.LinkOpened
-	33, // 27: msv.wire.v1.Frame.link_post:type_name -> msv.wire.v1.LinkPost
-	34, // 28: msv.wire.v1.Frame.link_posted:type_name -> msv.wire.v1.LinkPosted
-	35, // 29: msv.wire.v1.Frame.link_receive:type_name -> msv.wire.v1.LinkReceive
-	36, // 30: msv.wire.v1.Frame.link_messages:type_name -> msv.wire.v1.LinkMessages
-	30, // 31: msv.wire.v1.Frame.contact_update:type_name -> msv.wire.v1.ContactUpdate
-	54, // 32: msv.wire.v1.Frame.presence_update:type_name -> msv.wire.v1.PresenceUpdate
-	59, // 33: msv.wire.v1.Frame.profile_changed:type_name -> msv.wire.v1.ProfileChanged
-	67, // 34: msv.wire.v1.Frame.delivered:type_name -> msv.wire.v1.Delivered
-	52, // 35: msv.wire.v1.Frame.set_presence:type_name -> msv.wire.v1.SetPresence
-	55, // 36: msv.wire.v1.Frame.put_profile:type_name -> msv.wire.v1.PutProfile
-	56, // 37: msv.wire.v1.Frame.get_profiles:type_name -> msv.wire.v1.GetProfiles
-	58, // 38: msv.wire.v1.Frame.profile_list:type_name -> msv.wire.v1.Profiles
-	60, // 39: msv.wire.v1.Frame.create_invite:type_name -> msv.wire.v1.CreateInvite
-	61, // 40: msv.wire.v1.Frame.invite:type_name -> msv.wire.v1.Invite
-	62, // 41: msv.wire.v1.Frame.redeem_invite:type_name -> msv.wire.v1.RedeemInvite
-	63, // 42: msv.wire.v1.Frame.get_account:type_name -> msv.wire.v1.GetAccount
-	64, // 43: msv.wire.v1.Frame.account_info:type_name -> msv.wire.v1.AccountInfo
-	65, // 44: msv.wire.v1.Frame.set_discoverable:type_name -> msv.wire.v1.SetDiscoverable
-	66, // 45: msv.wire.v1.Frame.change_email:type_name -> msv.wire.v1.ChangeEmail
-	39, // 46: msv.wire.v1.Frame.get_key_package_status:type_name -> msv.wire.v1.GetKeyPackageStatus
-	40, // 47: msv.wire.v1.Frame.key_packages_held:type_name -> msv.wire.v1.KeyPackageStatus
-	50, // 48: msv.wire.v1.Frame.ok:type_name -> msv.wire.v1.Ok
-	51, // 49: msv.wire.v1.Frame.error:type_name -> msv.wire.v1.Error
-	0,  // 50: msv.wire.v1.ServerHello.channel_binding:type_name -> msv.wire.v1.ChannelBinding
-	9,  // 51: msv.wire.v1.ServerHello.limits:type_name -> msv.wire.v1.Limits
-	1,  // 52: msv.wire.v1.DeviceCertTBS.kind:type_name -> msv.wire.v1.DeviceKind
-	12, // 53: msv.wire.v1.RegisterAccount.device_cert:type_name -> msv.wire.v1.DeviceCert
-	12, // 54: msv.wire.v1.RegisterDevice.device_cert:type_name -> msv.wire.v1.DeviceCert
-	19, // 55: msv.wire.v1.Devices.devices:type_name -> msv.wire.v1.DeviceInfo
-	12, // 56: msv.wire.v1.DeviceInfo.device_cert:type_name -> msv.wire.v1.DeviceCert
-	2,  // 57: msv.wire.v1.Contact.state:type_name -> msv.wire.v1.ContactState
-	22, // 58: msv.wire.v1.Contacts.contacts:type_name -> msv.wire.v1.Contact
-	22, // 59: msv.wire.v1.ContactUpdate.contact:type_name -> msv.wire.v1.Contact
-	37, // 60: msv.wire.v1.LinkMessages.messages:type_name -> msv.wire.v1.LinkMessage
-	43, // 61: msv.wire.v1.ClaimedKeyPackages.devices:type_name -> msv.wire.v1.DeviceKeyPackage
-	12, // 62: msv.wire.v1.DeviceKeyPackage.device_cert:type_name -> msv.wire.v1.DeviceCert
-	3,  // 63: msv.wire.v1.Submit.kind:type_name -> msv.wire.v1.MessageKind
-	45, // 64: msv.wire.v1.Submit.routing:type_name -> msv.wire.v1.Routing
-	3,  // 65: msv.wire.v1.Delivery.kind:type_name -> msv.wire.v1.MessageKind
-	45, // 66: msv.wire.v1.Delivery.routing:type_name -> msv.wire.v1.Routing
-	4,  // 67: msv.wire.v1.Error.code:type_name -> msv.wire.v1.ErrorCode
-	5,  // 68: msv.wire.v1.SetPresence.state:type_name -> msv.wire.v1.PresenceState
-	1,  // 69: msv.wire.v1.DevicePresence.kind:type_name -> msv.wire.v1.DeviceKind
-	5,  // 70: msv.wire.v1.DevicePresence.state:type_name -> msv.wire.v1.PresenceState
-	53, // 71: msv.wire.v1.PresenceUpdate.devices:type_name -> msv.wire.v1.DevicePresence
-	57, // 72: msv.wire.v1.Profiles.profiles:type_name -> msv.wire.v1.Profile
-	73, // [73:73] is the sub-list for method output_type
-	73, // [73:73] is the sub-list for method input_type
-	73, // [73:73] is the sub-list for extension type_name
-	73, // [73:73] is the sub-list for extension extendee
-	0,  // [0:73] is the sub-list for field type_name
+	9,  // 0: msv.wire.v1.Frame.client_hello:type_name -> msv.wire.v1.ClientHello
+	10, // 1: msv.wire.v1.Frame.server_hello:type_name -> msv.wire.v1.ServerHello
+	12, // 2: msv.wire.v1.Frame.authenticate:type_name -> msv.wire.v1.Authenticate
+	13, // 3: msv.wire.v1.Frame.authenticated:type_name -> msv.wire.v1.Authenticated
+	16, // 4: msv.wire.v1.Frame.register_account:type_name -> msv.wire.v1.RegisterAccount
+	17, // 5: msv.wire.v1.Frame.registered:type_name -> msv.wire.v1.Registered
+	18, // 6: msv.wire.v1.Frame.register_device:type_name -> msv.wire.v1.RegisterDevice
+	40, // 7: msv.wire.v1.Frame.upload_key_packages:type_name -> msv.wire.v1.UploadKeyPackages
+	43, // 8: msv.wire.v1.Frame.claim_key_packages:type_name -> msv.wire.v1.ClaimKeyPackages
+	44, // 9: msv.wire.v1.Frame.claimed_key_packages:type_name -> msv.wire.v1.ClaimedKeyPackages
+	46, // 10: msv.wire.v1.Frame.create_group:type_name -> msv.wire.v1.CreateGroup
+	48, // 11: msv.wire.v1.Frame.submit:type_name -> msv.wire.v1.Submit
+	49, // 12: msv.wire.v1.Frame.accepted:type_name -> msv.wire.v1.Accepted
+	50, // 13: msv.wire.v1.Frame.delivery:type_name -> msv.wire.v1.Delivery
+	51, // 14: msv.wire.v1.Frame.ack:type_name -> msv.wire.v1.Ack
+	25, // 15: msv.wire.v1.Frame.request_contact:type_name -> msv.wire.v1.RequestContact
+	26, // 16: msv.wire.v1.Frame.respond_contact:type_name -> msv.wire.v1.RespondContact
+	27, // 17: msv.wire.v1.Frame.remove_contact:type_name -> msv.wire.v1.RemoveContact
+	28, // 18: msv.wire.v1.Frame.block_account:type_name -> msv.wire.v1.BlockAccount
+	29, // 19: msv.wire.v1.Frame.unblock_account:type_name -> msv.wire.v1.UnblockAccount
+	30, // 20: msv.wire.v1.Frame.list_contacts:type_name -> msv.wire.v1.ListContacts
+	31, // 21: msv.wire.v1.Frame.contacts:type_name -> msv.wire.v1.Contacts
+	19, // 22: msv.wire.v1.Frame.list_devices:type_name -> msv.wire.v1.ListDevices
+	20, // 23: msv.wire.v1.Frame.devices:type_name -> msv.wire.v1.Devices
+	22, // 24: msv.wire.v1.Frame.revoke_device:type_name -> msv.wire.v1.RevokeDevice
+	33, // 25: msv.wire.v1.Frame.link_open:type_name -> msv.wire.v1.LinkOpen
+	34, // 26: msv.wire.v1.Frame.link_opened:type_name -> msv.wire.v1.LinkOpened
+	35, // 27: msv.wire.v1.Frame.link_post:type_name -> msv.wire.v1.LinkPost
+	36, // 28: msv.wire.v1.Frame.link_posted:type_name -> msv.wire.v1.LinkPosted
+	37, // 29: msv.wire.v1.Frame.link_receive:type_name -> msv.wire.v1.LinkReceive
+	38, // 30: msv.wire.v1.Frame.link_messages:type_name -> msv.wire.v1.LinkMessages
+	32, // 31: msv.wire.v1.Frame.contact_update:type_name -> msv.wire.v1.ContactUpdate
+	56, // 32: msv.wire.v1.Frame.presence_update:type_name -> msv.wire.v1.PresenceUpdate
+	61, // 33: msv.wire.v1.Frame.profile_changed:type_name -> msv.wire.v1.ProfileChanged
+	69, // 34: msv.wire.v1.Frame.delivered:type_name -> msv.wire.v1.Delivered
+	54, // 35: msv.wire.v1.Frame.set_presence:type_name -> msv.wire.v1.SetPresence
+	57, // 36: msv.wire.v1.Frame.put_profile:type_name -> msv.wire.v1.PutProfile
+	58, // 37: msv.wire.v1.Frame.get_profiles:type_name -> msv.wire.v1.GetProfiles
+	60, // 38: msv.wire.v1.Frame.profile_list:type_name -> msv.wire.v1.Profiles
+	62, // 39: msv.wire.v1.Frame.create_invite:type_name -> msv.wire.v1.CreateInvite
+	63, // 40: msv.wire.v1.Frame.invite:type_name -> msv.wire.v1.Invite
+	64, // 41: msv.wire.v1.Frame.redeem_invite:type_name -> msv.wire.v1.RedeemInvite
+	65, // 42: msv.wire.v1.Frame.get_account:type_name -> msv.wire.v1.GetAccount
+	66, // 43: msv.wire.v1.Frame.account_info:type_name -> msv.wire.v1.AccountInfo
+	67, // 44: msv.wire.v1.Frame.set_discoverable:type_name -> msv.wire.v1.SetDiscoverable
+	68, // 45: msv.wire.v1.Frame.change_email:type_name -> msv.wire.v1.ChangeEmail
+	41, // 46: msv.wire.v1.Frame.get_key_package_status:type_name -> msv.wire.v1.GetKeyPackageStatus
+	42, // 47: msv.wire.v1.Frame.key_packages_held:type_name -> msv.wire.v1.KeyPackageStatus
+	70, // 48: msv.wire.v1.Frame.blob_init_upload:type_name -> msv.wire.v1.BlobInitUpload
+	71, // 49: msv.wire.v1.Frame.blob_upload_ready:type_name -> msv.wire.v1.BlobUploadReady
+	72, // 50: msv.wire.v1.Frame.blob_finish_upload:type_name -> msv.wire.v1.BlobFinishUpload
+	73, // 51: msv.wire.v1.Frame.blob_init_download:type_name -> msv.wire.v1.BlobInitDownload
+	74, // 52: msv.wire.v1.Frame.blob_download_ready:type_name -> msv.wire.v1.BlobDownloadReady
+	75, // 53: msv.wire.v1.Frame.blob_delete:type_name -> msv.wire.v1.BlobDelete
+	76, // 54: msv.wire.v1.Frame.put_group_info:type_name -> msv.wire.v1.PutGroupInfo
+	77, // 55: msv.wire.v1.Frame.fetch_group_info:type_name -> msv.wire.v1.FetchGroupInfo
+	78, // 56: msv.wire.v1.Frame.group_info_blob:type_name -> msv.wire.v1.GroupInfoBlob
+	79, // 57: msv.wire.v1.Frame.list_account_groups:type_name -> msv.wire.v1.ListAccountGroups
+	80, // 58: msv.wire.v1.Frame.account_groups:type_name -> msv.wire.v1.AccountGroups
+	81, // 59: msv.wire.v1.Frame.fetch_account_backup:type_name -> msv.wire.v1.FetchAccountBackup
+	82, // 60: msv.wire.v1.Frame.account_backup_info:type_name -> msv.wire.v1.AccountBackupInfo
+	83, // 61: msv.wire.v1.Frame.reset_identity:type_name -> msv.wire.v1.ResetIdentity
+	84, // 62: msv.wire.v1.Frame.delete_account:type_name -> msv.wire.v1.DeleteAccount
+	85, // 63: msv.wire.v1.Frame.account_deleted:type_name -> msv.wire.v1.AccountDeleted
+	86, // 64: msv.wire.v1.Frame.set_push_config:type_name -> msv.wire.v1.SetPushConfig
+	87, // 65: msv.wire.v1.Frame.push_config_info:type_name -> msv.wire.v1.PushConfigInfo
+	88, // 66: msv.wire.v1.Frame.register_up_app:type_name -> msv.wire.v1.RegisterUpApp
+	89, // 67: msv.wire.v1.Frame.up_app_registered:type_name -> msv.wire.v1.UpAppRegistered
+	90, // 68: msv.wire.v1.Frame.unregister_up_app:type_name -> msv.wire.v1.UnregisterUpApp
+	91, // 69: msv.wire.v1.Frame.push_wake:type_name -> msv.wire.v1.PushWake
+	52, // 70: msv.wire.v1.Frame.ok:type_name -> msv.wire.v1.Ok
+	53, // 71: msv.wire.v1.Frame.error:type_name -> msv.wire.v1.Error
+	0,  // 72: msv.wire.v1.ServerHello.channel_binding:type_name -> msv.wire.v1.ChannelBinding
+	11, // 73: msv.wire.v1.ServerHello.limits:type_name -> msv.wire.v1.Limits
+	1,  // 74: msv.wire.v1.DeviceCertTBS.kind:type_name -> msv.wire.v1.DeviceKind
+	14, // 75: msv.wire.v1.RegisterAccount.device_cert:type_name -> msv.wire.v1.DeviceCert
+	14, // 76: msv.wire.v1.RegisterDevice.device_cert:type_name -> msv.wire.v1.DeviceCert
+	21, // 77: msv.wire.v1.Devices.devices:type_name -> msv.wire.v1.DeviceInfo
+	14, // 78: msv.wire.v1.DeviceInfo.device_cert:type_name -> msv.wire.v1.DeviceCert
+	2,  // 79: msv.wire.v1.Contact.state:type_name -> msv.wire.v1.ContactState
+	24, // 80: msv.wire.v1.Contacts.contacts:type_name -> msv.wire.v1.Contact
+	24, // 81: msv.wire.v1.ContactUpdate.contact:type_name -> msv.wire.v1.Contact
+	39, // 82: msv.wire.v1.LinkMessages.messages:type_name -> msv.wire.v1.LinkMessage
+	45, // 83: msv.wire.v1.ClaimedKeyPackages.devices:type_name -> msv.wire.v1.DeviceKeyPackage
+	14, // 84: msv.wire.v1.DeviceKeyPackage.device_cert:type_name -> msv.wire.v1.DeviceCert
+	3,  // 85: msv.wire.v1.Submit.kind:type_name -> msv.wire.v1.MessageKind
+	47, // 86: msv.wire.v1.Submit.routing:type_name -> msv.wire.v1.Routing
+	3,  // 87: msv.wire.v1.Delivery.kind:type_name -> msv.wire.v1.MessageKind
+	47, // 88: msv.wire.v1.Delivery.routing:type_name -> msv.wire.v1.Routing
+	4,  // 89: msv.wire.v1.Error.code:type_name -> msv.wire.v1.ErrorCode
+	5,  // 90: msv.wire.v1.SetPresence.state:type_name -> msv.wire.v1.PresenceState
+	1,  // 91: msv.wire.v1.DevicePresence.kind:type_name -> msv.wire.v1.DeviceKind
+	5,  // 92: msv.wire.v1.DevicePresence.state:type_name -> msv.wire.v1.PresenceState
+	55, // 93: msv.wire.v1.PresenceUpdate.devices:type_name -> msv.wire.v1.DevicePresence
+	59, // 94: msv.wire.v1.Profiles.profiles:type_name -> msv.wire.v1.Profile
+	6,  // 95: msv.wire.v1.BlobInitUpload.kind:type_name -> msv.wire.v1.BlobKind
+	14, // 96: msv.wire.v1.ResetIdentity.device_cert:type_name -> msv.wire.v1.DeviceCert
+	7,  // 97: msv.wire.v1.SetPushConfig.mode:type_name -> msv.wire.v1.PushMode
+	7,  // 98: msv.wire.v1.PushConfigInfo.mode:type_name -> msv.wire.v1.PushMode
+	99, // [99:99] is the sub-list for method output_type
+	99, // [99:99] is the sub-list for method input_type
+	99, // [99:99] is the sub-list for extension type_name
+	99, // [99:99] is the sub-list for extension extendee
+	0,  // [0:99] is the sub-list for field type_name
 }
 
 func init() { file_msv_wire_v1_wire_proto_init() }
@@ -5176,6 +7054,28 @@ func file_msv_wire_v1_wire_proto_init() {
 		(*Frame_ChangeEmail)(nil),
 		(*Frame_GetKeyPackageStatus)(nil),
 		(*Frame_KeyPackagesHeld)(nil),
+		(*Frame_BlobInitUpload)(nil),
+		(*Frame_BlobUploadReady)(nil),
+		(*Frame_BlobFinishUpload)(nil),
+		(*Frame_BlobInitDownload)(nil),
+		(*Frame_BlobDownloadReady)(nil),
+		(*Frame_BlobDelete)(nil),
+		(*Frame_PutGroupInfo)(nil),
+		(*Frame_FetchGroupInfo)(nil),
+		(*Frame_GroupInfoBlob)(nil),
+		(*Frame_ListAccountGroups)(nil),
+		(*Frame_AccountGroups)(nil),
+		(*Frame_FetchAccountBackup)(nil),
+		(*Frame_AccountBackupInfo)(nil),
+		(*Frame_ResetIdentity)(nil),
+		(*Frame_DeleteAccount)(nil),
+		(*Frame_AccountDeleted)(nil),
+		(*Frame_SetPushConfig)(nil),
+		(*Frame_PushConfigInfo)(nil),
+		(*Frame_RegisterUpApp)(nil),
+		(*Frame_UpAppRegistered)(nil),
+		(*Frame_UnregisterUpApp)(nil),
+		(*Frame_PushWake)(nil),
 		(*Frame_Ok)(nil),
 		(*Frame_Error)(nil),
 	}
@@ -5185,8 +7085,8 @@ func file_msv_wire_v1_wire_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_msv_wire_v1_wire_proto_rawDesc), len(file_msv_wire_v1_wire_proto_rawDesc)),
-			NumEnums:      6,
-			NumMessages:   62,
+			NumEnums:      8,
+			NumMessages:   84,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

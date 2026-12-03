@@ -207,7 +207,8 @@ async fn replies_edits_deletes_mentions_and_search() {
         v.body,
         MessageBody::Text {
             body: body.into(),
-            markdown: true
+            markdown: true,
+            link_preview: None,
         },
         "stored as sent; rendering is the app's"
     );

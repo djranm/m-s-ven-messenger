@@ -454,5 +454,9 @@ pub async fn link_device(
         );
     }
     new.core().connect().await.unwrap();
+    next_event(new.ev(), "new device online", 30, |e| {
+        matches!(e, Event::Connection(msv_core::ConnectionState::Online))
+    })
+    .await;
     new.core().account().await.unwrap().unwrap()
 }

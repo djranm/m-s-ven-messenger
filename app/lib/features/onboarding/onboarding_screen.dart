@@ -11,6 +11,7 @@ import '../../app/theme.dart';
 import '../../app/widgets.dart';
 import '../../core/core_api.dart';
 import '../devices/qr_scan.dart';
+import '../settings/backup_and_push_screens.dart';
 import '../../l10n/l10n.dart';
 
 DeviceKind get _thisDeviceKind =>
@@ -78,6 +79,18 @@ class OnboardingScreen extends StatelessWidget {
                     label: Text(context.l10n.linkThisDeviceToAccount),
                     onPressed: () => Navigator.of(context).push(
                         MaterialPageRoute(builder: (_) => const LinkThisDeviceScreen())),
+                  ),
+                  const SizedBox(height: 8),
+                  TextButton.icon(
+                    icon: const Icon(Icons.restore),
+                    label: const Text('Restore from backup'),
+                    onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const RestoreAccountScreen())),
+                  ),
+                  TextButton(
+                    onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const ResetIdentityScreen())),
+                    child: const Text('Lost all devices & recovery key? Reset identity'),
                   ),
                   const SizedBox(height: 16),
                   Text(

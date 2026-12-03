@@ -382,3 +382,99 @@ Future<void> markVerified({
   accountId: accountId,
   verified: verified,
 );
+
+Future<Uint8List> sendAttachment({
+  required List<int> conv,
+  required SendAttachment attachment,
+}) => RustLib.instance.api.crateApiMsvSendAttachment(
+  conv: conv,
+  attachment: attachment,
+);
+
+Future<Uint8List> downloadAttachment({
+  required List<int> conv,
+  required List<int> messageId,
+}) => RustLib.instance.api.crateApiMsvDownloadAttachment(
+  conv: conv,
+  messageId: messageId,
+);
+
+Future<List<MessageView>> conversationMedia({
+  required List<int> conv,
+  required MediaFilter filter,
+  required int limit,
+}) => RustLib.instance.api.crateApiMsvConversationMedia(
+  conv: conv,
+  filter: filter,
+  limit: limit,
+);
+
+Future<LinkPreviewView?> fetchLinkPreview({required String url}) =>
+    RustLib.instance.api.crateApiMsvFetchLinkPreview(url: url);
+
+Future<String> recoveryKey() => RustLib.instance.api.crateApiMsvRecoveryKey();
+
+Future<void> setRecoveryKey({required String words}) =>
+    RustLib.instance.api.crateApiMsvSetRecoveryKey(words: words);
+
+Future<BackupInfo> createBackup() =>
+    RustLib.instance.api.crateApiMsvCreateBackup();
+
+Future<BackupInfo> exportBackupFile({required String path}) =>
+    RustLib.instance.api.crateApiMsvExportBackupFile(path: path);
+
+Future<AccountSummary> restoreFromServer({
+  required String serverUrl,
+  required String email,
+  required String password,
+  required String recoveryKey,
+  required DeviceKind deviceKind,
+  required String deviceName,
+}) => RustLib.instance.api.crateApiMsvRestoreFromServer(
+  serverUrl: serverUrl,
+  email: email,
+  password: password,
+  recoveryKey: recoveryKey,
+  deviceKind: deviceKind,
+  deviceName: deviceName,
+);
+
+Future<AccountSummary> restoreFromFile({
+  required String path,
+  required String recoveryKey,
+  required DeviceKind deviceKind,
+  required String deviceName,
+}) => RustLib.instance.api.crateApiMsvRestoreFromFile(
+  path: path,
+  recoveryKey: recoveryKey,
+  deviceKind: deviceKind,
+  deviceName: deviceName,
+);
+
+Future<AccountSummary> resetIdentity({
+  required String serverUrl,
+  required String email,
+  required String password,
+  required DeviceKind deviceKind,
+  required String deviceName,
+}) => RustLib.instance.api.crateApiMsvResetIdentity(
+  serverUrl: serverUrl,
+  email: email,
+  password: password,
+  deviceKind: deviceKind,
+  deviceName: deviceName,
+);
+
+Future<void> deleteAccount({required String password}) =>
+    RustLib.instance.api.crateApiMsvDeleteAccount(password: password);
+
+Future<PushConfigInfo> setPushConfig({required PushConfig config}) =>
+    RustLib.instance.api.crateApiMsvSetPushConfig(config: config);
+
+Future<UpAppRegistration> registerUpApp({
+  required String appId,
+  required String token,
+}) => RustLib.instance.api.crateApiMsvRegisterUpApp(appId: appId, token: token);
+
+Future<void> unregisterUpApp({required String token}) =>
+    RustLib.instance.api.crateApiMsvUnregisterUpApp(token: token);

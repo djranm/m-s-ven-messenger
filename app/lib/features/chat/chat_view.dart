@@ -16,6 +16,7 @@ import '../groups/conversation_info.dart';
 import 'composer.dart';
 import 'edit_history.dart';
 import 'emoji_picker.dart';
+import 'media_gallery.dart';
 import 'message_bubble.dart';
 import '../../l10n/l10n.dart';
 
@@ -219,6 +220,8 @@ class _ChatViewState extends State<ChatView> {
     switch (v) {
       case 'info':
         await AppNav.push(context, ConversationInfoScreen(conv: c.id), name: '/info');
+      case 'media':
+        await AppNav.push(context, MediaGalleryScreen(conv: c.id), name: '/media');
       case 'date':
         await _jumpToDate();
       case 'search':
@@ -348,6 +351,7 @@ class _ChatViewState extends State<ChatView> {
                   child: Text(c.kind == ConversationKind.group
                       ? context.l10n.groupInfo
                       : context.l10n.chatInfo)),
+              const PopupMenuItem(value: 'media', child: Text('Media & files')),
               PopupMenuItem(value: 'date', child: Text(context.l10n.jumpToDateMenu)),
               PopupMenuItem(value: 'mute', child: Text(c.state.muted ? context.l10n.unmute : context.l10n.mute)),
               PopupMenuItem(value: 'pin', child: Text(c.state.pinned ? context.l10n.unpin : context.l10n.pin)),

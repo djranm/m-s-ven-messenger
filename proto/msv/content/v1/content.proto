@@ -57,10 +57,19 @@ message Mention {
 message Text {
   string body = 1;
   Format format = 2;
+  LinkPreview link_preview = 3;   // M4 (F103): sender-generated preview
   enum Format {
     FORMAT_PLAIN = 0;
     FORMAT_MARKDOWN = 1;          // M3 subset: *em* **strong** `code` ```block``` [link](url) ||spoiler||
   }
+}
+
+message LinkPreview {
+  string url = 1;
+  string title = 2;
+  string description = 3;
+  string site_name = 4;
+  bytes thumbnail = 5;            // small inline image <= 16 KiB, EXIF stripped
 }
 
 message Reaction {
@@ -80,6 +89,17 @@ message Attachment {
   uint32 width = 8;
   uint32 height = 9;
   reserved 10; // was alt_text (F142 excluded)
+  Kind kind = 11;                 // M4: F098, F099, F104, F105
+  uint32 duration_ms = 12;        // M4: voice/video notes and video
+  repeated uint32 waveform = 13;  // M4 (F104): 0..255 amplitude bars
+  string caption = 14;            // M4: optional caption
+  enum Kind {
+    KIND_FILE = 0;
+    KIND_IMAGE = 1;
+    KIND_VOICE_NOTE = 2;
+    KIND_VIDEO_NOTE = 3;
+    KIND_VIDEO = 4;
+  }
 }
 
 message Nudge {}
@@ -123,6 +143,9 @@ message AccountData {
     bool nudges = 3;              // accept nudges
     repeated bytes urgent_allowed = 4; // F051: accounts allowed to send urgent messages
     bool sounds = 5;
+    optional bool link_previews = 6;            // M4 (F103): sender-generated link previews
+    optional uint64 auto_download_unmetered = 7; // M4 (F102): max bytes on Wi-Fi/desktop
+    optional uint64 auto_download_metered = 8;   // M4 (F102): max bytes on metered mobile
   }
 
   message Contact {
@@ -267,6 +290,7 @@ message LinkPayload {
     LinkHello hello = 1;
     LinkIdentity identity = 2;
     LinkDone done = 3;
+    LinkHistory history = 4;      // M4 (F167): history archive blob + key
   }
 }
 
@@ -286,4 +310,94 @@ message LinkIdentity {
 
 message LinkDone {
   bytes device_id = 1;
+}
+
+message LinkHistory {
+  bytes blob_id = 1;
+  bytes key = 2;                  // 32 bytes, XChaCha20-Poly1305
+  bytes sha256 = 3;               // SHA-256 of ciphertext
+}
+
+// Encrypted inside an account-owned BACKUP or HISTORY blob, or exported to a file.
+// Excludes view-once media and MLS epoch secrets.
+message BackupArchive {
+  uint32 format_version = 1;      // 1
+  int64 created_at_ms = 2;
+  bytes account_id = 3;
+  string email = 4;
+  bytes aik_seed = 5;             // ML-DSA-65 seed (empty in linking history transfers)
+  bytes profile_key = 6;
+  uint64 profile_key_version = 7;
+  string server_url = 8;
+  bytes server_public_key = 9;
+  bytes server_id = 10;
+  ProfileData my_profile = 11;
+  AccountData account_data = 12;
+  repeated BackupContact contacts = 13;
+  repeated BackupConversation conversations = 14;
+  repeated BackupMessage messages = 15;
+  repeated BackupReaction reactions = 16;
+  repeated BackupEdit edits = 17;
+
+  message BackupContact {
+    bytes account_id = 1;
+    string email = 2;
+    int32 state = 3;
+    bytes aik = 4;
+    bytes profile_key = 5;
+    uint64 profile_key_version = 6;
+    ProfileData profile = 7;
+    string nickname = 8;
+    bool active_alerts = 9;
+    bool verified = 10;
+    bool key_changed = 11;
+    bool urgent_allowed = 12;
+  }
+
+  message BackupConversation {
+    bytes id = 1;
+    int32 kind = 2;
+    bytes peer = 3;
+    string title = 4;
+    uint32 disappear_after_s = 5;
+    bool archived = 6;
+    bool pinned = 7;
+    bool marked_unread = 8;
+    bool muted = 9;
+    bytes read_up_to = 10;
+    bytes avatar = 11;
+  }
+
+  message BackupMessage {
+    bytes id = 1;
+    bytes conv_id = 2;
+    bytes sender = 3;
+    int64 sent_at = 4;
+    int64 received_at = 5;
+    int32 status = 6;
+    bytes raw_content = 7;
+    bool edited = 8;
+    bool deleted = 9;
+    bytes reply_to = 10;
+    bool urgent = 11;
+    int64 expires_at = 12;
+    int64 group_seq = 13;
+  }
+
+  message BackupReaction {
+    bytes conv_id = 1;
+    bytes message_id = 2;
+    bytes account_id = 3;
+    string emoji = 4;
+    int64 updated_at = 5;
+  }
+
+  message BackupEdit {
+    bytes conv_id = 1;
+    bytes message_id = 2;
+    int32 seq = 3;
+    string body = 4;
+    bool markdown = 5;
+    int64 edited_at = 6;
+  }
 }

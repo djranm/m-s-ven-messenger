@@ -14,6 +14,7 @@ import '../buddy_list/add_contact.dart';
 import '../buddy_list/my_status.dart';
 import '../devices/devices_screen.dart';
 import '../../l10n/l10n.dart';
+import 'backup_and_push_screens.dart';
 import 'debug_menu.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -215,6 +216,52 @@ class SettingsScreen extends StatelessWidget {
               ),
             ],
 
+            const SectionHeader('Media & downloads'),
+            SwitchListTile(
+              key: const ValueKey('set-link-previews'),
+              title: const Text('Link previews'),
+              subtitle: const Text('Generated on your device before encrypting; the server never fetches URLs'),
+              value: s.linkPreviews,
+              onChanged: (v) => set(s.copyWith(linkPreviews: v)),
+            ),
+            SwitchListTile(
+              title: const Text('Auto-download media on Wi-Fi / desktop'),
+              subtitle: Text(s.autoDownloadUnmetered > 0
+                  ? 'Up to ${s.autoDownloadUnmetered ~/ (1024 * 1024)} MB automatically'
+                  : 'Manual download only'),
+              value: s.autoDownloadUnmetered > 0,
+              onChanged: (v) => set(s.copyWith(autoDownloadUnmetered: v ? 10 * 1024 * 1024 : 0)),
+            ),
+            SwitchListTile(
+              title: const Text('Auto-download on metered connections'),
+              subtitle: Text(s.autoDownloadMetered > 0
+                  ? 'Up to ${s.autoDownloadMetered ~/ (1024 * 1024)} MB on mobile data'
+                  : 'Manual download only on mobile data'),
+              value: s.autoDownloadMetered > 0,
+              onChanged: (v) => set(s.copyWith(autoDownloadMetered: v ? 1024 * 1024 : 0)),
+            ),
+
+            const SectionHeader('Backups, push & account'),
+            ListTile(
+              leading: const Icon(Icons.backup_outlined),
+              title: const Text('Backups & recovery key'),
+              subtitle: const Text('24-word recovery key, encrypted server backup, export file'),
+              onTap: () => AppNav.push(context, const BackupRecoveryScreen(), name: '/backup'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.notifications_active_outlined),
+              title: const Text('Background & UnifiedPush'),
+              subtitle: const Text('Built-in background connection or external distributor (no FCM)'),
+              onTap: () => AppNav.push(context, const PushSettingsScreen(), name: '/push'),
+            ),
+            ListTile(
+              leading: Icon(Icons.delete_forever_outlined, color: Theme.of(context).colorScheme.error),
+              title: Text('Delete account…',
+                  style: TextStyle(color: Theme.of(context).colorScheme.error)),
+              subtitle: const Text('Permanently delete account, queues and server blobs'),
+              onTap: () => _deleteAccount(context, app),
+            ),
+
             SectionHeader(context.l10n.sectionAbout),
             ListTile(
               title: Text(context.l10n.aboutVersion('0.1.0')),
@@ -246,6 +293,42 @@ class SettingsScreen extends StatelessWidget {
     );
     if (r != null && context.mounted) {
       await guard(context, () => app.changeEmail(r.$1.trim(), r.$2), success: context.l10n.emailChanged);
+    }
+  }
+
+  Future<void> _deleteAccount(BuildContext context, AppController app) async {
+    final ctrl = TextEditingController();
+    final pw = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete account permanently'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'This permanently deletes your account, queued messages and blobs on the server, '
+              'and wipes this device. Enter your password to confirm.',
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: ctrl,
+              obscureText: true,
+              decoration: const InputDecoration(labelText: 'Password'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text),
+            child: const Text('Delete account'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (pw != null && pw.isNotEmpty && context.mounted) {
+      await guard(context, () => app.deleteAccount(pw));
     }
   }
 }

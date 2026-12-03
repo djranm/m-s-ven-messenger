@@ -1355,9 +1355,18 @@ impl Core {
                 group_ops::refresh_cache(c, &gid, &g, &me)
             })?;
         }
+        let gi = {
+            let db = self.sh.db()?;
+            let c = db.store.conn();
+            let p = MlsProvider::new(&db.crypto, c);
+            mls::load_group(&p, &gid)?
+                .and_then(|g| mls::export_group_info(&p, &g, db.ident().ok()?).ok())
+                .unwrap_or_default()
+        };
         if let Err(e) = conn
             .request_ok(Body::CreateGroup(wire::CreateGroup {
                 group_id: gid.to_vec(),
+                group_info: gi,
             }))
             .await
         {
@@ -1996,6 +2005,496 @@ impl Core {
             self.sh.emit(Event::ContactsChanged);
         }
         Ok(())
+    }
+
+    // -----------------------------------------------------------------------
+    // M4: Encrypted attachments, media gallery, link previews, backups,
+    // recovery, identity reset, account deletion, UnifiedPush
+
+    /// Sends an E2EE attachment (F098, F099, F100, F101, F104, F105, F126, F158).
+    pub async fn send_attachment(
+        &self,
+        conv: ConversationId,
+        mut att: SendAttachment,
+    ) -> Result<MessageId> {
+        if att.urgent && att.silent {
+            return Err(CoreError::invalid(
+                "a message can't be both urgent and silent",
+            ));
+        }
+        if att.data.is_empty() {
+            return Err(CoreError::invalid("attachment is empty"));
+        }
+        if let Some(ref thumb) = att.thumbnail {
+            if thumb.len() > crate::blobs::MAX_THUMBNAIL_BYTES {
+                return Err(CoreError::invalid("thumbnail exceeds 16 KiB limit"));
+            }
+            att.thumbnail = Some(crate::blobs::strip_image_metadata(thumb));
+        }
+
+        let payload = if att.kind == AttachmentKind::Image
+            || att.mime_type.to_ascii_lowercase().starts_with("image/")
+        {
+            crate::blobs::strip_image_metadata(&att.data)
+        } else {
+            att.data.clone()
+        };
+        let mime = crate::blobs::sniff_mime(&payload, &att.mime_type);
+        let file_name = crate::blobs::sanitize_filename(&att.file_name);
+        let plain_size = payload.len() as u64;
+
+        let conn = self.sh.connection()?;
+        let (server_url, max_blob) = {
+            let db = self.sh.db()?;
+            let pin = storage::load_server_pin(db.store.conn())?
+                .ok_or_else(|| CoreError::invalid("no server pinned"))?;
+            (pin.url, db.live.limits.max_blob_bytes)
+        };
+        let (ct, key, sha) = crate::blobs::encrypt_blob(&payload)?;
+        if max_blob > 0 && ct.len() as u64 > max_blob {
+            return Err(CoreError::invalid("attachment exceeds server limit"));
+        }
+
+        let blob_id = crate::blobs::upload_blob(
+            &conn,
+            &self.sh.tls,
+            &server_url,
+            wire::BlobKind::Attachment,
+            &ct,
+            &sha,
+            None,
+        )
+        .await?;
+        let _ = crate::blobs::write_cache(&self.data_dir, &blob_id, &ct);
+
+        let mid = new_uuid_v7();
+        let content = messages::attachment_content(
+            &mid, &blob_id, &key, &sha, mime, plain_size, file_name, &att,
+        );
+        self.queue_displayed(conv, mid, content, true).await
+    }
+
+    /// Downloads, verifies SHA-256 and decrypts an attachment's bytes (F100, F102, F158).
+    pub async fn download_attachment(
+        &self,
+        conv: ConversationId,
+        message_id: MessageId,
+    ) -> Result<Vec<u8>> {
+        let (att, server_url) = {
+            let db = self.sh.db()?;
+            let c = db.store.conn();
+            let att = messages::attachment_proto(c, &conv, &message_id)?
+                .ok_or_else(|| CoreError::not_found("attachment not found"))?;
+            let url = storage::load_server_pin(c)?.map(|p| p.url);
+            (att, url)
+        };
+        let blob_id = crate::keys::id_from(&att.blob_id, "blob id")?;
+        if att.key.len() != 32 || att.sha256.len() != 32 {
+            return Err(CoreError::crypto("malformed attachment key or hash"));
+        }
+        let mut key = [0u8; 32];
+        key.copy_from_slice(&att.key);
+
+        let ct = if let Some(cached) = crate::blobs::read_cache(&self.data_dir, &blob_id)? {
+            cached
+        } else {
+            let conn = self.sh.connection()?;
+            let url = server_url.ok_or_else(|| CoreError::invalid("no server pinned"))?;
+            let downloaded =
+                crate::blobs::download_blob(&conn, &self.sh.tls, &url, &blob_id, &att.sha256)
+                    .await?;
+            let _ = crate::blobs::write_cache(&self.data_dir, &blob_id, &downloaded);
+            downloaded
+        };
+        crate::blobs::decrypt_blob(&ct, &key, &att.sha256)
+    }
+
+    /// F127: per-conversation media and files gallery from local storage.
+    pub async fn conversation_media(
+        &self,
+        conv: ConversationId,
+        filter: MediaFilter,
+        limit: u32,
+    ) -> Result<Vec<MessageView>> {
+        let db = self.sh.db()?;
+        messages::list_media(db.store.conn(), &conv, filter, limit)
+    }
+
+    /// F103: sender-client-only link preview fetch.
+    pub async fn fetch_link_preview(&self, url: &str) -> Result<Option<LinkPreviewView>> {
+        crate::link_preview::fetch_link_preview(url).await
+    }
+
+    /// F149: returns (creating on first call) this account's 24-word recovery key.
+    pub async fn recovery_key(&self) -> Result<String> {
+        let db = self.sh.db()?;
+        let _ = db.ident()?;
+        let rk = crate::backup::get_or_create_recovery_key(db.store.conn())?;
+        Ok(crate::backup::encode_recovery_key(&rk))
+    }
+
+    /// F149: validates and stores a 24-word recovery key locally.
+    pub async fn set_recovery_key(&self, words: &str) -> Result<()> {
+        let rk = crate::backup::decode_recovery_key(words)?;
+        let db = self.sh.db()?;
+        let _ = db.ident()?;
+        storage::kv_set(db.store.conn(), crate::backup::KV_RECOVERY_KEY, &*rk)
+    }
+
+    /// F149: creates an encrypted backup archive under the recovery key and uploads it to `msvd`.
+    pub async fn create_backup(&self) -> Result<BackupInfo> {
+        let conn = self.sh.connection()?;
+        let now = self.sh.now();
+        let (url, sealed, sum) = {
+            let db = self.sh.db()?;
+            let c = db.store.conn();
+            let ident = db.ident()?;
+            let pin = storage::load_server_pin(c)?
+                .ok_or_else(|| CoreError::invalid("no server pinned"))?;
+            let rk = crate::backup::get_or_create_recovery_key(c)?;
+            let arch = crate::backup::export_archive(c, ident, &pin, true, now)?;
+            let sealed = crate::backup::seal_archive(&arch, &rk)?;
+            let sum: [u8; 32] = Sha256::digest(&sealed).into();
+            (pin.url, sealed, sum)
+        };
+        crate::blobs::upload_blob(
+            &conn,
+            &self.sh.tls,
+            &url,
+            wire::BlobKind::Backup,
+            &sealed,
+            &sum,
+            None,
+        )
+        .await?;
+        let db = self.sh.db()?;
+        storage::kv_set_u64(
+            db.store.conn(),
+            crate::backup::KV_LAST_BACKUP_AT,
+            now as u64,
+        )?;
+        Ok(BackupInfo {
+            created_at: now,
+            size: sealed.len() as u64,
+        })
+    }
+
+    /// F149: writes an encrypted backup archive to `path` on local storage.
+    pub async fn export_backup_file(&self, path: impl AsRef<Path>) -> Result<BackupInfo> {
+        let now = self.sh.now();
+        let sealed = {
+            let db = self.sh.db()?;
+            let c = db.store.conn();
+            let ident = db.ident()?;
+            let pin = storage::load_server_pin(c)?
+                .ok_or_else(|| CoreError::invalid("no server pinned"))?;
+            let rk = crate::backup::get_or_create_recovery_key(c)?;
+            let arch = crate::backup::export_archive(c, ident, &pin, true, now)?;
+            crate::backup::seal_archive(&arch, &rk)?
+        };
+        std::fs::write(path, &sealed)?;
+        Ok(BackupInfo {
+            created_at: now,
+            size: sealed.len() as u64,
+        })
+    }
+
+    /// F149/F166: restores an account from its latest encrypted server backup.
+    pub async fn restore_from_server(
+        &self,
+        server_url: &str,
+        email: &str,
+        password: &str,
+        recovery_key: &str,
+        device_kind: DeviceKind,
+        device_name: &str,
+    ) -> Result<AccountSummary> {
+        if self.sh.db()?.identity.is_some() {
+            return Err(CoreError::invalid("this device already has an account"));
+        }
+        let rk = crate::backup::decode_recovery_key(recovery_key)?;
+        let (conn, _evs) = transport::connect(server_url, Arc::clone(&self.sh.tls), None).await?;
+        let resp = conn
+            .request(Body::FetchAccountBackup(wire::FetchAccountBackup {
+                email: email.trim().to_string(),
+                password: password.to_string(),
+            }))
+            .await?;
+        let Body::AccountBackupInfo(info) = resp else {
+            return Err(CoreError::network("expected account_backup_info"));
+        };
+        let blob_id = crate::keys::id_from(&info.blob_id, "backup blob")?;
+        let sealed = crate::blobs::download_blob_with_token(
+            &self.sh.tls,
+            server_url,
+            &blob_id,
+            &info.token,
+            info.size as usize,
+            &info.sha256,
+        )
+        .await?;
+        let arch = crate::backup::open_archive(&sealed, &rk)?;
+        self.finish_restore(&conn, server_url, arch, &rk, device_kind, device_name)
+            .await
+    }
+
+    /// F149/F166: restores an account from an exported backup file and recovery key.
+    pub async fn restore_from_file(
+        &self,
+        path: impl AsRef<Path>,
+        recovery_key: &str,
+        device_kind: DeviceKind,
+        device_name: &str,
+    ) -> Result<AccountSummary> {
+        if self.sh.db()?.identity.is_some() {
+            return Err(CoreError::invalid("this device already has an account"));
+        }
+        let rk = crate::backup::decode_recovery_key(recovery_key)?;
+        let sealed = std::fs::read(path)?;
+        let arch = crate::backup::open_archive(&sealed, &rk)?;
+        let server_url = arch.server_url.clone();
+        let pin = (!arch.server_public_key.is_empty()).then_some(arch.server_public_key.as_slice());
+        let (conn, _evs) = transport::connect(&server_url, Arc::clone(&self.sh.tls), pin).await?;
+        self.finish_restore(&conn, &server_url, arch, &rk, device_kind, device_name)
+            .await
+    }
+
+    async fn finish_restore(
+        &self,
+        conn: &transport::Connection,
+        server_url: &str,
+        arch: content::BackupArchive,
+        rk: &[u8; 32],
+        device_kind: DeviceKind,
+        device_name: &str,
+    ) -> Result<AccountSummary> {
+        if arch.aik_seed.len() != 32 {
+            return Err(CoreError::crypto("backup archive missing AIK seed"));
+        }
+        let account_id = crate::keys::id_from(&arch.account_id, "account id")?;
+        let mut seed = [0u8; 32];
+        seed.copy_from_slice(&arch.aik_seed);
+        let aik = AccountKey::from_seed(&seed);
+        let device = DeviceKey::generate();
+        let device_id = new_uuid_v7();
+        let now = self.sh.now();
+        let cert = make_device_cert(
+            &aik,
+            &account_id,
+            &device_id,
+            &device.public_key(),
+            device_kind.to_wire(),
+            now,
+        )?;
+        conn.request(Body::RegisterDevice(wire::RegisterDevice {
+            device_cert: Some(cert.clone()),
+        }))
+        .await?;
+        conn.authenticate(&device_id, &device, 0).await?;
+
+        let display_name = arch
+            .my_profile
+            .as_ref()
+            .map(|p| p.display_name.clone())
+            .unwrap_or_default();
+        let identity = Identity {
+            account_id,
+            device_id,
+            email: arch.email.clone(),
+            aik,
+            device,
+            device_kind: device_kind.to_wire(),
+            device_name: device_name.to_string(),
+            cert,
+            display_name,
+        };
+        let pin = ServerPin {
+            url: server_url.to_string(),
+            server_id: conn.hello.server_id.clone(),
+            public_key: conn.hello.server_public_key.clone(),
+        };
+        let sum = summary(&identity);
+        {
+            let mut db = self.sh.db()?;
+            db.store.tx(|c| {
+                storage::save_identity(c, &identity)?;
+                storage::save_server_pin(c, &pin)?;
+                storage::kv_set(c, crate::backup::KV_RECOVERY_KEY, rk)?;
+                storage::kv_set_u64(c, sync::KV_NEEDS_REJOIN, 1)?;
+                crate::backup::import_archive(c, &account_id, &arch, now)
+            })?;
+            db.my_aik = identity.aik.public_key();
+            db.identity = Some(identity);
+        }
+        let kps = {
+            let db = self.sh.db()?;
+            let c = db.store.conn();
+            let p = MlsProvider::new(&db.crypto, c);
+            let id = db.ident()?;
+            let ot = mls::generate_key_packages(&p, id, 20, false)?;
+            let lr = mls::generate_key_packages(&p, id, 1, true)?.pop().unwrap();
+            (ot, lr)
+        };
+        conn.request_ok(Body::UploadKeyPackages(wire::UploadKeyPackages {
+            key_packages: kps.0,
+            last_resort: kps.1,
+            replace_all: true,
+        }))
+        .await?;
+        self.sh.emit(Event::ContactsChanged);
+        self.sh.emit(Event::ConversationsChanged);
+        Ok(sum)
+    }
+
+    /// F166: identity reset when every device and the recovery key are lost.
+    pub async fn reset_identity(
+        &self,
+        server_url: &str,
+        email: &str,
+        password: &str,
+        device_kind: DeviceKind,
+        device_name: &str,
+    ) -> Result<AccountSummary> {
+        if self.sh.db()?.identity.is_some() {
+            return Err(CoreError::invalid("this device already has an account"));
+        }
+        let (conn, _evs) = transport::connect(server_url, Arc::clone(&self.sh.tls), None).await?;
+        // Step 1: verify email + password and learn the existing account_id.
+        let probe = conn
+            .request(Body::ResetIdentity(wire::ResetIdentity {
+                email: email.trim().to_string(),
+                password: password.to_string(),
+                account_identity_key: vec![],
+                device_cert: None,
+            }))
+            .await?;
+        let Body::Registered(probe_reg) = probe else {
+            return Err(CoreError::network("expected registered"));
+        };
+        let account_id = crate::keys::id_from(&probe_reg.account_id, "account id")?;
+
+        // Step 2: sign a fresh DeviceCert with a brand new AIK for that account_id.
+        let aik = AccountKey::generate();
+        let device = DeviceKey::generate();
+        let device_id = new_uuid_v7();
+        let now = self.sh.now();
+        let cert = make_device_cert(
+            &aik,
+            &account_id,
+            &device_id,
+            &device.public_key(),
+            device_kind.to_wire(),
+            now,
+        )?;
+        let resp = conn
+            .request(Body::ResetIdentity(wire::ResetIdentity {
+                email: email.trim().to_string(),
+                password: password.to_string(),
+                account_identity_key: aik.public_key(),
+                device_cert: Some(cert.clone()),
+            }))
+            .await?;
+        let Body::Registered(_) = resp else {
+            return Err(CoreError::network("expected registered"));
+        };
+        let identity = Identity {
+            account_id,
+            device_id,
+            email: email.trim().to_ascii_lowercase(),
+            aik,
+            device,
+            device_kind: device_kind.to_wire(),
+            device_name: device_name.to_string(),
+            cert,
+            display_name: String::new(),
+        };
+        let pin = ServerPin {
+            url: server_url.to_string(),
+            server_id: conn.hello.server_id.clone(),
+            public_key: conn.hello.server_public_key.clone(),
+        };
+        let sum = summary(&identity);
+        {
+            let mut db = self.sh.db()?;
+            db.store.tx(|c| {
+                storage::save_identity(c, &identity)?;
+                storage::save_server_pin(c, &pin)?;
+                let _ = crate::backup::get_or_create_recovery_key(c)?;
+                Ok::<(), CoreError>(())
+            })?;
+            db.my_aik = identity.aik.public_key();
+            db.identity = Some(identity);
+        }
+        Ok(sum)
+    }
+
+    /// F019: hard-deletes the account on the server and wipes all local data.
+    pub async fn delete_account(&self, password: &str) -> Result<()> {
+        let conn = self.sh.connection()?;
+        conn.request_ok(Body::DeleteAccount(wire::DeleteAccount {
+            password: password.to_string(),
+        }))
+        .await?;
+        self.wipe_local_data().await
+    }
+
+    /// F219/F227: configures built-in vs external UnifiedPush mode on the server.
+    pub async fn set_push_config(&self, cfg: PushConfig) -> Result<PushConfigInfo> {
+        let conn = self.sh.connection()?;
+        let mode = match cfg.mode {
+            PushMode::None => wire::PushMode::None,
+            PushMode::BuiltIn => wire::PushMode::BuiltIn,
+            PushMode::External => wire::PushMode::External,
+        };
+        let resp = conn
+            .request(Body::SetPushConfig(wire::SetPushConfig {
+                mode: mode as i32,
+                endpoint: cfg.endpoint,
+                p256dh: cfg.p256dh,
+                auth: cfg.auth,
+            }))
+            .await?;
+        let Body::PushConfigInfo(info) = resp else {
+            return Err(CoreError::network("expected push_config_info"));
+        };
+        let out_mode = match wire::PushMode::try_from(info.mode).unwrap_or(wire::PushMode::None) {
+            wire::PushMode::BuiltIn => PushMode::BuiltIn,
+            wire::PushMode::External => PushMode::External,
+            _ => PushMode::None,
+        };
+        Ok(PushConfigInfo {
+            mode: out_mode,
+            vapid_public_key: info.vapid_public_key,
+            endpoint_base: info.endpoint_base,
+        })
+    }
+
+    /// F219: registers a third-party UnifiedPush app with the built-in distributor.
+    pub async fn register_up_app(&self, app_id: &str, token: &str) -> Result<UpAppRegistration> {
+        let conn = self.sh.connection()?;
+        let resp = conn
+            .request(Body::RegisterUpApp(wire::RegisterUpApp {
+                app_id: app_id.to_string(),
+                token: token.to_string(),
+            }))
+            .await?;
+        let Body::UpAppRegistered(r) = resp else {
+            return Err(CoreError::network("expected up_app_registered"));
+        };
+        Ok(UpAppRegistration {
+            token: r.token,
+            endpoint: r.endpoint,
+            vapid_public_key: r.vapid_public_key,
+        })
+    }
+
+    /// F219: unregisters a third-party UnifiedPush app from the built-in distributor.
+    pub async fn unregister_up_app(&self, token: &str) -> Result<()> {
+        let conn = self.sh.connection()?;
+        conn.request_ok(Body::UnregisterUpApp(wire::UnregisterUpApp {
+            token: token.to_string(),
+        }))
+        .await
     }
 
     // -----------------------------------------------------------------------

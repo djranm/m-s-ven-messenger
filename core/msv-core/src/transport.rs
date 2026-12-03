@@ -14,6 +14,7 @@ use msv_proto::wire::{self, frame::Body};
 use prost::Message as _;
 use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::{ClientConfig, NamedGroup, RootCertStore};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio_rustls::TlsConnector;
@@ -415,6 +416,154 @@ pub fn body_name(b: &Body) -> &'static str {
         Body::ClaimedKeyPackages(_) => "claimed_key_packages",
         Body::PresenceUpdate(_) => "presence_update",
         Body::Delivered(_) => "delivered",
+        Body::BlobUploadReady(_) => "blob_upload_ready",
+        Body::BlobDownloadReady(_) => "blob_download_ready",
+        Body::GroupInfoBlob(_) => "group_info_blob",
+        Body::AccountGroups(_) => "account_groups",
+        Body::AccountBackupInfo(_) => "account_backup_info",
+        Body::PushConfigInfo(_) => "push_config_info",
+        Body::UpAppRegistered(_) => "up_app_registered",
+        Body::PushWake(_) => "push_wake",
+        Body::AccountDeleted(_) => "account_deleted",
         _ => "other",
     }
+}
+
+/// Minimal HTTP/1.1 response from `msvd` over the PQ-only TLS connection.
+pub struct HttpResponse {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+impl HttpResponse {
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    }
+}
+
+/// Performs one HTTP/1.1 request against the `msvd` host from `server_url` over PQ-only TLS.
+pub async fn http_request(
+    server_url: &str,
+    tls: &Arc<ClientConfig>,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &[u8],
+) -> Result<HttpResponse> {
+    let t = parse_url(server_url)?;
+    let tcp = tokio::time::timeout(
+        CONNECT_TIMEOUT,
+        TcpStream::connect((t.host.as_str(), t.port)),
+    )
+    .await
+    .map_err(|_| CoreError::network("http connect timeout"))??;
+    tcp.set_nodelay(true)?;
+    let name = ServerName::try_from(t.host.clone())
+        .map_err(|e| CoreError::invalid(format!("server name: {e}")))?;
+    let mut tls_stream = tokio::time::timeout(
+        CONNECT_TIMEOUT,
+        TlsConnector::from(Arc::clone(tls)).connect(name, tcp),
+    )
+    .await
+    .map_err(|_| CoreError::network("http TLS timeout"))?
+    .map_err(|e| CoreError::network(format!("http TLS: {e}")))?;
+
+    let (_, session) = tls_stream.get_ref();
+    if session.protocol_version() != Some(rustls::ProtocolVersion::TLSv1_3)
+        || !matches!(
+            session.negotiated_key_exchange_group().map(|g| g.name()),
+            Some(NamedGroup::X25519MLKEM768)
+        )
+    {
+        return Err(CoreError::network("PQ TLS 1.3 required"));
+    }
+
+    let mut head = format!(
+        "{method} {path} HTTP/1.1\r\nHost: {}:{}\r\nConnection: close\r\nContent-Length: {}\r\n",
+        t.host,
+        t.port,
+        body.len()
+    );
+    for (k, v) in headers {
+        head.push_str(&format!("{k}: {v}\r\n"));
+    }
+    head.push_str("\r\n");
+
+    tls_stream.write_all(head.as_bytes()).await?;
+    if !body.is_empty() {
+        tls_stream.write_all(body).await?;
+    }
+    tls_stream.flush().await?;
+
+    let mut raw = Vec::new();
+    tokio::time::timeout(Duration::from_secs(60), tls_stream.read_to_end(&mut raw))
+        .await
+        .map_err(|_| CoreError::network("http read timeout"))??;
+
+    let Some(split) = raw.windows(4).position(|w| w == b"\r\n\r\n") else {
+        return Err(CoreError::network("malformed HTTP response"));
+    };
+    let hdr_str = String::from_utf8_lossy(&raw[..split]);
+    let mut lines = hdr_str.lines();
+    let status = lines
+        .next()
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|s| s.parse::<u16>().ok())
+        .ok_or_else(|| CoreError::network("bad HTTP status"))?;
+    let mut resp_headers = Vec::new();
+    let mut chunked = false;
+    for line in lines {
+        if let Some((k, v)) = line.split_once(':') {
+            let k = k.trim().to_string();
+            let v = v.trim().to_string();
+            if k.eq_ignore_ascii_case("transfer-encoding")
+                && v.to_ascii_lowercase().contains("chunked")
+            {
+                chunked = true;
+            }
+            resp_headers.push((k, v));
+        }
+    }
+    let raw_body = &raw[split + 4..];
+    let body_out = if chunked {
+        decode_chunked(raw_body)?
+    } else {
+        raw_body.to_vec()
+    };
+    Ok(HttpResponse {
+        status,
+        headers: resp_headers,
+        body: body_out,
+    })
+}
+
+fn decode_chunked(mut data: &[u8]) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    loop {
+        let Some(pos) = data.windows(2).position(|w| w == b"\r\n") else {
+            break;
+        };
+        let len_str = std::str::from_utf8(&data[..pos])
+            .map_err(|_| CoreError::network("bad chunk length"))?
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim();
+        let len =
+            usize::from_str_radix(len_str, 16).map_err(|_| CoreError::network("bad chunk hex"))?;
+        data = &data[pos + 2..];
+        if len == 0 {
+            break;
+        }
+        if data.len() < len + 2 {
+            return Err(CoreError::network("truncated chunk"));
+        }
+        out.extend_from_slice(&data[..len]);
+        data = &data[len + 2..];
+    }
+    Ok(out)
 }

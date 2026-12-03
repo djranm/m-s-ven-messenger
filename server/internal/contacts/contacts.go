@@ -289,6 +289,45 @@ func (s *Service) EmailChanged(ctx context.Context, me AccountID) error {
 	return nil
 }
 
+// Watchers returns every account that currently sees me in their contact list.
+func (s *Service) Watchers(ctx context.Context, me AccountID) ([]AccountID, error) {
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT CASE WHEN c.a = ?1 THEN c.b ELSE c.a END
+		FROM contacts c WHERE (c.a = ?1 OR c.b = ?1) AND NOT (c.state = 3 AND c.requested_by = ?1)`, me[:])
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AccountID
+	for rows.Next() {
+		var other []byte
+		if err := rows.Scan(&other); err != nil {
+			return nil, err
+		}
+		if len(other) == 16 {
+			out = append(out, AccountID(other))
+		}
+	}
+	return out, rows.Err()
+}
+
+// NotifyAccountDeleted pushes CONTACT_STATE_NONE for me to each watcher after me is deleted.
+func (s *Service) NotifyAccountDeleted(ctx context.Context, me AccountID, watchers []AccountID) {
+	if s.Hub == nil || len(watchers) == 0 {
+		return
+	}
+	frame := &wirepb.Frame{Body: &wirepb.Frame_ContactUpdate{ContactUpdate: &wirepb.ContactUpdate{
+		Contact: &wirepb.Contact{AccountId: me[:], State: wirepb.ContactState_CONTACT_STATE_NONE},
+	}}}
+	for _, w := range watchers {
+		devs, err := DevicesOf(ctx, s.DB, w)
+		if err != nil {
+			continue
+		}
+		s.Hub.SendEvent(frame, devs...)
+	}
+}
+
 // Remove deletes the relationship (any state) for both sides.
 func (s *Service) Remove(ctx context.Context, me, other AccountID) error {
 	return s.mutate(ctx, func(tx *sql.Tx) ([]notification, error) {

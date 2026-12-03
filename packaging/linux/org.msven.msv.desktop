@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=m-s-ven messenger
+Comment=Post-quantum end-to-end encrypted friends-and-family messenger
+Exec=msv %u
+Icon=org.msven.msv
+Terminal=false
+Categories=Network;InstantMessaging;Chat;
+StartupWMClass=org.msven.msv
+MimeType=x-scheme-handler/msv;

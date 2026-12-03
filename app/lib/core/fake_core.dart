@@ -78,6 +78,11 @@ class FakeCore implements MsvCore {
 
   /// Versions of edited messages (original first), for [editHistory].
   final Map<MessageId, List<EditView>> _edits = {};
+  final Map<MessageId, Uint8List> _attachments = {};
+  String _recoveryKey =
+      'bala bebi bico buda cala comi cuna dalo dezi fimo gaso heti '
+      'kale kimo lani meza nolo pame rasi salo tabi veni zamo bala';
+  PushMode _pushMode = PushMode.builtIn;
   final List<DeviceView> _devices = [];
   final Map<AccountId, int> _lastActive = {};
 
@@ -831,7 +836,7 @@ class FakeCore implements MsvCore {
     if (msg.body.trim().isEmpty) {
       throw const CoreError(CoreErrorKind.invalidInput, 'Empty message');
     }
-    final m = _msg(c, me, TextBody(msg.body, markdown: msg.markdown),
+    final m = _msg(c, me, TextBody(msg.body, markdown: msg.markdown, linkPreview: msg.linkPreview),
         at: _now,
         status: simulate ? MessageStatus.queued : MessageStatus.sent,
         replyTo: msg.replyTo,
@@ -1301,6 +1306,182 @@ class FakeCore implements MsvCore {
         _copyContact(_contactOf(accountId), verified: verified, keyChanged: verified ? false : null);
     _emit(const ContactsChanged());
   }
+
+  // -------------------------------------------------------------------------
+  // M4: Attachments, gallery, link previews, backups, recovery, deletion, push
+  // -------------------------------------------------------------------------
+
+  @override
+  Future<MessageId> sendAttachment(ConversationId conv, SendAttachment attachment) async {
+    final c = _conv(conv);
+    final blobId = Uuid.random();
+    final lower = attachment.fileName.toLowerCase();
+    final dangerous = ['.exe', '.sh', '.apk', '.bat', '.cmd', '.msi', '.dmg', '.appimage']
+        .any(lower.endsWith);
+    final view = AttachmentView(
+      blobId: blobId,
+      mimeType: attachment.mimeType,
+      size: attachment.data.length,
+      fileName: attachment.fileName.split(RegExp(r'[/\\]')).last,
+      thumbnail: attachment.thumbnail,
+      width: attachment.width,
+      height: attachment.height,
+      kind: attachment.kind,
+      durationMs: attachment.durationMs,
+      waveform: attachment.waveform,
+      caption: attachment.caption,
+      dangerous: dangerous,
+    );
+    final m = _msg(
+      c,
+      me,
+      AttachmentBody(view),
+      at: _now,
+      status: simulate ? MessageStatus.queued : MessageStatus.sent,
+      replyTo: attachment.replyTo,
+      urgent: attachment.urgent,
+    );
+    _attachments[m.id] = attachment.data;
+    c.readUpTo = m.sentAt;
+    if (c.state.archived) c.state = c.state.copyWith(archived: false);
+    _emit(MessageAdded(conv, m));
+    _emit(const ConversationsChanged());
+    _progress(c, m.id);
+    return m.id;
+  }
+
+  @override
+  Future<Uint8List> downloadAttachment(ConversationId conv, MessageId messageId) async {
+    final data = _attachments[messageId];
+    if (data == null) {
+      throw const CoreError(CoreErrorKind.notFound, 'Attachment not found');
+    }
+    return data;
+  }
+
+  @override
+  Future<List<MessageView>> conversationMedia(ConversationId conv,
+      {MediaFilter filter = MediaFilter.all, int limit = 100}) async {
+    final c = _conv(conv);
+    final out = <MessageView>[];
+    for (final m in c.messages.reversed) {
+      if (m.deleted) continue;
+      final body = m.body;
+      if (body is! AttachmentBody) continue;
+      final k = body.attachment.kind;
+      final keep = switch (filter) {
+        MediaFilter.all => true,
+        MediaFilter.media =>
+          k == AttachmentKind.image || k == AttachmentKind.video || k == AttachmentKind.videoNote,
+        MediaFilter.files => k == AttachmentKind.file,
+        MediaFilter.voice => k == AttachmentKind.voiceNote,
+      };
+      if (keep) {
+        out.add(m);
+        if (out.length >= limit) break;
+      }
+    }
+    return out;
+  }
+
+  @override
+  Future<LinkPreviewView?> fetchLinkPreview(String url) async {
+    final u = Uri.tryParse(url);
+    if (u == null || (u.scheme != 'http' && u.scheme != 'https') || u.host.isEmpty) {
+      return null;
+    }
+    return LinkPreviewView(
+      url: url,
+      title: u.host,
+      description: 'Preview generated on sender device',
+      siteName: u.host,
+    );
+  }
+
+  @override
+  Future<String> recoveryKey() async => _recoveryKey;
+
+  @override
+  Future<void> setRecoveryKey(String words) async {
+    if (words.trim().split(RegExp(r'\s+')).length != 24) {
+      throw const CoreError(CoreErrorKind.invalidInput, 'Recovery key must be 24 words');
+    }
+    _recoveryKey = words.trim();
+  }
+
+  @override
+  Future<BackupInfo> createBackup() async => BackupInfo(createdAt: _now, size: 4096);
+
+  @override
+  Future<BackupInfo> exportBackupFile(String path) async => BackupInfo(createdAt: _now, size: 4096);
+
+  @override
+  Future<AccountSummary> restoreFromServer({
+    required String serverUrl,
+    required String email,
+    required String password,
+    required String recoveryKey,
+    required DeviceKind deviceKind,
+    required String deviceName,
+  }) async {
+    await setRecoveryKey(recoveryKey);
+    _account = _accountFor(email, email.split('@').first);
+    if (_convs.isEmpty) _seed();
+    return _account!;
+  }
+
+  @override
+  Future<AccountSummary> restoreFromFile({
+    required String path,
+    required String recoveryKey,
+    required DeviceKind deviceKind,
+    required String deviceName,
+  }) async {
+    await setRecoveryKey(recoveryKey);
+    _account ??= _accountFor('restored@example.org', 'Restored');
+    if (_convs.isEmpty) _seed();
+    return _account!;
+  }
+
+  @override
+  Future<AccountSummary> resetIdentity({
+    required String serverUrl,
+    required String email,
+    required String password,
+    required DeviceKind deviceKind,
+    required String deviceName,
+  }) async {
+    _account = _accountFor(email, email.split('@').first);
+    return _account!;
+  }
+
+  @override
+  Future<void> deleteAccount(String password) async {
+    if (password.isEmpty) {
+      throw const CoreError(CoreErrorKind.forbidden, 'Password required');
+    }
+    await wipeLocalData();
+  }
+
+  @override
+  Future<PushConfigInfo> setPushConfig(PushConfig config) async {
+    _pushMode = config.mode;
+    return PushConfigInfo(
+      mode: _pushMode,
+      vapidPublicKey: 'demo-vapid-public-key',
+      endpointBase: '/v1/up/',
+    );
+  }
+
+  @override
+  Future<UpAppRegistration> registerUpApp(String appId, String token) async => UpAppRegistration(
+        token: token,
+        endpoint: '/v1/up/demo-$token',
+        vapidPublicKey: 'demo-vapid-public-key',
+      );
+
+  @override
+  Future<void> unregisterUpApp(String token) async {}
 
   // -------------------------------------------------------------------------
   // Simulation hooks (debug menu + tests)
