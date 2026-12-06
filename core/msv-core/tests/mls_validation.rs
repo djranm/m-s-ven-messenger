@@ -215,7 +215,7 @@ fn forged_leaves_and_foreign_suites_are_rejected() {
         "KeyPackage must fit msvd's 16 KiB limit"
     );
     match mls::process(&bob.p(), &mut gb, &app, &aiks).unwrap() {
-        Processed::Application { sender, plaintext } => {
+        Processed::Application { sender, plaintext, .. } => {
             assert_eq!(sender.account_id, acct_a);
             assert_eq!(msv_core::messages::unpad(&plaintext).unwrap(), b"hello");
         }

@@ -121,6 +121,11 @@ message Frame {
     UnregisterUpApp unregister_up_app = 140;
     PushWake push_wake = 141;
 
+    // Supervised accounts (M5: F189).
+    ListGuardianApprovals list_guardian_approvals = 150;
+    GuardianApprovals guardian_approvals = 151;
+    DecideGuardianApproval decide_guardian_approval = 152;
+
     // Generic responses.
     Ok ok = 90;
     Error error = 99;
@@ -294,6 +299,49 @@ message UnblockAccount {
   bytes account_id = 1;
 }
 
+// Only an authenticated guardian can list or decide approvals assigned to them.
+// Approval permits the normal operation to be retried; it grants no MLS access.
+message ListGuardianApprovals {
+  bytes after_id = 1;             // optional cursor from GuardianApprovals.next_after_id
+}
+
+message GuardianApprovals {
+  repeated GuardianApproval approvals = 1;
+  bytes next_after_id = 2;        // empty when there are no further results
+}
+
+enum GuardianApprovalKind {
+  GUARDIAN_APPROVAL_KIND_UNSPECIFIED = 0;
+  GUARDIAN_APPROVAL_KIND_CONTACT = 1;
+  GUARDIAN_APPROVAL_KIND_GROUP_ADD = 2;
+}
+
+enum GuardianApprovalState {
+  GUARDIAN_APPROVAL_STATE_UNSPECIFIED = 0;
+  GUARDIAN_APPROVAL_STATE_PENDING = 1;
+  GUARDIAN_APPROVAL_STATE_APPROVED = 2;
+  GUARDIAN_APPROVAL_STATE_DENIED = 3;
+}
+
+message GuardianApproval {
+  bytes id = 1;                   // opaque 16-byte approval ID
+  bytes supervised_account_id = 2;
+  bytes requester_account_id = 3;
+  GuardianApprovalKind kind = 4;
+  GuardianApprovalState state = 5;
+  bytes contact_account_id = 6;   // CONTACT: supervised account's prospective contact
+  bytes group_id = 7;             // GROUP_ADD: no title, content or key material
+  repeated bytes group_account_ids = 8; // existing accounts in the group
+  repeated bytes added_account_ids = 9; // newly introduced accounts
+  int64 created_at_ms = 10;
+  int64 expires_at_ms = 11;
+}
+
+message DecideGuardianApproval {
+  bytes approval_id = 1;
+  bool approve = 2;                // false denies; may be changed until used or expired
+}
+
 message ListContacts {}
 
 message Contacts {
@@ -449,6 +497,8 @@ enum ErrorCode {
   ERROR_CODE_UNSUPPORTED = 10;
   ERROR_CODE_INTERNAL = 11;
   ERROR_CODE_DEVICE_REVOKED = 12;  // Authenticate by a device whose key verifies but which was revoked
+  ERROR_CODE_GUARDIAN_APPROVAL_REQUIRED = 13; // No contact/membership change; retry after approval.
+  ERROR_CODE_GUARDIAN_APPROVAL_DENIED = 14;   // No contact/membership change; do not retry this operation automatically.
 }
 
 message Error {
@@ -468,11 +518,12 @@ enum PresenceState {
   PRESENCE_STATE_IDLE = 2;
 }
 
-// state applies to the calling device; busy (if set) to the whole account and
-// persists across reconnects.
+// state applies to the calling device; optional flags apply to the whole
+// account and persist across reconnects.
 message SetPresence {
   PresenceState state = 1;
   optional bool busy = 2;
+  optional bool last_seen_sharing = 3;
 }
 
 message DevicePresence {
@@ -484,10 +535,21 @@ message DevicePresence {
 // Pushed to accepted contacts' connected devices (and the account's own devices).
 // An empty device list means offline. After authentication the server sends one
 // for every accepted contact.
+// Recency of the account's last ACTIVE period, in UTC-day buckets only.
+enum LastSeen {
+  LAST_SEEN_UNSPECIFIED = 0;
+  LAST_SEEN_TODAY = 1;
+  LAST_SEEN_THIS_WEEK = 2; // One to six UTC days ago.
+}
+
 message PresenceUpdate {
   bytes account_id = 1;
   repeated DevicePresence devices = 2;
   bool busy = 3;
+  // Only for an inactive, accepted, unblocked contact when both accounts opted in.
+  LastSeen last_seen = 4;
+  // Only sent to the account's own devices, never to its contacts.
+  optional bool own_last_seen_sharing = 5;
 }
 
 // ---------------------------------------------------------------------------
@@ -547,6 +609,7 @@ message AccountInfo {
   string email = 2;
   bool discoverable = 3;
   bool busy = 4;
+  optional bool last_seen_sharing = 5;  // Present on servers supporting F024.
 }
 
 message SetDiscoverable {

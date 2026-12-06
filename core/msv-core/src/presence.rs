@@ -1,5 +1,6 @@
 //! Presence (ARCHITECTURE §5.5): per-contact views from `PresenceUpdate`s and the
-//! active alert (F029).
+//! active alert (F029). Last seen (F024) is a server-authorized coarse bucket,
+//! not inferred from local wall-clock timestamps.
 //!
 //! The tracker is pure state plus an explicit `now`, so the alert rules are unit
 //! testable without a server or real time.
@@ -8,7 +9,7 @@ use std::collections::HashMap;
 
 use msv_proto::wire;
 
-use crate::api::types::{DeviceKind, PresenceState, PresenceView};
+use crate::api::types::{DeviceKind, LastSeen, PresenceState, PresenceView};
 use crate::keys::{Id, id_from};
 
 /// A contact must have had no ACTIVE device for this long before becoming active
@@ -65,10 +66,20 @@ pub fn view_of(upd: &wire::PresenceUpdate) -> PresenceView {
         }
     }
     let (overall, device) = best.unwrap_or((PresenceState::Offline, None));
+    let last_seen = if overall == PresenceState::Active {
+        None
+    } else {
+        match wire::LastSeen::try_from(upd.last_seen) {
+            Ok(wire::LastSeen::Today) => Some(LastSeen::Today),
+            Ok(wire::LastSeen::ThisWeek) => Some(LastSeen::ThisWeek),
+            _ => None,
+        }
+    };
     PresenceView {
         overall,
         device,
         busy: upd.busy,
+        last_seen,
     }
 }
 
@@ -78,6 +89,19 @@ impl Tracker {
             .get(account)
             .map(|e| e.view.clone())
             .unwrap_or_default()
+    }
+
+    /// Withdraws recency while preserving live state and active-alert debounce.
+    pub fn clear_recency(&mut self) -> impl Iterator<Item = (Id, PresenceView)> + '_ {
+        self.accounts.iter_mut().filter_map(|(id, e)| {
+            e.view.last_seen.take()?;
+            Some((*id, e.view.clone()))
+        })
+    }
+
+    /// Forgets a former contact immediately; a re-acceptance starts fresh.
+    pub fn remove(&mut self, account: &Id) {
+        self.accounts.remove(account);
     }
 
     /// Our connection ended: everybody is unknown (shown offline) until the next
@@ -98,11 +122,20 @@ impl Tracker {
 
     /// Applies an update at time `now`. `alerts` says whether an active alert may
     /// fire for this account (contact accepted, toggle on, we're not busy).
-    pub fn apply(&mut self, upd: &wire::PresenceUpdate, now: i64, alerts: bool) -> Applied {
+    pub fn apply(
+        &mut self,
+        upd: &wire::PresenceUpdate,
+        now: i64,
+        alerts: bool,
+        show_recency: bool,
+    ) -> Applied {
         let Ok(account) = id_from(&upd.account_id, "presence account") else {
             return Applied::default();
         };
-        let view = view_of(upd);
+        let mut view = view_of(upd);
+        if !show_recency {
+            view.last_seen = None;
+        }
         let e = self.accounts.entry(account).or_default();
         let active = view.overall == PresenceState::Active;
         let mut out = Applied {
@@ -153,6 +186,7 @@ mod tests {
                 })
                 .collect(),
             busy,
+            ..Default::default()
         }
     }
     fn active_phone() -> wire::PresenceUpdate {
@@ -188,51 +222,88 @@ mod tests {
             PresenceView {
                 overall: PresenceState::Idle,
                 device: Some(DeviceKind::Phone),
-                busy: true
+                busy: true,
+                last_seen: None,
             }
         );
         assert_eq!(view_of(&offline()), PresenceView::default());
     }
 
     #[test]
+    fn recency_is_coarse_and_independent_of_live_presence() {
+        let mut tracker = Tracker::default();
+        let mut u = idle();
+        u.last_seen = wire::LastSeen::Today as i32;
+        assert_eq!(view_of(&u).last_seen, Some(LastSeen::Today));
+        tracker.apply(&u, 0, false, false);
+        assert_eq!(tracker.view(&A).last_seen, None);
+        tracker.apply(&u, 0, false, true);
+        assert_eq!(tracker.view(&A).last_seen, Some(LastSeen::Today));
+        assert_eq!(tracker.clear_recency().count(), 1);
+        assert_eq!(tracker.view(&A).overall, PresenceState::Idle);
+        assert_eq!(tracker.view(&A).last_seen, None);
+
+        let mut u = active_phone();
+        u.last_seen = wire::LastSeen::Today as i32;
+        assert_eq!(view_of(&u).last_seen, None);
+        let mut u = offline();
+        u.last_seen = 42;
+        assert_eq!(view_of(&u).last_seen, None);
+        u.last_seen = wire::LastSeen::ThisWeek as i32;
+        tracker.apply(&u, 0, false, true);
+        assert_eq!(tracker.view(&A).last_seen, Some(LastSeen::ThisWeek));
+        assert_eq!(tracker.reset(), vec![A]);
+        assert_eq!(tracker.view(&A), PresenceView::default());
+    }
+
+    #[test]
     fn active_alert_rules() {
         let mut t = Tracker::default();
         // First sight active: unknown history, no alert.
-        let r = t.apply(&active_phone(), 0, true);
+        let r = t.apply(&active_phone(), 0, true, false);
         assert!(r.changed.is_some() && r.alert.is_none());
         // Idle for 14 minutes then active: too short.
-        t.apply(&idle(), MIN, true);
-        assert_eq!(t.apply(&active_phone(), 15 * MIN - 1, true).alert, None);
+        t.apply(&idle(), MIN, true, false);
+        assert_eq!(
+            t.apply(&active_phone(), 15 * MIN - 1, true, false).alert,
+            None
+        );
         // Offline for 15 minutes then active: alert, naming the device.
-        t.apply(&offline(), 16 * MIN, true);
-        let r = t.apply(&active_phone(), 31 * MIN, true);
+        t.apply(&offline(), 16 * MIN, true, false);
+        let r = t.apply(&active_phone(), 31 * MIN, true, false);
         assert_eq!(r.alert, Some(DeviceKind::Phone));
         // Idle 32..47: 15 min quiet and 16 min since the last alert: alert again.
-        t.apply(&idle(), 32 * MIN, true);
+        t.apply(&idle(), 32 * MIN, true, false);
         assert_eq!(
-            t.apply(&active_phone(), 47 * MIN, true).alert,
+            t.apply(&active_phone(), 47 * MIN, true, false).alert,
             Some(DeviceKind::Phone)
         );
         // Debounce: quiet long enough but the previous alert is too recent.
-        t.apply(&idle(), 47 * MIN + 1, true);
+        t.apply(&idle(), 47 * MIN + 1, true, false);
         t.last_alert_override(A, 55 * MIN);
-        assert_eq!(t.apply(&active_phone(), 63 * MIN, true).alert, None);
+        assert_eq!(t.apply(&active_phone(), 63 * MIN, true, false).alert, None);
         // Toggle off: no alert.
-        t.apply(&idle(), 64 * MIN, true);
-        assert_eq!(t.apply(&active_phone(), 200 * MIN, false).alert, None);
+        t.apply(&idle(), 64 * MIN, true, false);
+        assert_eq!(
+            t.apply(&active_phone(), 200 * MIN, false, false).alert,
+            None
+        );
         // Unchanged update: no event.
-        assert_eq!(t.apply(&active_phone(), 201 * MIN, true).changed, None);
+        assert_eq!(
+            t.apply(&active_phone(), 201 * MIN, true, false).changed,
+            None
+        );
     }
 
     #[test]
     fn reset_forgets_quiet_period() {
         let mut t = Tracker::default();
-        t.apply(&idle(), 0, true);
+        t.apply(&idle(), 0, true, false);
         assert_eq!(t.reset(), vec![A]);
         assert_eq!(t.view(&A), PresenceView::default());
         // Reconnect snapshot an hour later says active: we don't know when they
         // became active, so no alert.
-        assert_eq!(t.apply(&active_phone(), 60 * MIN, true).alert, None);
+        assert_eq!(t.apply(&active_phone(), 60 * MIN, true, false).alert, None);
     }
 
     impl Tracker {

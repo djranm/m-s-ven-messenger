@@ -26,6 +26,7 @@ class AndroidBridge {
   static const _shareChannel = MethodChannel('org.msven.msv/share');
   static const _permChannel = MethodChannel('org.msven.msv/permissions');
   static const _pushChannel = MethodChannel('org.msven.msv/push');
+  static const _storageChannel = MethodChannel('org.msven.msv/storage');
 
   final _shares = StreamController<IncomingShare>.broadcast();
   final _upRegister = StreamController<(String appId, String token)>.broadcast();
@@ -88,6 +89,14 @@ class AndroidBridge {
     } on MissingPluginException {
       return true;
     }
+  }
+
+  Future<Directory> noBackupDirectory() async {
+    final path = await _storageChannel.invokeMethod<String>('noBackupDirectory');
+    if (path == null || path.isEmpty) {
+      throw StateError('Android no-backup storage is unavailable');
+    }
+    return Directory(path);
   }
 
   Future<void> startBuiltInPushService() async {

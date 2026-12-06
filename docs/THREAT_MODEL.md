@@ -33,6 +33,9 @@ protocol change.
 | A11 | Anyone holding the recovery key | Can decrypt backups and restore the account's identity onto a new device. Treated like the AIK itself. |
 | A12 | Bridge operator [M9] | Reads everything in bridged conversations. Bridged chats are marked as not E2EE beyond the bridge. |
 | A10 | Call peer | Learns your IP unless "Always relay calls" is on. |
+| A13 | GIPHY [M5] | Sees GIF search terms and the searching device's IP, and sees which media a device loads. Does not receive chat contents or conversation or account IDs from the app. Shared GIF references are E2EE; recipients choose whether to load external media. |
+| A14 | External media host [M10 watch-together] | Sees each device's media requests and IP. Playback position syncs within the E2EE conversation, not through the host. |
+| A15 | Guardian [M5] | Sees metadata needed to decide contact and group admission requests. Gets no MLS membership, chat content, or device key through supervision. |
 
 ## Explicit non-goals
 
@@ -60,6 +63,12 @@ protocol change.
 8. Push payloads are constant. They never contain IDs, senders or counts.
 9. Link mailboxes expire within 5 minutes and accept a single exchange.
 10. Removed devices get no further fan-out, and their queue is deleted immediately.
+11. GIPHY searches require opt-in. Receiving a GIPHY reference never triggers an
+    external request without a recipient action.
+12. View-once keys are not exported with backups or linked-device history.
+    The sender fails closed if a conversation still contains an incompatible
+    device. Opening consumes the key on the receiving device; it cannot prevent
+    copying by a recipient or opening on another eligible device.
 
 ## Review
 

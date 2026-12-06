@@ -1,4 +1,5 @@
 // One row in a chat: bubble, nudge, or system line.
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -13,7 +14,12 @@ import '../../app/format.dart';
 import '../../app/prefs.dart';
 import '../../app/theme.dart';
 import '../../core/core_api.dart';
+import '../webxdc/webxdc.dart';
 import 'emoji_picker.dart';
+import 'giphy_picker.dart';
+import 'location.dart';
+import 'shared_object_codec.dart';
+import 'shared_object_widgets.dart';
 import 'markdown.dart';
 import '../../l10n/l10n.dart';
 
@@ -31,10 +37,12 @@ class MessageTile extends StatelessWidget {
     required this.onQuoteTap,
     required this.onLink,
     this.highlighted = false,
+    this.canPinMessages = false,
   });
 
   final MessageView message;
   final bool isGroup;
+  final bool canPinMessages;
   final bool showSender;
   final bool highlighted;
   final MessageActionHandler onAction;
@@ -65,10 +73,11 @@ class MessageTile extends StatelessWidget {
           time: m.sentAt,
           bold: true,
         );
-      case TextBody() || AttachmentBody() || UnsupportedBody():
+      default:
         return _Bubble(
           message: m,
           isGroup: isGroup,
+          canPinMessages: canPinMessages,
           showSender: showSender,
           highlighted: highlighted,
           onAction: onAction,
@@ -107,6 +116,7 @@ class _Bubble extends StatelessWidget {
   const _Bubble({
     required this.message,
     required this.isGroup,
+    required this.canPinMessages,
     required this.showSender,
     required this.highlighted,
     required this.onAction,
@@ -116,6 +126,7 @@ class _Bubble extends StatelessWidget {
 
   final MessageView message;
   final bool isGroup;
+  final bool canPinMessages;
   final bool showSender;
   final bool highlighted;
   final MessageActionHandler onAction;
@@ -143,6 +154,20 @@ class _Bubble extends StatelessWidget {
     } else if (m.body is UnsupportedBody) {
       body = Text(context.l10n.messageUnsupported,
           style: TextStyle(color: fg.withValues(alpha: 0.7), fontStyle: FontStyle.italic));
+    } else if (m.body case GiphyGifBody(:final gifId)) {
+      body = GiphyGifMedia(key: ValueKey(m.id), gifId: gifId);
+    } else if (m.body is SharedObjectBody) {
+      body = _SharedObjectMessage(key: ValueKey(m.id), message: m);
+    } else if (m.body case final ViewOnceBody media) {
+      body = _ViewOncePhoto(message: m, media: media, mine: mine);
+    } else if (m.body case final LocationBody location) {
+      body = LocationMessage(body: location, color: fg, messageExpiry: m.expiresAt);
+    } else if (m.body case BatchAttachmentBody(:final files)) {
+      body = Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final file in files) _AttachmentView(key: ValueKey(file.index),
+            conv: m.conv, messageId: m.id, batchIndex: file.index, attachment: file.attachment, fg: fg),
+        ]);
     } else if (m.body is AttachmentBody) {
       final ab = m.body as AttachmentBody;
       body = _AttachmentView(
@@ -299,6 +324,14 @@ class _Bubble extends StatelessWidget {
         if (m.edited && isText)
           PopupMenuItem(value: 'history', child: Text(context.l10n.editHistory)),
         if (isText) PopupMenuItem(value: 'copy', child: Text(context.l10n.copyText)),
+        if (!m.deleted && (isText || m.body is AttachmentBody))
+          const PopupMenuItem(value: 'forward', child: Text('Forward')),
+        if (!m.deleted && mine && isGroup)
+          const PopupMenuItem(value: 'receipts', child: Text('Delivery and read details')),
+        if (!m.deleted && m.expiresAt == null && canPinMessages)
+          const PopupMenuItem(value: 'toggle_message_pin', child: Text('Pin or unpin message')),
+        if (!m.deleted)
+          const PopupMenuItem(value: 'personal_reminder', child: Text('Remind me…')),
         PopupMenuItem(value: 'link', child: Text(context.l10n.copyMessageLink)),
         if (mine && m.status == MessageStatus.failed)
           PopupMenuItem(value: 'retry', child: Text(context.l10n.retry)),
@@ -509,8 +542,168 @@ class _LinkPreviewCard extends StatelessWidget {
   }
 }
 
+class _SharedObjectMessage extends StatefulWidget {
+  const _SharedObjectMessage({super.key, required this.message});
+
+  final MessageView message;
+
+  @override
+  State<_SharedObjectMessage> createState() => _SharedObjectMessageState();
+}
+
+class _SharedObjectMessageState extends State<_SharedObjectMessage> {
+  String? _json;
+  SharedObjectView? _view;
+  Timer? _timer;
+  bool _reading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_read());
+    _timer = Timer.periodic(const Duration(seconds: 3), (_) => _read());
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _read() async {
+    if (_reading) return;
+    _reading = true;
+    final core = context.read<AppController>().core;
+    final message = widget.message;
+    try {
+      final json = await core.sharedObject(message.conv, message.id);
+      if (mounted && json != _json) {
+        final view = json == null ? null : decodeSharedObjectView(json);
+        setState(() { _json = json; _view = view; });
+      }
+    } on Exception {
+      if (mounted && _view != null) setState(() { _json = null; _view = null; });
+    } finally {
+      _reading = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final app = context.watch<AppController>();
+    final view = _view;
+    final message = widget.message;
+    if (view == null) return const Text('Shared object unavailable');
+    return SharedObjectCard(view: view, viewerId: app.me?.toString(),
+      canClosePoll: message.sender == app.me,
+      members: [for (final c in app.contacts) SharedObjectMember(id: c.accountId.toString(), displayName: c.displayName)],
+      onEdit: (edit) async {
+        await app.core.editSharedObject(message.conv, message.id, encodeSharedObjectEdit(edit));
+        if (mounted) await _read();
+      });
+  }
+}
+
+class _ViewOncePhoto extends StatefulWidget {
+  const _ViewOncePhoto({required this.message, required this.media, required this.mine});
+
+  final MessageView message;
+  final ViewOnceBody media;
+  final bool mine;
+
+  @override
+  State<_ViewOncePhoto> createState() => _ViewOncePhotoState();
+}
+
+class _ViewOncePhotoState extends State<_ViewOncePhoto> {
+  bool _opening = false;
+
+  Future<void> _open() async {
+    setState(() => _opening = true);
+    final m = widget.message;
+    final core = context.read<AppController>().core;
+    try {
+      await showDialog<void>(context: context, barrierDismissible: false,
+          builder: (_) => _ViewOncePhotoDialog(open: () => core.openViewOnce(m.conv, m.id)));
+    } finally {
+      if (mounted) setState(() => _opening = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final media = widget.media;
+    if (widget.mine) return const Text('View-once media sent');
+    if (!media.available) return const Text('View-once media opened or unavailable');
+    if (media.kind != AttachmentKind.image) return const Text('View-once video cannot be opened on this client');
+    return TextButton.icon(onPressed: _opening ? null : _open,
+        icon: const Icon(Icons.visibility_outlined), label: const Text('Open photo once'));
+  }
+}
+
+class _ViewOncePhotoDialog extends StatefulWidget {
+  const _ViewOncePhotoDialog({required this.open});
+
+  final Future<OpenedViewOnce> Function() open;
+
+  @override
+  State<_ViewOncePhotoDialog> createState() => _ViewOncePhotoDialogState();
+}
+
+class _ViewOncePhotoDialogState extends State<_ViewOncePhotoDialog> {
+  bool _loading = true;
+  MemoryImage? _image;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_open());
+  }
+
+  Future<void> _open() async {
+    try {
+      final photo = await widget.open();
+      if (!mounted || photo.kind != AttachmentKind.image) {
+        photo.data.fillRange(0, photo.data.length, 0);
+        if (mounted) _error = 'This media is not a supported photo.';
+        return;
+      }
+      _image = MemoryImage(photo.data);
+    } on CoreError catch (e) {
+      _error = e.message;
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    if (_image case final image?) {
+      unawaited(image.evict());
+      image.bytes.fillRange(0, image.bytes.length, 0);
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(canPop: !_loading, child: Dialog(
+      child: Padding(padding: const EdgeInsets.all(12), child: Column(mainAxisSize: MainAxisSize.min,
+          children: [
+            if (_loading) const CircularProgressIndicator(),
+            if (_image case final image?) Flexible(child: Image(image: image, fit: BoxFit.contain)),
+            if (_error case final error?) Text(error),
+            if (!_loading) TextButton(onPressed: () => Navigator.pop(context), child: Text(context.l10n.ok)),
+          ])),
+    ));
+  }
+}
+
 class _AttachmentView extends StatefulWidget {
   const _AttachmentView({
+    super.key,
+    this.batchIndex,
     required this.conv,
     required this.messageId,
     required this.attachment,
@@ -518,6 +711,7 @@ class _AttachmentView extends StatefulWidget {
   });
   final ConversationId conv;
   final MessageId messageId;
+  final int? batchIndex;
   final AttachmentView attachment;
   final Color fg;
 
@@ -530,7 +724,6 @@ class _AttachmentViewState extends State<_AttachmentView> {
   Uint8List? _imageBytes;
   AudioPlayer? _player;
   bool _playing = false;
-
   @override
   void dispose() {
     _player?.dispose();
@@ -540,7 +733,11 @@ class _AttachmentViewState extends State<_AttachmentView> {
   Future<Uint8List?> _download() async {
     setState(() => _loading = true);
     try {
-      return await context.read<AppController>().core.downloadAttachment(widget.conv, widget.messageId);
+      final core = context.read<AppController>().core;
+      final index = widget.batchIndex;
+      return index == null
+          ? await core.downloadAttachment(widget.conv, widget.messageId)
+          : await core.downloadBatchAttachment(widget.conv, widget.messageId, index);
     } on CoreError catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
@@ -548,6 +745,24 @@ class _AttachmentViewState extends State<_AttachmentView> {
       return null;
     } finally {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _openWebxdc() async {
+    final conv = widget.conv;
+    final id = widget.messageId;
+    final bytes = await _download();
+    if (bytes == null || !mounted || widget.conv != conv || widget.messageId != id) return;
+    final core = context.read<AppController>().core;
+    try {
+      await showWebxdc(context, bytes: bytes, read: () => core.webxdcUpdates(conv, id),
+          append: (payload) => core.appendWebxdcUpdate(conv, id, payload));
+    } on Exception {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not open the webxdc package.')),
+        );
+      }
     }
   }
 
@@ -612,7 +827,8 @@ class _AttachmentViewState extends State<_AttachmentView> {
             ? '${(att.size / 1024).toStringAsFixed(1)} KB'
             : '${(att.size / (1024 * 1024)).toStringAsFixed(1)} MB';
 
-    if (att.kind == AttachmentKind.image) {
+    final webxdc = isWebxdcAttachment(att.fileName, att.mimeType);
+    if (!webxdc && att.kind == AttachmentKind.image) {
       final preview = _imageBytes ?? att.thumbnail;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -651,7 +867,7 @@ class _AttachmentViewState extends State<_AttachmentView> {
       );
     }
 
-    if (att.kind == AttachmentKind.voiceNote) {
+    if (!webxdc && att.kind == AttachmentKind.voiceNote) {
       final secs = (att.durationMs / 1000).round();
       return Row(
         mainAxisSize: MainAxisSize.min,
@@ -711,6 +927,13 @@ class _AttachmentViewState extends State<_AttachmentView> {
             ),
           ],
         ),
+        if (webxdc && widget.batchIndex == null && att.kind == AttachmentKind.file &&
+            att.size >= 22 && att.size <= maxWebxdcPackageBytes)
+          TextButton.icon(
+            icon: const Icon(Icons.draw_outlined),
+            label: const Text('Open webxdc'),
+            onPressed: _loading ? null : _openWebxdc,
+          ),
         if (att.dangerous)
           Text(
             'Warning: executable file — verify sender before saving.',

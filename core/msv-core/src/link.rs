@@ -444,8 +444,8 @@ async fn existing_as_b(sh: &Arc<Shared>, q: LinkQr) -> Result<()> {
     existing_done(sh, done).await
 }
 
-/// F167: builds and uploads a history archive (reusing the BackupArchive format)
-/// encrypted under a fresh random key, returning a `LinkHistory` payload for the HPKE channel.
+/// F167: takes the same account-private snapshot as backup (without the AIK),
+/// then uploads it under a fresh random key delivered through the HPKE channel.
 async fn upload_history_payload(sh: &Arc<Shared>) -> Option<LinkPayload> {
     let conn = sh.connection().ok()?;
     let (url, ct, key, sum) = {
@@ -453,8 +453,8 @@ async fn upload_history_payload(sh: &Arc<Shared>) -> Option<LinkPayload> {
         let c = db.store.conn();
         let ident = db.ident().ok()?;
         let pin = storage::load_server_pin(c).ok()??;
-        let arch = crate::backup::export_archive(c, ident, &pin, false, sh.now()).ok()?;
-        let raw = arch.encode_to_vec();
+        let snapshot = crate::backup::Snapshot::export(c, ident, &pin, false, sh.now()).ok()?;
+        let raw = snapshot.encode();
         let (ct, key, sum) = crate::blobs::encrypt_blob(&raw).ok()?;
         (pin.url, ct, key, sum)
     };
@@ -498,14 +498,18 @@ async fn apply_link_history(
     let Ok(plain) = crate::blobs::decrypt_blob(&ct, &key, &h.sha256) else {
         return;
     };
-    let Ok(arch) = content::BackupArchive::decode(plain.as_slice()) else {
+    let Ok(snapshot) = crate::backup::Snapshot::decode(&plain) else {
         return;
     };
     if let Ok(db) = sh.db()
         && let Ok(ident) = db.ident()
     {
         let me = ident.account_id;
-        let _ = crate::backup::import_archive(db.store.conn(), &me, &arch, sh.now());
+        // Import enforces the same account and backup exclusions. This is not
+        // MLS conversation catch-up and never queues document updates for send.
+        if db.store.tx(|c| snapshot.import(c, &me, sh.now())).is_err() {
+            return;
+        }
     }
     sh.emit(Event::ContactsChanged);
     sh.emit(Event::ConversationsChanged);

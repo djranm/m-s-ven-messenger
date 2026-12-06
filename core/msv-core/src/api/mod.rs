@@ -29,7 +29,12 @@
 //! - Later milestones: nothing in this API is a stub any more; attachments, backups,
 //!   calls and bots (M4+) add new calls.
 
+pub mod batch_attachments;
+pub mod guardians;
+pub(crate) mod rich_content;
+pub mod shared_objects;
 pub mod types;
+mod webxdc;
 
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -42,6 +47,9 @@ use prost::Message as _;
 use tokio::sync::{Notify, mpsc, watch};
 use tokio::task::JoinHandle;
 
+pub use guardians::{
+    GuardianApprovalKind, GuardianApprovalState, GuardianApprovalView, GuardianApprovalsPage,
+};
 pub use types::*;
 
 use crate::error::{CoreError, Result};
@@ -168,6 +176,7 @@ impl Core {
             .map_err(|e| CoreError::storage(format!("data dir: {e}")))?;
         let key = keystore.database_key(&data_dir)?;
         let store = Store::open(&data_dir.join(DB_FILE), &key)?;
+        store.tx(rich_content::discard_legacy_live_locations)?;
         let identity = storage::load_identity(store.conn())?;
         let my_aik = identity
             .as_ref()
@@ -478,7 +487,14 @@ impl Core {
     /// Applies a relationship change locally right away (the server's ContactUpdate
     /// confirms it).
     fn set_local_state(&self, account: &Id, state: wire::ContactState) -> Result<()> {
-        let changed = contacts::set_state(self.sh.db()?.store.conn(), account, state)?;
+        let changed = {
+            let mut db = self.sh.db()?;
+            let changed = contacts::set_state(db.store.conn(), account, state)?;
+            if state != wire::ContactState::Accepted {
+                db.live.presence.remove(account);
+            }
+            changed
+        };
         if changed {
             self.sh.emit(Event::ContactsChanged);
         }
@@ -665,6 +681,7 @@ impl Core {
                 .request_ok(Body::SetPresence(wire::SetPresence {
                     state: s as i32,
                     busy: None,
+                    last_seen_sharing: None,
                 }))
                 .await;
         }
@@ -683,6 +700,7 @@ impl Core {
                 .request_ok(Body::SetPresence(wire::SetPresence {
                     state: wire::PresenceState::Unspecified as i32,
                     busy: Some(busy),
+                    last_seen_sharing: None,
                 }))
                 .await
                 .is_ok()
@@ -710,6 +728,34 @@ impl Core {
     /// v1.1: whether our account is Busy.
     pub async fn busy(&self) -> Result<bool> {
         Ok(self.sh.db()?.live.busy)
+    }
+
+    /// Enables or disables reciprocal coarse last seen for the whole account.
+    /// Requires a live connection. Turning it off withdraws contact recency.
+    pub async fn set_last_seen_sharing(&self, enabled: bool) -> Result<()> {
+        let conn = self.sh.connection()?;
+        conn.request_ok(Body::SetPresence(wire::SetPresence {
+            last_seen_sharing: Some(enabled),
+            ..Default::default()
+        }))
+        .await?;
+        let Body::AccountInfo(info) = conn.request(Body::GetAccount(wire::GetAccount {})).await?
+        else {
+            return Err(CoreError::network("expected account_info"));
+        };
+        let Some(sharing) = info.last_seen_sharing else {
+            return Err(CoreError::from_wire(&wire::Error {
+                code: wire::ErrorCode::Unsupported as i32,
+                message: "this server does not support last-seen sharing".into(),
+                ..Default::default()
+            }));
+        };
+        self.sh.apply_last_seen_sharing(sharing)
+    }
+
+    /// The last confirmed account-wide preference (false until first synced).
+    pub async fn last_seen_sharing(&self) -> Result<bool> {
+        Ok(self.sh.db()?.live.last_seen_sharing)
     }
 
     pub async fn settings(&self) -> Result<Settings> {
@@ -865,6 +911,64 @@ impl Core {
         self.queue_displayed(conv, mid, content, true).await
     }
 
+    /// Sends a fresh copy of a message to `destination` (F046). No source author,
+    /// IDs, quote, mentions, notification flags, or link preview are carried over.
+    /// Attachments require access to the original bytes and a connection to upload
+    /// freshly encrypted ciphertext. The destination's disappearing timer applies.
+    pub async fn forward_message(
+        &self,
+        source: ConversationId,
+        message_id: MessageId,
+        destination: ConversationId,
+    ) -> Result<MessageId> {
+        let body = {
+            let db = self.sh.db()?;
+            let c = db.store.conn();
+            if messages::conversation_state(c, &destination)? != Some(messages::STATE_ACTIVE) {
+                return Err(CoreError::not_found("no such destination conversation"));
+            }
+            messages::forward_body(c, &source, &message_id)?
+        };
+        match body {
+            MessageBody::Text { body, markdown, .. } => {
+                self.send_text(
+                    destination,
+                    SendText {
+                        body,
+                        markdown,
+                        ..Default::default()
+                    },
+                )
+                .await
+            }
+            MessageBody::Attachment(att) => {
+                let data = self.download_attachment(source, message_id).await?;
+                self.send_attachment(
+                    destination,
+                    SendAttachment {
+                        kind: att.kind,
+                        file_name: att.file_name,
+                        mime_type: att.mime_type,
+                        data,
+                        thumbnail: att.thumbnail,
+                        width: att.width,
+                        height: att.height,
+                        duration_ms: att.duration_ms,
+                        waveform: att.waveform,
+                        caption: att.caption,
+                        reply_to: None,
+                        urgent: false,
+                        silent: false,
+                    },
+                )
+                .await
+            }
+            _ => Err(CoreError::invalid(
+                "only text and single attachments can be forwarded",
+            )),
+        }
+    }
+
     /// Sends a nudge (F027). Receivers ignore nudges more often than every 10 s.
     pub async fn nudge(&self, conv: ConversationId) -> Result<()> {
         let mid = new_uuid_v7();
@@ -889,6 +993,9 @@ impl Core {
         mut content: content::Content,
         note: bool,
     ) -> Result<MessageId> {
+        if rich_content::is_live_location(&content) {
+            return Err(CoreError::invalid("live locations cannot be queued"));
+        }
         let ev = {
             let mut db = self.sh.db()?;
             db.live.typing_out.remove(&conv);
@@ -900,8 +1007,21 @@ impl Core {
                 return Err(CoreError::not_found("no such conversation"));
             }
             content.disappear_after_s = messages::disappear_after(c, &conv)?;
-            let content = content.encode_to_vec();
-            let padded = messages::pad(&content)?;
+            let (stored, padded, intent) =
+                if let Some(placeholder) = crate::view_once::placeholder(&content) {
+                    crate::view_once::check_conversation(&db, &conv)?;
+                    (
+                        placeholder.encode_to_vec(),
+                        zeroize::Zeroizing::new(messages::pad(&zeroize::Zeroizing::new(
+                            content.encode_to_vec(),
+                        ))?),
+                        crate::view_once::OUTBOX_INTENT,
+                    )
+                } else {
+                    let raw = content.encode_to_vec();
+                    let padded = zeroize::Zeroizing::new(messages::pad(&raw)?);
+                    (raw, padded, "message")
+                };
             db.store.tx(|c| {
                 messages::insert_message(
                     c,
@@ -912,7 +1032,7 @@ impl Core {
                         sender_device: &id.device_id,
                         outgoing: true,
                         sent_at: now_ms(),
-                        content: &content,
+                        content: &stored,
                         status: MessageStatus::Queued,
                         group_seq: None,
                         unread: false,
@@ -923,7 +1043,7 @@ impl Core {
                     &new_uuid_v7(),
                     &conv,
                     wire::MessageKind::Application as i32,
-                    "message",
+                    intent,
                     &padded,
                     Some(&mid),
                 )?;
@@ -943,6 +1063,17 @@ impl Core {
             let db = self.sh.db()?;
             db.store.tx(|c| {
                 let content = messages::requeue_failed(c, &conv, &message_id)?;
+                if shared_objects::body_tag(&content)?.is_some() {
+                    return Err(CoreError::invalid("create a new shared object instead of retrying this card"));
+                }
+                if crate::view_once::has_view_once_tag(&content)? {
+                    return Err(CoreError::invalid(
+                        "send view-once media again from its source",
+                    ));
+                }
+                if rich_content::is_live_location(&content::Content::decode(content.as_slice())?) {
+                    return Err(CoreError::invalid("live locations cannot be retried"));
+                }
                 sync::outbox_insert(
                     c,
                     &new_uuid_v7(),
@@ -1195,17 +1326,36 @@ impl Core {
                 let seq = messages::mark_read(c, &conv, &up_to)?
                     .ok_or_else(|| CoreError::not_found("no such message"))?;
                 let kind = messages::conversation_kind(c, &conv)?;
-                if selfsync::content_settings(c)?.read_receipts
-                    && kind != Some(messages::CONV_SELF)
-                    && let Some((target, tseq)) = messages::receipt_target(c, &conv, seq)?
-                {
-                    let receipt =
-                        messages::new_content(content::content::Body::Receipt(content::Receipt {
-                            r#type: content::receipt::Type::Read as i32,
-                            up_to_id: target.to_vec(),
-                        }));
-                    sync::queue_content(c, &conv, &receipt, "receipt")?;
-                    messages::set_receipt_seq(c, &conv, tseq)?;
+                if selfsync::content_settings(c)?.read_receipts {
+                    let queue_receipt = |target: &Id, read_message_ids| {
+                        let receipt = messages::new_content(content::content::Body::Receipt(
+                            content::Receipt {
+                                r#type: content::receipt::Type::Read as i32,
+                                up_to_id: target.to_vec(),
+                                read_message_ids,
+                                ..Default::default()
+                            },
+                        ));
+                        sync::queue_content(c, &conv, &receipt, "receipt")
+                    };
+                    if kind == Some(messages::CONV_GROUP) {
+                        loop {
+                            let targets = messages::group_receipt_targets(c, &conv, seq)?;
+                            let Some((target, tseq)) = targets.last() else {
+                                break;
+                            };
+                            queue_receipt(
+                                target,
+                                targets.iter().map(|(id, _)| id.to_vec()).collect(),
+                            )?;
+                            messages::set_receipt_seq(c, &conv, *tseq)?;
+                        }
+                    } else if kind == Some(messages::CONV_DM)
+                        && let Some((target, tseq)) = messages::receipt_target(c, &conv, seq)?
+                    {
+                        queue_receipt(&target, vec![])?;
+                        messages::set_receipt_seq(c, &conv, tseq)?;
+                    }
                 }
                 let p = MlsProvider::new(&db.crypto, c);
                 selfsync::send(
@@ -1224,6 +1374,29 @@ impl Core {
         Ok(())
     }
 
+    /// Observed per-account receipts for an outgoing group message (F055). An
+    /// absent member has no observed receipt. Legacy delivery notices are live;
+    /// eligible group deliveries can also arrive as durable MLS receipts.
+    /// Read details are hidden while our own read receipts are disabled (F070).
+    pub async fn message_receipts(
+        &self,
+        conv: ConversationId,
+        message_id: MessageId,
+    ) -> Result<Vec<MessageReceipt>> {
+        let db = self.sh.db()?;
+        let c = db.store.conn();
+        if messages::conversation_kind(c, &conv)? != Some(messages::CONV_GROUP) {
+            return Err(CoreError::invalid("per-account receipts are for groups"));
+        }
+        let mut receipts = messages::message_receipts(c, &conv, &message_id)?;
+        if !selfsync::content_settings(c)?.read_receipts {
+            for receipt in &mut receipts {
+                receipt.status = ReceiptStatus::Delivered;
+            }
+        }
+        Ok(receipts)
+    }
+
     /// Archive, pin, mark unread, mute (F031/F131); synced to our devices.
     pub async fn set_chat_state(&self, conv: ConversationId, state: ChatState) -> Result<()> {
         let changed = {
@@ -1239,6 +1412,43 @@ impl Core {
                     selfsync::send(&p, c, &me, selfsync::chat_state_item(&conv, &state))?;
                 }
                 Ok(changed)
+            })?
+        };
+        if changed {
+            self.sh.emit(Event::ConversationsChanged);
+            self.sh.wake.notify_one();
+        }
+        Ok(())
+    }
+
+    /// Loads the unsent text composition for a conversation (F052).
+    pub async fn draft(&self, conv: ConversationId) -> Result<Option<Draft>> {
+        let db = self.sh.db()?;
+        let c = db.store.conn();
+        if messages::conversation_state(c, &conv)?.is_none() {
+            return Err(CoreError::not_found("no such conversation"));
+        }
+        selfsync::draft(c, &conv)
+    }
+
+    /// Saves a draft, or clears it with `None` (F052). It is stored locally and
+    /// synced through the encrypted self group. Callers clear after sending if
+    /// appropriate; sending other messages does not overwrite composition.
+    pub async fn set_draft(&self, conv: ConversationId, draft: Option<Draft>) -> Result<()> {
+        let changed = {
+            let db = self.sh.db()?;
+            let id = db.ident()?;
+            db.store.tx(|c| {
+                if messages::conversation_state(c, &conv)? != Some(messages::STATE_ACTIVE) {
+                    return Err(CoreError::not_found("no such active conversation"));
+                }
+                let Some(state) = selfsync::set_draft(c, &conv, &id.device_id, draft.as_ref())?
+                else {
+                    return Ok(false);
+                };
+                let p = MlsProvider::new(&db.crypto, c);
+                selfsync::send(&p, c, &id.account_id, self_sync::Item::DraftState(state))?;
+                Ok(true)
             })?
         };
         if changed {
@@ -1407,9 +1617,28 @@ impl Core {
             )));
         }
         self.check_contacts(&members)?;
+        let pending = || CoreError::invalid("a group add is already waiting for guardian approval");
+        if guardians::admission_is_pending(self.sh.db()?.store.conn(), &conv)? {
+            return Err(pending());
+        }
         let conn = self.sh.connection()?;
         let kps = self.claim_accounts(&conn, &members, true).await?;
-        self.queue_op(&conv, &groups::Op::Add { key_packages: kps })
+        let updated = self.sh.db()?.store.tx(|c| {
+            if messages::conversation_state(c, &conv)? != Some(messages::STATE_ACTIVE) {
+                return Err(CoreError::invalid("the group is not active"));
+            }
+            if guardians::admission_is_pending(c, &conv)? {
+                return Err(pending());
+            }
+            let updated = guardians::admission_clear_finished(c, &conv)?;
+            group_ops::queue_op(c, &conv, &groups::Op::Add { key_packages: kps })?;
+            Ok::<_, CoreError>(updated)
+        })?;
+        if updated {
+            self.sh.emit(Event::ConversationsChanged);
+        }
+        self.sh.wake.notify_one();
+        Ok(())
     }
 
     /// Removes an account (all its devices) from a group; admins only (F187).
@@ -1442,6 +1671,11 @@ impl Core {
         {
             let db = self.sh.db()?;
             db.store.tx(|c| {
+                if group_ops::has_add(c, &conv)? {
+                    return Err(CoreError::invalid(
+                        "finish the pending group add before leaving",
+                    ));
+                }
                 messages::set_conversation_state(c, &conv, messages::STATE_LEAVING)?;
                 group_ops::queue_op(c, &conv, &groups::Op::Leave)
             })?;
@@ -1456,6 +1690,49 @@ impl Core {
         let name = group_name(&name)?;
         self.group(&conv)?.require_admin()?;
         self.queue_op(&conv, &groups::Op::Rename { name })
+    }
+
+    /// Adds or removes a group message pin via an authenticated settings commit
+    /// (F090, admins only). Newly pinned messages must be non-disappearing and sent.
+    pub async fn set_message_pinned(
+        &self,
+        conv: ConversationId,
+        message_id: MessageId,
+        pinned: bool,
+    ) -> Result<()> {
+        let g = self.group(&conv)?;
+        g.require_admin()?;
+        if pinned {
+            let db = self.sh.db()?;
+            if !messages::can_pin(db.store.conn(), &conv, &message_id)? {
+                return Err(CoreError::invalid(
+                    "only sent messages without disappearing or view-once media can be pinned",
+                ));
+            }
+            if g.meta.base.pinned_message_ids.len() >= groups::MAX_PINNED_MESSAGES
+                && !g
+                    .meta
+                    .base
+                    .pinned_message_ids
+                    .iter()
+                    .any(|id| id.as_slice() == message_id)
+            {
+                return Err(CoreError::invalid("group pin limit reached"));
+            }
+        }
+        self.queue_op(&conv, &groups::Op::PinMessage { message_id, pinned })
+    }
+
+    /// Returns committed group pin IDs. A reference may be unavailable on this
+    /// device (e.g. it was deleted or predates this device joining the group).
+    pub async fn pinned_messages(&self, conv: ConversationId) -> Result<Vec<MessageId>> {
+        self.group(&conv)?
+            .meta
+            .base
+            .pinned_message_ids
+            .iter()
+            .map(|id| crate::keys::id_from(id, "pinned message"))
+            .collect()
     }
 
     /// Sets (or, with an empty image, removes) the group picture; admins only. The
@@ -2025,6 +2302,18 @@ impl Core {
         if att.data.is_empty() {
             return Err(CoreError::invalid("attachment is empty"));
         }
+        let file_name = crate::blobs::sanitize_filename(&att.file_name);
+        let webxdc = crate::webxdc::is_package_attachment(&file_name, &att.mime_type)
+            || crate::webxdc::is_package_attachment(&att.file_name, &att.mime_type);
+        if webxdc {
+            if att.kind != AttachmentKind::File {
+                return Err(CoreError::invalid(
+                    "webxdc packages must be file attachments",
+                ));
+            }
+            crate::webxdc::validate(&att.data)?;
+            att.thumbnail = None;
+        }
         if let Some(ref thumb) = att.thumbnail {
             if thumb.len() > crate::blobs::MAX_THUMBNAIL_BYTES {
                 return Err(CoreError::invalid("thumbnail exceeds 16 KiB limit"));
@@ -2032,15 +2321,19 @@ impl Core {
             att.thumbnail = Some(crate::blobs::strip_image_metadata(thumb));
         }
 
-        let payload = if att.kind == AttachmentKind::Image
-            || att.mime_type.to_ascii_lowercase().starts_with("image/")
+        let payload = if !webxdc
+            && (att.kind == AttachmentKind::Image
+                || att.mime_type.to_ascii_lowercase().starts_with("image/"))
         {
             crate::blobs::strip_image_metadata(&att.data)
         } else {
-            att.data.clone()
+            std::mem::take(&mut att.data)
         };
-        let mime = crate::blobs::sniff_mime(&payload, &att.mime_type);
-        let file_name = crate::blobs::sanitize_filename(&att.file_name);
+        let mime = if webxdc {
+            crate::webxdc::MIME_TYPE.to_owned()
+        } else {
+            crate::blobs::sniff_mime(&payload, &att.mime_type)
+        };
         let plain_size = payload.len() as u64;
 
         let conn = self.sh.connection()?;
@@ -2074,6 +2367,112 @@ impl Core {
         self.queue_displayed(conv, mid, content, true).await
     }
 
+    /// Sends up to 20 MiB of image or video bytes as view-once media (F057).
+    /// Every MLS leaf must advertise support; there is no ordinary attachment fallback.
+    pub async fn send_view_once(
+        &self,
+        conv: ConversationId,
+        media: SendViewOnce,
+    ) -> Result<MessageId> {
+        use crate::view_once;
+        if media.urgent && media.silent {
+            return Err(CoreError::invalid(
+                "a message can't be both urgent and silent",
+            ));
+        }
+        let (url, max_blob) = {
+            let db = self.sh.db()?;
+            view_once::check_conversation(&db, &conv)?;
+            let pin = storage::load_server_pin(db.store.conn())?
+                .ok_or_else(|| CoreError::invalid("no server pinned"))?;
+            (pin.url, db.live.limits.max_blob_bytes)
+        };
+        let conn = self.sh.connection()?;
+        let (ct, key, sha, size, mime_type, kind) = {
+            let (data, mime, kind) = view_once::prepare(media.data)?;
+            let data = zeroize::Zeroizing::new(data);
+            let ciphertext_size = view_once::ciphertext_size(data.len())
+                .ok_or_else(|| CoreError::invalid("invalid view-once media size"))?;
+            if max_blob > 0 && ciphertext_size as u64 > max_blob {
+                return Err(CoreError::invalid("view-once media exceeds server limit"));
+            }
+            let (ct, key, sha) = crate::blobs::encrypt_blob(&data)?;
+            (
+                ct,
+                zeroize::Zeroizing::new(key),
+                sha,
+                data.len() as u64,
+                mime,
+                kind,
+            )
+        };
+        let blob_id = crate::blobs::upload_blob(
+            &conn,
+            &self.sh.tls,
+            &url,
+            wire::BlobKind::Attachment,
+            &ct,
+            &sha,
+            None,
+        )
+        .await?;
+        let mut content =
+            messages::new_content(content::content::Body::ViewOnce(content::ViewOnce {
+                kind: kind as i32,
+                blob_id: blob_id.to_vec(),
+                key: key.to_vec(),
+                sha256: sha.to_vec(),
+                mime_type,
+                size,
+            }));
+        content.urgent = media.urgent;
+        content.silent = media.silent;
+        let mid = crate::keys::id_from(&content.id, "message id")?;
+        self.queue_displayed(conv, mid, content, false).await
+    }
+
+    /// Opens received view-once media at most once on this device. Nothing is
+    /// cached; a download/decryption failure does not consume the message.
+    pub async fn open_view_once(
+        &self,
+        conv: ConversationId,
+        message_id: MessageId,
+    ) -> Result<OpenedViewOnce> {
+        use crate::view_once::PendingOpen;
+        let (pending, url) = {
+            let db = self.sh.db()?;
+            let c = db.store.conn();
+            let pending = PendingOpen::load(c, &conv, &message_id, self.sh.now())?;
+            let pin = storage::load_server_pin(c)?
+                .ok_or_else(|| CoreError::invalid("no server pinned"))?;
+            (pending, pin.url)
+        };
+        let conn = self.sh.connection()?;
+        let ct = crate::blobs::download_blob_bounded(
+            &conn,
+            &self.sh.tls,
+            &url,
+            &pending.blob_id,
+            &pending.sha256,
+            Some(pending.ciphertext_size),
+        )
+        .await?;
+        let plain = pending.decrypt(&ct)?;
+        let (media, view) = {
+            let db = self.sh.db()?;
+            let c = db.store.conn();
+            let media = pending.finish(c, &conv, &message_id, self.sh.now(), plain)?;
+            (
+                media,
+                messages::get_message(c, &conv, &message_id).ok().flatten(),
+            )
+        };
+        if let Some(message) = view {
+            self.sh.emit(Event::MessageUpdated { conv, message });
+        }
+        Ok(media)
+    }
+
     /// Downloads, verifies SHA-256 and decrypts an attachment's bytes (F100, F102, F158).
     pub async fn download_attachment(
         &self,
@@ -2088,6 +2487,17 @@ impl Core {
             let url = storage::load_server_pin(c)?.map(|p| p.url);
             (att, url)
         };
+        let webxdc = crate::webxdc::is_package_attachment(&att.file_name, &att.mime_type);
+        let expected_size = if webxdc {
+            if att.kind != msv_proto::content::attachment::Kind::File as i32
+                || !(22..=crate::webxdc::MAX_PACKAGE_BYTES as u64).contains(&att.size)
+            {
+                return Err(CoreError::invalid("invalid webxdc attachment type or size"));
+            }
+            Some(crate::blobs::ciphertext_size(att.size as usize))
+        } else {
+            None
+        };
         let blob_id = crate::keys::id_from(&att.blob_id, "blob id")?;
         if att.key.len() != 32 || att.sha256.len() != 32 {
             return Err(CoreError::crypto("malformed attachment key or hash"));
@@ -2095,18 +2505,34 @@ impl Core {
         let mut key = [0u8; 32];
         key.copy_from_slice(&att.key);
 
-        let ct = if let Some(cached) = crate::blobs::read_cache(&self.data_dir, &blob_id)? {
+        let cached = crate::blobs::read_cache_bounded(&self.data_dir, &blob_id, expected_size)?;
+        let was_cached = cached.is_some();
+        let ct = if let Some(cached) = cached {
             cached
         } else {
             let conn = self.sh.connection()?;
             let url = server_url.ok_or_else(|| CoreError::invalid("no server pinned"))?;
-            let downloaded =
-                crate::blobs::download_blob(&conn, &self.sh.tls, &url, &blob_id, &att.sha256)
-                    .await?;
-            let _ = crate::blobs::write_cache(&self.data_dir, &blob_id, &downloaded);
-            downloaded
+            crate::blobs::download_blob_bounded(
+                &conn,
+                &self.sh.tls,
+                &url,
+                &blob_id,
+                &att.sha256,
+                expected_size,
+            )
+            .await?
         };
-        crate::blobs::decrypt_blob(&ct, &key, &att.sha256)
+        let data = crate::blobs::decrypt_blob(&ct, &key, &att.sha256)?;
+        if webxdc {
+            if data.len() as u64 != att.size {
+                return Err(CoreError::invalid("webxdc plaintext size mismatch"));
+            }
+            crate::webxdc::validate(&data)?;
+        }
+        if !was_cached {
+            let _ = crate::blobs::write_cache(&self.data_dir, &blob_id, &ct);
+        }
+        Ok(data)
     }
 
     /// F127: per-conversation media and files gallery from local storage.
@@ -2152,8 +2578,8 @@ impl Core {
             let pin = storage::load_server_pin(c)?
                 .ok_or_else(|| CoreError::invalid("no server pinned"))?;
             let rk = crate::backup::get_or_create_recovery_key(c)?;
-            let arch = crate::backup::export_archive(c, ident, &pin, true, now)?;
-            let sealed = crate::backup::seal_archive(&arch, &rk)?;
+            let snapshot = crate::backup::Snapshot::export(c, ident, &pin, true, now)?;
+            let sealed = snapshot.seal(&rk)?;
             let sum: [u8; 32] = Sha256::digest(&sealed).into();
             (pin.url, sealed, sum)
         };
@@ -2189,8 +2615,8 @@ impl Core {
             let pin = storage::load_server_pin(c)?
                 .ok_or_else(|| CoreError::invalid("no server pinned"))?;
             let rk = crate::backup::get_or_create_recovery_key(c)?;
-            let arch = crate::backup::export_archive(c, ident, &pin, true, now)?;
-            crate::backup::seal_archive(&arch, &rk)?
+            let snapshot = crate::backup::Snapshot::export(c, ident, &pin, true, now)?;
+            snapshot.seal(&rk)?
         };
         std::fs::write(path, &sealed)?;
         Ok(BackupInfo {
@@ -2233,8 +2659,8 @@ impl Core {
             &info.sha256,
         )
         .await?;
-        let arch = crate::backup::open_archive(&sealed, &rk)?;
-        self.finish_restore(&conn, server_url, arch, &rk, device_kind, device_name)
+        let snapshot = crate::backup::Snapshot::open(&sealed, &rk)?;
+        self.finish_restore(&conn, server_url, snapshot, &rk, device_kind, device_name)
             .await
     }
 
@@ -2251,11 +2677,12 @@ impl Core {
         }
         let rk = crate::backup::decode_recovery_key(recovery_key)?;
         let sealed = std::fs::read(path)?;
-        let arch = crate::backup::open_archive(&sealed, &rk)?;
+        let snapshot = crate::backup::Snapshot::open(&sealed, &rk)?;
+        let arch = &snapshot.archive;
         let server_url = arch.server_url.clone();
         let pin = (!arch.server_public_key.is_empty()).then_some(arch.server_public_key.as_slice());
         let (conn, _evs) = transport::connect(&server_url, Arc::clone(&self.sh.tls), pin).await?;
-        self.finish_restore(&conn, &server_url, arch, &rk, device_kind, device_name)
+        self.finish_restore(&conn, &server_url, snapshot, &rk, device_kind, device_name)
             .await
     }
 
@@ -2263,11 +2690,12 @@ impl Core {
         &self,
         conn: &transport::Connection,
         server_url: &str,
-        arch: content::BackupArchive,
+        snapshot: crate::backup::Snapshot,
         rk: &[u8; 32],
         device_kind: DeviceKind,
         device_name: &str,
     ) -> Result<AccountSummary> {
+        let arch = &snapshot.archive;
         if arch.aik_seed.len() != 32 {
             return Err(CoreError::crypto("backup archive missing AIK seed"));
         }
@@ -2321,7 +2749,7 @@ impl Core {
                 storage::save_server_pin(c, &pin)?;
                 storage::kv_set(c, crate::backup::KV_RECOVERY_KEY, rk)?;
                 storage::kv_set_u64(c, sync::KV_NEEDS_REJOIN, 1)?;
-                crate::backup::import_archive(c, &account_id, &arch, now)
+                snapshot.import(c, &account_id, now)
             })?;
             db.my_aik = identity.aik.public_key();
             db.identity = Some(identity);
@@ -2614,5 +3042,148 @@ fn summary(id: &Identity) -> AccountSummary {
         device_id: id.device_id,
         device_kind: DeviceKind::from_wire(id.device_kind).unwrap_or(DeviceKind::Desktop),
         display_name: id.display_name.clone(),
+    }
+}
+
+#[cfg(test)]
+mod messaging_tests {
+    use super::*;
+    use crate::keys::id_from;
+
+    #[tokio::test]
+    async fn forwards_current_text_as_a_fresh_unattributed_message() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::open(dir.path(), Arc::new(storage::InMemoryKeyStore::new()))
+            .await
+            .unwrap();
+        let (me, sender, source, destination) = ([1; 16], [2; 16], [3; 16], [4; 16]);
+        let original = messages::text_content(
+            &[5; 16],
+            &SendText {
+                body: "original".into(),
+                reply_to: Some([6; 16]),
+                urgent: true,
+                ..SendText::default()
+            },
+        );
+        let mid = id_from(&original.id, "message").unwrap();
+        {
+            let mut db = core.sh.db().unwrap();
+            let aik = AccountKey::generate();
+            let device = DeviceKey::generate();
+            let device_id = [7; 16];
+            let kind = wire::DeviceKind::Desktop;
+            let cert =
+                make_device_cert(&aik, &me, &device_id, &device.public_key(), kind, now_ms())
+                    .unwrap();
+            db.identity = Some(Identity {
+                account_id: me,
+                device_id,
+                email: String::new(),
+                aik,
+                device,
+                device_kind: kind,
+                device_name: String::new(),
+                cert,
+                display_name: String::new(),
+            });
+            let c = db.store.conn();
+            for conv in [source, destination] {
+                messages::insert_conversation(
+                    c,
+                    &conv,
+                    messages::CONV_GROUP,
+                    None,
+                    "",
+                    messages::STATE_ACTIVE,
+                )
+                .unwrap();
+            }
+            messages::set_disappear_after(c, &destination, 60).unwrap();
+            messages::insert_message(
+                c,
+                &messages::NewMessage {
+                    id: &mid,
+                    conv: &source,
+                    sender_account: &sender,
+                    sender_device: &sender,
+                    outgoing: false,
+                    sent_at: original.sent_at_ms,
+                    content: &original.encode_to_vec(),
+                    status: MessageStatus::Delivered,
+                    group_seq: Some(1),
+                    unread: true,
+                },
+            )
+            .unwrap();
+            let edited = messages::edit_content(
+                &mid,
+                "**updated**",
+                true,
+                &[Mention {
+                    account_id: me,
+                    start: 2,
+                    length: 7,
+                }],
+            );
+            assert!(
+                messages::apply_edit(c, &source, &sender, &edited.encode_to_vec(), &edited)
+                    .unwrap()
+                    .is_some()
+            );
+        }
+        let sent = core
+            .forward_message(source, mid, destination)
+            .await
+            .unwrap();
+        assert_ne!(sent, mid);
+        {
+            let db = core.sh.db().unwrap();
+            let c = db.store.conn();
+            let fwd = messages::get_message(c, &destination, &sent)
+                .unwrap()
+                .unwrap();
+            assert_eq!(fwd.sender, me);
+            assert_eq!(fwd.status, MessageStatus::Queued);
+            assert_eq!(
+                fwd.body,
+                MessageBody::Text {
+                    body: "**updated**".into(),
+                    markdown: true,
+                    link_preview: None
+                }
+            );
+            assert!(
+                !fwd.edited && !fwd.urgent && fwd.reply_to.is_none() && fwd.mentions.is_empty()
+            );
+            assert!(fwd.expires_at.is_some());
+            let raw: Vec<u8> = c
+                .query_row(
+                    "SELECT payload FROM outbox WHERE message_id = ?",
+                    [sent.as_slice()],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let wire = content::Content::decode(messages::unpad(&raw).unwrap()).unwrap();
+            assert_eq!(wire.id, sent);
+            assert!(
+                wire.reply_to.is_empty()
+                    && wire.mentions.is_empty()
+                    && !wire.urgent
+                    && !wire.silent
+            );
+            assert_eq!(wire.disappear_after_s, 60);
+            assert!(
+                messages::apply_delete(c, &source, &sender, &mid, now_ms())
+                    .unwrap()
+                    .is_some()
+            );
+        }
+        assert!(
+            core.forward_message(source, mid, destination)
+                .await
+                .is_err()
+        );
+        assert!(core.forward_message(source, mid, [9; 16]).await.is_err());
     }
 }

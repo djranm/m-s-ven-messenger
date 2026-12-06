@@ -69,11 +69,21 @@ pub enum PresenceState {
     Offline,
 }
 
+/// Account activity recency in UTC-day buckets, never an exact timestamp.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LastSeen {
+    Today,
+    /// One to six UTC days ago.
+    ThisWeek,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PresenceView {
     pub overall: PresenceState,
     pub device: Option<DeviceKind>,
     pub busy: bool,
+    /// Only available for an inactive, accepted contact who shares reciprocally.
+    pub last_seen: Option<LastSeen>,
 }
 
 impl Default for PresenceView {
@@ -82,6 +92,7 @@ impl Default for PresenceView {
             overall: PresenceState::Offline,
             device: None,
             busy: false,
+            last_seen: None,
         }
     }
 }
@@ -123,6 +134,23 @@ pub enum Role {
     Member,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GroupAdmissionState {
+    Waiting,
+    Checking,
+    Denied,
+    Expired,
+    Failed,
+}
+
+/// Local status of a group add that encountered guardian approval enforcement.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupAdmission {
+    /// Opaque local operation token, used to prevent stale cancellation actions.
+    pub token: String,
+    pub state: GroupAdmissionState,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConversationView {
     pub id: ConversationId,
@@ -140,6 +168,8 @@ pub struct ConversationView {
     pub read_up_to: Option<MessageId>,
     /// v1.1: the other account of a DM (`None` for groups).
     pub peer: Option<AccountId>,
+    /// Requester-only and device-local; never sent to other MLS members.
+    pub group_admission: Option<GroupAdmission>,
 }
 
 /// Outgoing: Queued → Sent (server Accepted) → Delivered → Read, or Failed.
@@ -248,6 +278,14 @@ pub struct LinkPreviewView {
     pub thumbnail: Option<Vec<u8>>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LocationView {
+    pub latitude_e7: i32,
+    pub longitude_e7: i32,
+    pub session_id: Option<[u8; 16]>,
+    pub expires_at: Option<i64>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MessageBody {
     Text {
@@ -256,6 +294,11 @@ pub enum MessageBody {
         link_preview: Option<LinkPreviewView>,
     },
     Attachment(AttachmentView),
+    BatchAttachments(Vec<BatchAttachmentView>),
+    ViewOnce(ViewOnceView),
+    GiphyGif(String),
+    Location(LocationView),
+    SharedObject,
     Nudge,
     System(SystemEvent),
     /// Content from a newer client that this version can't show (F235).
@@ -284,6 +327,19 @@ pub struct EditView {
     pub markdown: bool,
     /// When this version was sent (sender clock).
     pub edited_at: i64,
+}
+
+/// The strongest receipt observed from one account (across all its devices).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReceiptStatus {
+    Delivered,
+    Read,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MessageReceipt {
+    pub account_id: AccountId,
+    pub status: ReceiptStatus,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -317,6 +373,15 @@ pub struct MessageView {
     pub expires_at: Option<i64>,
 }
 
+/// Unsent text composition; a quote or mentions are optional.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Draft {
+    pub body: String,
+    pub markdown: bool,
+    pub reply_to: Option<MessageId>,
+    pub mentions: Vec<Mention>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SendText {
     pub body: String,
@@ -343,6 +408,66 @@ pub struct SendAttachment {
     pub reply_to: Option<MessageId>,
     pub urgent: bool,
     pub silent: bool,
+}
+
+/// An attachment in a batch. The index identifies the original selection, not
+/// the position in the successful attachments vector.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BatchAttachmentView {
+    pub index: u32,
+    pub attachment: AttachmentView,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SendBatchAttachments {
+    /// The per-file reply and notification flags are ignored; use the fields below.
+    pub files: Vec<SendAttachment>,
+    pub reply_to: Option<MessageId>,
+    pub urgent: bool,
+    pub silent: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BatchAttachmentFailure {
+    pub index: u32,
+    pub error: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SendBatchAttachmentsResult {
+    /// The one message containing all successfully uploaded files, or `None` if all failed.
+    pub message_id: Option<MessageId>,
+    pub failures: Vec<BatchAttachmentFailure>,
+}
+
+/// Upload-stage progress, not message delivery. A successful file is not sent
+/// until the shared message has been queued and delivered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BatchAttachmentProgress {
+    Uploading { index: u32 },
+    Uploaded { index: u32 },
+    Failed(BatchAttachmentFailure),
+}
+
+/// View-once media shown as a placeholder; never includes a locator or preview.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ViewOnceView {
+    pub kind: AttachmentKind,
+    pub available: bool,
+}
+
+#[derive(Default)]
+pub struct SendViewOnce {
+    pub data: Vec<u8>,
+    pub urgent: bool,
+    pub silent: bool,
+}
+
+/// Opened media for immediate display. The caller must not cache it.
+pub struct OpenedViewOnce {
+    pub data: Vec<u8>,
+    pub kind: AttachmentKind,
+    pub mime_type: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -477,6 +602,8 @@ pub enum Event {
     },
     /// M4 (F019): this account was deleted from another device or by an operator.
     AccountDeleted,
+    /// M5 (F189): a guardian denied a queued membership change. The commit was discarded.
+    GuardianApprovalDenied { conv: ConversationId },
 }
 
 // ---------------------------------------------------------------------------

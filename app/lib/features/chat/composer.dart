@@ -1,5 +1,7 @@
 // Message input: reply/edit banner, emoji, @mention autocomplete (groups),
 // urgent/silent send options, Enter to send.
+import 'dart:async';
+
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -11,13 +13,20 @@ import '../../app/chat_controller.dart';
 import '../../app/prefs.dart';
 import '../../core/core_api.dart';
 import '../../l10n/l10n.dart';
+import '../webxdc/webxdc.dart';
 import 'emoji_picker.dart';
+import 'giphy_client.dart';
+import 'giphy_picker.dart';
+import 'location.dart';
+import 'shared_object_codec.dart';
+import 'shared_object_widgets.dart';
 
 class Composer extends StatefulWidget {
-  const Composer({super.key, required this.chat, required this.conv});
+  const Composer({super.key, required this.chat, required this.conv, this.sendGiphyGif});
 
   final ChatController chat;
   final ConversationView conv;
+  final Future<void> Function(String gifId)? sendGiphyGif;
 
   @override
   State<Composer> createState() => ComposerState();
@@ -33,20 +42,105 @@ class ComposerState extends State<Composer> {
   bool _urgent = false;
   bool _silent = false;
   bool _typing = false;
-  MessageId? _draftFor;
+  MessageId? _draftReply;
+  MessageId? _draftEdit;
+  MessageView? _replyPreview;
   LinkPreviewView? _linkPreview;
   String? _previewUrl;
   bool _previewDismissed = false;
   bool _attaching = false;
+  bool _pickingGif = false;
+  bool _applyingDraft = false;
+  bool _sending = false;
+  String _draftText = '';
+  Timer? _draftTimer;
+  Future<void> _savingDraft = Future<void>.value();
+  int _draftRevision = 0;
+  int _draftRefresh = 0;
+  bool _draftDirty = false;
+  Draft? _beforeEdit;
 
   ChatController get chat => widget.chat;
 
   @override
   void initState() {
     super.initState();
+    _draftReply = chat.replyToId;
+    _replyPreview = chat.replyTo;
+    _draftRefresh = chat.draftRefresh;
     chat.addListener(_onChat);
     _ctrl.addListener(_onText);
     if (widget.conv.kind == ConversationKind.group) _loadMembers();
+    unawaited(_restoreDraft());
+  }
+
+  Future<void> _restoreDraft() async {
+    final revision = _draftRevision;
+    final refresh = chat.draftRefresh;
+    if (_draftDirty || _sending || chat.editing != null) return;
+    try {
+      final draft = await chat.readDraft();
+      if (!mounted ||
+          revision != _draftRevision ||
+          refresh != chat.draftRefresh ||
+          _draftDirty ||
+          _sending ||
+          chat.editing != null) {
+        return;
+      }
+      _applyDraft(draft);
+    } on CoreError {
+      return;
+    }
+  }
+
+  void _applyDraft(Draft? draft) {
+    _applyingDraft = true;
+    try {
+      final text = draft?.text ?? '';
+      if (_ctrl.text != text) {
+        _ctrl.value = TextEditingValue(text: text,
+            selection: TextSelection.collapsed(offset: text.length));
+        _suggestions = [];
+        _linkPreview = null;
+        _previewUrl = null;
+        _previewDismissed = false;
+      }
+      _draftText = text;
+      _mentions..clear()..addAll(draft?.mentions ?? const []);
+      chat.restoreReply(draft?.replyTo);
+    } finally {
+      _applyingDraft = false;
+    }
+    if (mounted) setState(() {});
+  }
+
+  Draft? _currentDraft(MessageId? reply) => _ctrl.text.isEmpty && reply == null
+      ? null
+      : Draft(_ctrl.text, replyTo: reply,
+          mentions: List<Mention>.of(_mentions)..sort((a, b) => a.start.compareTo(b.start)));
+
+  Future<void> _writeDraft(Draft? draft) {
+    final revision = _draftRevision;
+    return _savingDraft = _savingDraft.then((_) async {
+      try {
+        await chat.saveDraft(draft);
+        if (revision == _draftRevision) _draftDirty = false;
+      } on CoreError catch (e) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      }
+    });
+  }
+
+  void _scheduleDraft() {
+    if (_applyingDraft || _sending || chat.editing != null) return;
+    _draftDirty = true;
+    _draftRevision++;
+    _draftTimer?.cancel();
+    _draftTimer = Timer(const Duration(milliseconds: 350), () {
+      _draftTimer = null;
+      unawaited(_writeDraft(_currentDraft(chat.replyToId)));
+    });
   }
 
   Future<void> _loadMembers() async {
@@ -62,25 +156,63 @@ class ComposerState extends State<Composer> {
   @override
   void dispose() {
     chat.removeListener(_onChat);
+    if (_draftTimer != null) {
+      _draftTimer!.cancel();
+      if (chat.editing == null && !_sending) unawaited(_writeDraft(_currentDraft(chat.replyToId)));
+    }
     _ctrl.dispose();
     focus.dispose();
     super.dispose();
   }
 
   void _onChat() {
-    final target = chat.editing?.id ?? chat.replyTo?.id;
-    if (target == _draftFor) return;
-    _draftFor = target;
-    if (chat.editing != null) {
-      _ctrl.text = chat.editing!.text ?? '';
-      _ctrl.selection = TextSelection.collapsed(offset: _ctrl.text.length);
+    if (chat.draftRefresh != _draftRefresh) {
+      _draftRefresh = chat.draftRefresh;
+      unawaited(_restoreDraft());
     }
-    if (target != null) focus.requestFocus();
+    final editing = chat.editing;
+    final reply = chat.replyToId;
+    final previousEdit = _draftEdit;
+    final previousReply = _draftReply;
+    final previewChanged = _replyPreview != chat.replyTo;
+    _replyPreview = chat.replyTo;
+    if (editing?.id == previousEdit && reply == previousReply) {
+      if (previewChanged) setState(() {});
+      return;
+    }
+    _draftEdit = editing?.id;
+    _draftReply = reply;
+    if (editing != null) {
+      if (previousEdit == null) {
+        _beforeEdit = _currentDraft(previousReply);
+        if (_draftTimer != null) {
+          _draftTimer!.cancel();
+          _draftTimer = null;
+          unawaited(_writeDraft(_beforeEdit));
+        }
+      }
+      _ctrl.text = editing.text ?? '';
+      _ctrl.selection = TextSelection.collapsed(offset: _ctrl.text.length);
+    } else if (previousEdit != null) {
+      final draft = _beforeEdit;
+      _beforeEdit = null;
+      _applyDraft(reply == null ? draft : Draft(draft?.text ?? '',
+          replyTo: reply, mentions: draft?.mentions ?? const []));
+      if (reply != null) _scheduleDraft();
+    } else {
+      _scheduleDraft();
+    }
+    if ((editing != null || reply != null) && !_applyingDraft) focus.requestFocus();
     setState(() {});
   }
 
   void _onText() {
     final text = _ctrl.text;
+    if (_applyingDraft) return;
+    if (text != _draftText) {
+      _draftText = text;
+      _scheduleDraft();
+    }
     final typing = text.trim().isNotEmpty;
     if (typing != _typing) {
       _typing = typing;
@@ -147,7 +279,13 @@ class ComposerState extends State<Composer> {
 
   Future<void> _send() async {
     final text = _ctrl.text;
-    if (text.trim().isEmpty) return;
+    if (text.trim().isEmpty || _sending) return;
+    final editing = chat.editing != null;
+    final outgoingDraft = _currentDraft(chat.replyToId);
+    _sending = true;
+    _draftTimer?.cancel();
+    _draftTimer = null;
+    final retainedDraft = editing ? null : _writeDraft(outgoingDraft);
     final mentions = List<Mention>.of(_mentions)..sort((a, b) => a.start.compareTo(b.start));
     final urgent = _urgent, silent = _silent;
     final preview = _previewDismissed ? null : _linkPreview;
@@ -164,13 +302,138 @@ class ComposerState extends State<Composer> {
     _typing = false;
     chat.setTyping(false);
     try {
-      await chat.send(text, mentions: mentions, urgent: urgent, silent: silent, linkPreview: preview);
+      await chat.send(text, mentions: mentions, urgent: urgent, silent: silent,
+          linkPreview: preview, draftSaved: retainedDraft);
+      if (!editing && (!mounted || _currentDraft(chat.replyToId) == null)) {
+        await _writeDraft(null);
+      }
     } on CoreError catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
-      if (_ctrl.text.isEmpty) _ctrl.text = text;
+      if (!editing && _ctrl.text.isEmpty) {
+        _ctrl.text = text;
+        _mentions..clear()..addAll(mentions);
+      }
+    } finally {
+      _sending = false;
+      if (mounted && _currentDraft(chat.replyToId) != null) _scheduleDraft();
     }
-    focus.requestFocus();
+    if (mounted) focus.requestFocus();
+  }
+
+  Future<void> _createSharedObject() => showSharedObjectCreatePicker(context,
+      members: [for (final member in _members) SharedObjectMember(id: member.accountId.toString(),
+          displayName: chat.app.nameOf(member.accountId))],
+      onCreate: (init) async { await chat.app.core.createSharedObject(chat.id, encodeSharedObjectInit(init)); });
+
+  Future<void> _attachBatch() async {
+    final files = await openFiles();
+    if (!mounted || files.isEmpty || _attaching) return;
+    if (files.length > 10) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Select up to 10 files.')));
+      return;
+    }
+    final confirmed = await showDialog<bool>(context: context, builder: (ctx) => SimpleDialog(
+      title: const Text('Send these files?'),
+      children: [
+        for (final file in files) ListTile(title: Text(file.name)),
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(ctx.l10n.cancel)),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(ctx.l10n.send)),
+      ],
+    ));
+    if (!mounted || confirmed != true) return;
+    setState(() => _attaching = true);
+    final app = chat.app;
+    final conv = chat.id;
+    final names = <String>[];
+    final attachments = <SendAttachment>[];
+    final failed = <String>[];
+    final stages = ValueNotifier<Map<int, String>>({});
+    var total = 0;
+    try {
+      for (final file in files) {
+        try {
+          final length = await file.length();
+          if (length == 0 || total + length > 100 * 1024 * 1024) {
+            failed.add('${file.name}: empty file or batch limit exceeded');
+            continue;
+          }
+          final data = await file.readAsBytes();
+          if (total + data.length > 100 * 1024 * 1024) {
+            failed.add('${file.name}: batch limit exceeded');
+            continue;
+          }
+          total += data.length;
+          names.add(file.name);
+          attachments.add(SendAttachment(kind: AttachmentKind.file, fileName: file.name,
+              mimeType: file.mimeType ?? 'application/octet-stream', data: data));
+        } on Exception {
+          failed.add('${file.name}: could not read file');
+        }
+      }
+      if (!mounted) return;
+      if (attachments.isNotEmpty) {
+        final reply = chat.replyToId;
+        final navigator = Navigator.of(context);
+        final route = DialogRoute<void>(context: context, barrierDismissible: false,
+          builder: (_) => PopScope(canPop: false, child: AlertDialog(
+            title: const Text('Uploading files'),
+            content: ValueListenableBuilder(valueListenable: stages, builder: (_, values, _) =>
+              SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+                for (final (i, name) in names.indexed)
+                  ListTile(title: Text(name), subtitle: Text(values[i] ?? 'Waiting')),
+              ]))),
+          )));
+        unawaited(navigator.push(route));
+        try {
+          if (reply != null) await chat.checkReplyTarget(reply);
+          final result = await app.core.sendBatchAttachments(conv, attachments,
+            replyTo: reply, urgent: _urgent, silent: _silent,
+            onProgress: (index, stage, error) {
+              stages.value = {...stages.value, index: error == null ? stage : '$stage: $error'};
+            });
+          for (final failure in result.failures.entries) {
+            failed.add('${names[failure.key]}: ${failure.value}');
+          }
+          if (mounted && result.messageId != null && reply != null && chat.replyToId == reply) {
+            chat.cancelDraftMode();
+          }
+        } finally {
+          if (navigator.mounted && route.isActive) navigator.removeRoute(route);
+        }
+      }
+      if (mounted && failed.isNotEmpty) {
+        await showDialog<void>(context: context, builder: (ctx) => AlertDialog(
+          title: const Text('Files not sent'),
+          content: SingleChildScrollView(child: Text(failed.join('\n'))),
+          actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: Text(ctx.l10n.ok))],
+        ));
+      }
+    } on CoreError catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    } finally {
+      stages.dispose();
+      if (mounted) setState(() => _attaching = false);
+    }
+  }
+
+  Future<void> _attachViewOnce() async {
+    final file = await openFile(acceptedTypeGroups: const [XTypeGroup(
+      label: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'],
+    )]);
+    if (file == null || !mounted || _attaching || chat.replyToId != null) return;
+    setState(() => _attaching = true);
+    try {
+      if (await file.length() > 20 * 1024 * 1024) {
+        throw const CoreError(CoreErrorKind.invalidInput, 'Image exceeds the 20 MiB limit');
+      }
+      final bytes = await file.readAsBytes();
+      if (mounted && chat.replyToId == null) await chat.app.core.sendViewOnce(chat.id, bytes);
+    } on CoreError catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    } finally {
+      if (mounted) setState(() => _attaching = false);
+    }
   }
 
   Future<void> _attach(AttachmentKind kind) async {
@@ -190,6 +453,10 @@ class ComposerState extends State<Composer> {
     if (file == null || !mounted) return;
     setState(() => _attaching = true);
     try {
+      if (isWebxdcAttachment(file.name, file.mimeType ?? '') &&
+          await file.length() > maxWebxdcPackageBytes) {
+        throw const CoreError(CoreErrorKind.invalidInput, 'Webxdc packages are limited to 8 MiB.');
+      }
       final bytes = await file.readAsBytes();
       final mime = file.mimeType ??
           switch (kind) {
@@ -212,6 +479,35 @@ class ComposerState extends State<Composer> {
     } on CoreError catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      }
+    } finally {
+      if (mounted) setState(() => _attaching = false);
+    }
+  }
+
+  Future<void> _shareWhiteboard() async {
+    if (_attaching) return;
+    setState(() => _attaching = true);
+    try {
+      final bytes = await bundledWhiteboard();
+      if (!mounted) return;
+      await chat.sendAttachment(SendAttachment(
+        kind: AttachmentKind.file,
+        fileName: 'whiteboard.xdc',
+        mimeType: webxdcMimeType,
+        data: bytes,
+        caption: _ctrl.text.trim(),
+        urgent: _urgent,
+        silent: _silent,
+      ));
+      if (mounted) _ctrl.clear();
+    } on CoreError catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    } on Exception {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not share the whiteboard.')),
+        );
       }
     } finally {
       if (mounted) setState(() => _attaching = false);
@@ -244,6 +540,44 @@ class ComposerState extends State<Composer> {
     }
   }
 
+  Future<void> _pickGif() async {
+    final sendGif = widget.sendGiphyGif;
+    if (sendGif == null ||
+        _pickingGif ||
+        chat.editing != null ||
+        chat.replyToId != null ||
+        _urgent ||
+        _silent) {
+      return;
+    }
+    final conv = widget.conv.id;
+    setState(() => _pickingGif = true);
+    try {
+      final gifId = await showGiphyPicker(context);
+      if (!mounted ||
+          widget.conv.id != conv ||
+          gifId == null ||
+          chat.editing != null ||
+          chat.replyToId != null ||
+          _urgent ||
+          _silent) {
+        return;
+      }
+      final peer = widget.conv.peer;
+      if (peer != null &&
+          context.read<AppController>().contact(peer)?.state == ContactState.blocked) {
+        return;
+      }
+      await sendGif(gifId);
+    } on CoreError catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      }
+    } finally {
+      if (mounted) setState(() => _pickingGif = false);
+    }
+  }
+
   Future<void> _emoji() async {
     final e = await showEmojiPicker(context);
     if (e == null) return;
@@ -266,7 +600,7 @@ class ComposerState extends State<Composer> {
         setState(() => _suggestions = []);
         return KeyEventResult.handled;
       }
-      if (chat.replyTo != null || chat.editing != null) {
+      if (chat.replyToId != null || chat.editing != null) {
         if (chat.editing != null) _ctrl.clear();
         chat.cancelDraftMode();
         return KeyEventResult.handled;
@@ -287,6 +621,13 @@ class ComposerState extends State<Composer> {
     return KeyEventResult.ignored;
   }
 
+  String _replyLabel(BuildContext context, AppController app, MessageView? reply) {
+    if (reply?.deleted == true) return context.l10n.messageDeleted;
+    if (reply == null || reply.body is SystemBody) return context.l10n.messageUnavailable;
+    return context.l10n.replyingTo(app.nameOf(reply.sender),
+        isolateIfForeign(reply.text ?? '', Directionality.of(context)));
+  }
+
   @override
   Widget build(BuildContext context) {
     final app = context.watch<AppController>();
@@ -296,6 +637,7 @@ class ComposerState extends State<Composer> {
       WidgetsBinding.instance.addPostFrameCallback((_) => focus.requestFocus());
     }
     final reply = chat.replyTo, editing = chat.editing;
+    final replying = chat.replyToId != null;
     final peer = widget.conv.peer == null ? null : app.contact(widget.conv.peer!);
     final blocked = peer?.state == ContactState.blocked;
     if (blocked) {
@@ -332,7 +674,7 @@ class ComposerState extends State<Composer> {
                   ],
                 ),
               ),
-            if (reply != null || editing != null)
+            if (replying || editing != null)
               Container(
                 padding: const EdgeInsets.fromLTRB(12, 6, 4, 6),
                 color: t.colorScheme.surfaceContainer,
@@ -344,9 +686,7 @@ class ComposerState extends State<Composer> {
                     child: Text(
                       editing != null
                           ? context.l10n.editingMessage
-                          : context.l10n.replyingTo(
-                              app.nameOf(reply!.sender),
-                              isolateIfForeign(reply.text ?? '', Directionality.of(context))),
+                          : _replyLabel(context, app, reply),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -410,18 +750,53 @@ class ComposerState extends State<Composer> {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   if (editing == null)
-                    PopupMenuButton<AttachmentKind>(
+                    PopupMenuButton<VoidCallback>(
                       tooltip: 'Attach media or file',
                       icon: _attaching
                           ? const SizedBox(
                               width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
                           : const Icon(Icons.attach_file),
-                      onSelected: _attach,
-                      itemBuilder: (_) => const [
-                        PopupMenuItem(value: AttachmentKind.image, child: Text('Photo / image')),
-                        PopupMenuItem(value: AttachmentKind.file, child: Text('File')),
-                        PopupMenuItem(value: AttachmentKind.voiceNote, child: Text('Voice note')),
-                        PopupMenuItem(value: AttachmentKind.videoNote, child: Text('Video note')),
+                      onSelected: (action) => action(),
+                      itemBuilder: (_) => [
+                        PopupMenuItem(
+                          value: () => _attach(AttachmentKind.image),
+                          child: const Text('Photo / image'),
+                        ),
+                        PopupMenuItem(
+                          value: () => _attach(AttachmentKind.file),
+                          child: const Text('File'),
+                        ),
+                        PopupMenuItem(value: _attachBatch, child: const Text('Multiple files')),
+                        PopupMenuItem(
+                          value: _shareWhiteboard,
+                          enabled: !_attaching,
+                          child: const Text('Share whiteboard'),
+                        ),
+                        if (widget.conv.kind != ConversationKind.self)
+                          PopupMenuItem(
+                            value: _attachViewOnce,
+                            enabled: !replying && !_urgent && !_silent,
+                            child: const Text('View-once photo'),
+                          ),
+                        PopupMenuItem(
+                          value: () => _attach(AttachmentKind.voiceNote),
+                          child: const Text('Voice note'),
+                        ),
+                        PopupMenuItem(
+                          value: () => _attach(AttachmentKind.videoNote),
+                          child: const Text('Video note'),
+                        ),
+                        PopupMenuItem(
+                          value: () => showLocationShareDialog(context, chat: chat),
+                          child: const Text('Share location'),
+                        ),
+                        PopupMenuItem(value: _createSharedObject, child: const Text('Shared object')),
+                        if (giphySearchApiKey.isNotEmpty && widget.sendGiphyGif != null)
+                          PopupMenuItem(
+                            value: _pickGif,
+                            enabled: !_pickingGif && !replying && !_urgent && !_silent,
+                            child: Text(context.l10n.giphyPickerTitle),
+                          ),
                       ],
                     ),
                   IconButton(

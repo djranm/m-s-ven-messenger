@@ -7,7 +7,8 @@ mod common;
 use common::{Client, Msvd, link_device, next_event, register, wait_for};
 use msv_core::{
     AccountId, AccountSummary, ContactState, ConversationId, ConversationKind, DeviceKind,
-    ErrorKind, Event, MessageBody, Role, SendText, SystemEvent,
+    ErrorKind, Event, GroupAdmissionState, GuardianApprovalState, MessageBody, MessageReceipt,
+    MessageStatus, ReceiptStatus, Role, SendText, SystemEvent,
 };
 
 /// `x` requests `y` (by email), `y` accepts; waits for the DM on both sides.
@@ -91,6 +92,113 @@ async fn assert_no_rejections(clients: &[&Client]) {
     for c in clients {
         let r = c.core().debug_rejections().await.unwrap();
         assert!(r.is_empty(), "{} rejected deliveries: {r:?}", c.name);
+    }
+}
+
+/// #155: the server's live Delivered event is lost while every sender device
+/// is offline. The MLS receipt must arrive after reconnect without any mark_read.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn group_delivered_survives_all_sender_devices_offline() {
+    let srv = Msvd::start();
+    let (mut alice, bob, a, b, _) = common::befriended_pair(&srv, srv.options()).await;
+    let mut alice2 = Client::new("alice2", srv.options()).await;
+    link_device(&srv, &mut alice, &mut alice2, DeviceKind::Desktop, false).await;
+    let g = alice
+        .core()
+        .create_group("Delivery".into(), vec![b.account_id])
+        .await
+        .unwrap();
+    wait_conv(&alice2, g, "second sender device joins", |_| true).await;
+    wait_conv(&bob, g, "recipient joins", |_| true).await;
+    wait_for("both sender devices are MLS members", 15, || async {
+        (member_devices(&bob, g, a.account_id).await == 2).then_some(())
+    })
+    .await;
+    let mut settings = bob.core().settings().await.unwrap();
+    settings.read_receipts = false;
+    bob.core().update_settings(settings).await.unwrap();
+    bob.core().disconnect().await.unwrap();
+
+    let mid = alice
+        .core()
+        .send_text(g, SendText::plain("offline delivery"))
+        .await
+        .unwrap();
+    wait_for("relay accepted the outgoing message", 15, || async {
+        alice
+            .core()
+            .messages(g, None, 20)
+            .await
+            .unwrap()
+            .iter()
+            .any(|m| m.id == mid && m.status == MessageStatus::Sent)
+            .then_some(())
+    })
+    .await;
+    alice.core().disconnect().await.unwrap();
+    alice2.core().disconnect().await.unwrap();
+    assert!(
+        alice
+            .core()
+            .message_receipts(g, mid)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    bob.core().connect().await.unwrap();
+    wait_text(&bob, g, "offline delivery").await;
+    let relay_db = rusqlite::Connection::open(srv.dir.path().join("data/msvd.sqlite")).unwrap();
+    relay_db
+        .busy_timeout(std::time::Duration::from_secs(2))
+        .unwrap();
+    wait_for(
+        "relay processed Bob's ACK while both sender devices are offline",
+        15,
+        || async {
+            let pending: i64 = relay_db
+                .query_row(
+                    "SELECT count(*) FROM inbox i JOIN messages m ON m.id = i.message_id
+             WHERE i.queue_id = ? AND m.group_id = ? AND m.sender_account = ?",
+                    rusqlite::params![
+                        b.device_id.as_slice(),
+                        g.as_slice(),
+                        a.account_id.as_slice()
+                    ],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            (pending == 0).then_some(())
+        },
+    )
+    .await;
+    bob.core().disconnect().await.unwrap();
+    assert!(
+        alice
+            .core()
+            .message_receipts(g, mid)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    for sender in [&alice, &alice2] {
+        sender.core().connect().await.unwrap();
+        wait_for("Delivered after reconnect, without Read", 15, || async {
+            let receipts = sender.core().message_receipts(g, mid).await.unwrap();
+            (receipts
+                == [MessageReceipt {
+                    account_id: b.account_id,
+                    status: ReceiptStatus::Delivered,
+                }])
+            .then_some(())
+        })
+        .await;
+        let views = sender.core().messages(g, None, 20).await.unwrap();
+        assert_eq!(
+            views.iter().find(|m| m.id == mid).unwrap().status,
+            MessageStatus::Delivered
+        );
     }
 }
 
@@ -290,6 +398,232 @@ async fn device_limit() {
         .unwrap_err();
     assert!(err.message.contains("device limit"), "{err}");
     assert_eq!(alice.core().devices().await.unwrap().len(), 5);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn guardian_denial_unblocks_group_messages() {
+    let srv = Msvd::start();
+    let (mut alice, a) = registered(&srv, "alice", "alice@example.com").await;
+    let (bob, b) = registered(&srv, "bob", "bob@example.com").await;
+    let (carol, c) = registered(&srv, "carol", "carol@example.com").await;
+    let (guardian, g) = registered(&srv, "guardian", "guardian@example.com").await;
+    make_friends(&alice, &a, &bob, &b).await;
+    make_friends(&alice, &a, &carol, &c).await;
+    let group = alice
+        .core()
+        .create_group("Team".into(), vec![b.account_id])
+        .await
+        .unwrap();
+    wait_conv(&bob, group, "existing group", |v| v.members == 2).await;
+    srv.supervise(c.account_id, g.account_id);
+
+    alice
+        .core()
+        .add_members(group, vec![c.account_id])
+        .await
+        .unwrap();
+    let approval = wait_for("pending group admission", 30, || async {
+        guardian
+            .core()
+            .guardian_approvals(None)
+            .await
+            .ok()?
+            .approvals
+            .into_iter()
+            .find(|p| p.group_id == Some(group) && p.state == GuardianApprovalState::Pending)
+    })
+    .await;
+    assert_eq!(approval.added_account_ids, [c.account_id]);
+    let pending = wait_conv(&alice, group, "requester waiting for guardian", |v| {
+        v.group_admission
+            .as_ref()
+            .is_some_and(|a| a.state == GroupAdmissionState::Waiting)
+    })
+    .await
+    .group_admission
+    .unwrap();
+    assert!(
+        bob.core()
+            .conversations()
+            .await
+            .unwrap()
+            .iter()
+            .find(|v| v.id == group)
+            .unwrap()
+            .group_admission
+            .is_none()
+    );
+    alice.restart().await;
+    wait_conv(&alice, group, "pending survives restart", |v| {
+        v.group_admission.as_ref() == Some(&pending)
+    })
+    .await;
+
+    let queued = alice
+        .core()
+        .send_text(group, SendText::plain("send after denial"))
+        .await
+        .unwrap();
+    assert!(
+        alice
+            .core()
+            .messages(group, None, 100)
+            .await
+            .unwrap()
+            .iter()
+            .any(|m| m.id == queued && m.status == MessageStatus::Queued)
+    );
+    guardian
+        .core()
+        .decide_guardian_approval(approval.id, false)
+        .await
+        .unwrap();
+    next_event(
+        alice.ev(),
+        "guardian denied the group add",
+        30,
+        |e| matches!(e, Event::GuardianApprovalDenied { conv } if *conv == group),
+    )
+    .await;
+    wait_text(&bob, group, "send after denial").await;
+    alice.restart().await;
+    wait_conv(&alice, group, "denial survives restart", |v| {
+        v.group_admission
+            .as_ref()
+            .is_some_and(|a| a.token == pending.token && a.state == GroupAdmissionState::Denied)
+    })
+    .await;
+    assert_eq!(alice.core().group_members(group).await.unwrap().len(), 2);
+    assert!(
+        !carol
+            .core()
+            .conversations()
+            .await
+            .unwrap()
+            .iter()
+            .any(|v| v.id == group)
+    );
+
+    // A subsequent commit can be staged and delivered, too.
+    alice
+        .core()
+        .rename_group(group, "Still active".into())
+        .await
+        .unwrap();
+    wait_conv(&bob, group, "rename after denial", |v| {
+        v.title == "Still active"
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn guardian_cancellation_then_approved_group_add() {
+    let srv = Msvd::start();
+    let (alice, a) = registered(&srv, "alice", "alice@example.com").await;
+    let (bob, b) = registered(&srv, "bob", "bob@example.com").await;
+    let (carol, c) = registered(&srv, "carol", "carol@example.com").await;
+    let (guardian, g) = registered(&srv, "guardian", "guardian@example.com").await;
+    make_friends(&alice, &a, &bob, &b).await;
+    make_friends(&alice, &a, &carol, &c).await;
+    let group = alice
+        .core()
+        .create_group("Team".into(), vec![b.account_id])
+        .await
+        .unwrap();
+    wait_conv(&bob, group, "existing group", |v| v.members == 2).await;
+    srv.supervise(c.account_id, g.account_id);
+    alice
+        .core()
+        .add_members(group, vec![c.account_id])
+        .await
+        .unwrap();
+    let pending = wait_conv(&alice, group, "requester waiting for guardian", |v| {
+        v.group_admission
+            .as_ref()
+            .is_some_and(|a| a.state == GroupAdmissionState::Waiting)
+    })
+    .await
+    .group_admission
+    .unwrap();
+    assert!(
+        alice
+            .core()
+            .cancel_group_admission(group, "0".into())
+            .await
+            .is_err()
+    );
+    alice
+        .core()
+        .send_text(group, SendText::plain("send after cancellation"))
+        .await
+        .unwrap();
+    alice
+        .core()
+        .cancel_group_admission(group, pending.token)
+        .await
+        .unwrap();
+    wait_conv(&alice, group, "cancellation clears status", |v| {
+        v.group_admission.is_none()
+    })
+    .await;
+    wait_text(&bob, group, "send after cancellation").await;
+
+    // The local cancellation did not withdraw or consume the relay request.
+    let approval = guardian
+        .core()
+        .guardian_approvals(None)
+        .await
+        .unwrap()
+        .approvals
+        .into_iter()
+        .find(|a| a.group_id == Some(group))
+        .unwrap();
+    assert_eq!(approval.state, GuardianApprovalState::Pending);
+    alice
+        .core()
+        .set_admin(group, b.account_id, true)
+        .await
+        .unwrap();
+    wait_conv(&bob, group, "bob is admin", |v| v.my_role == Role::Admin).await;
+    alice
+        .core()
+        .add_members(group, vec![c.account_id])
+        .await
+        .unwrap();
+    let pending_again = wait_conv(&alice, group, "second add waiting", |v| {
+        v.group_admission
+            .as_ref()
+            .is_some_and(|a| a.state == GroupAdmissionState::Waiting)
+    })
+    .await
+    .group_admission
+    .unwrap();
+    // An unrelated commit may win the epoch. The requester re-plans the same
+    // add, while the unchanged account roster keeps the relay approval valid.
+    bob.core()
+        .rename_group(group, "Renamed while adding".into())
+        .await
+        .unwrap();
+    wait_conv(&alice, group, "pending add replanned", |v| {
+        v.title == "Renamed while adding" && v.group_admission.as_ref() == Some(&pending_again)
+    })
+    .await;
+    guardian
+        .core()
+        .decide_guardian_approval(approval.id, true)
+        .await
+        .unwrap();
+    wait_conv(&carol, group, "approved group welcome", |v| v.members == 3).await;
+    wait_conv(&alice, group, "successful add clears status", |v| {
+        v.members == 3 && v.group_admission.is_none()
+    })
+    .await;
+    alice
+        .core()
+        .send_text(group, SendText::plain("send after approval"))
+        .await
+        .unwrap();
+    wait_text(&carol, group, "send after approval").await;
 }
 
 /// Groups (F073, F157, F081, F082, F084, F187, F086, F087): roles, renaming, the

@@ -6,8 +6,9 @@
 //! Notifications (F032, F051, F150, F153) are decided here, see [`notify_decision`]
 //! and [`notify_delay_ms`].
 
-use msv_proto::content::{Content, receipt, self_sync};
+use msv_proto::content::{self, Content, receipt, self_sync};
 use msv_proto::wire;
+use prost::Message as _;
 use rusqlite::Connection as Sql;
 use sha2::{Digest, Sha256};
 
@@ -91,6 +92,10 @@ pub(crate) struct Msg<'a> {
     pub raw: &'a [u8],
     pub content: &'a Content,
     pub group_seq: u64,
+    /// The authenticated MLS epoch of a durable group application, not its wire epoch.
+    pub receipt_epoch: Option<u64>,
+    pub can_queue_delivered: bool,
+    pub shared_scope: Option<([u8; 32], Vec<u8>)>,
 }
 
 fn rejected(e: crate::error::CoreError) -> MlsError {
@@ -111,27 +116,140 @@ pub(crate) fn application(
         tracing::debug!("dropping content from a blocked account");
         return Ok(());
     }
-    match messages::classify(m.content) {
+    if crate::view_once::has_view_once_tag(m.raw).map_err(rejected)? {
+        let Some(content::content::Body::ViewOnce(v)) = &m.content.body else {
+            return Err(MlsError::Rejected("ambiguous view-once content".into()));
+        };
+        if in_self || m.group_seq == 0 || !crate::view_once::valid_payload(v) {
+            return Err(MlsError::Rejected("invalid view-once content".into()));
+        }
+    }
+    use crate::api::shared_objects as shared;
+    let shared_tag = shared::body_tag(m.raw).map_err(rejected)?;
+    let kind = messages::classify(m.content);
+    let expected_tag = match kind {
+        Kind::SharedObjectCreate => Some(41),
+        Kind::SharedObjectUpdate => Some(42),
+        Kind::SharedObjectRepair => Some(shared::REPAIR_TAG),
+        _ => None,
+    };
+    if expected_tag != shared_tag {
+        return Err(MlsError::Rejected("ambiguous shared object content".into()));
+    }
+    if let Some(content::content::Body::WebxdcUpdate(update)) = &m.content.body {
+        if !in_self || outgoing {
+            crate::webxdc::updates::receive(
+                cx.c,
+                &m.gid,
+                &m.sender.device_id,
+                m.content,
+                update,
+                cx.now,
+            )
+            .map_err(rejected)?;
+        }
+        return Ok(());
+    }
+    match kind {
+        Kind::SharedObjectCreate | Kind::SharedObjectUpdate | Kind::SharedObjectRepair => {
+            let (scope, aik) = m.shared_scope.as_ref().ok_or_else(|| {
+                MlsError::Rejected("shared object outside the active MLS epoch".into())
+            })?;
+            match m.content.body.as_ref() {
+                Some(content::content::Body::SharedObjectCreate(create)) => {
+                    let mid = id_from(&m.content.id, "shared object id").map_err(rejected)?;
+                    if shared::receive_create(cx.c, &m.gid, mid, from, aik, *scope, &create.change)
+                        .map_err(rejected)?
+                    {
+                        displayed(cx, m, outgoing, false)?;
+                    }
+                }
+                Some(content::content::Body::SharedObjectUpdate(update)) => {
+                    let mid = id_from(&update.object_id, "shared object id").map_err(rejected)?;
+                    if let Some(event) = shared::receive_update(
+                        cx.c,
+                        &m.gid,
+                        mid,
+                        from,
+                        aik,
+                        *scope,
+                        &update.change,
+                        cx.now,
+                    )
+                    .map_err(rejected)?
+                    {
+                        cx.evs.push(event);
+                    }
+                }
+                Some(content::content::Body::SharedObjectRepair(repair)) => {
+                    let mid = id_from(&repair.object_id, "shared object id").map_err(rejected)?;
+                    if let Some(event) = shared::receive_repair(
+                        cx.c,
+                        &m.gid,
+                        mid,
+                        from,
+                        aik,
+                        *scope,
+                        &repair.sealed_edits,
+                        cx.now,
+                    )
+                    .map_err(rejected)?
+                    {
+                        cx.evs.push(event);
+                    }
+                }
+                _ => unreachable!(),
+            }
+        }
         Kind::Typing(started) => {
             if !outgoing && !in_self {
                 typing(cx, m.gid, from, started);
             }
         }
         Kind::Receipt(r) => {
-            let settings = selfsync::content_settings(cx.c)?;
-            // Reciprocal (F070): with our read receipts off we don't show others'.
-            if !outgoing
-                && !in_self
-                && r.r#type == receipt::Type::Read as i32
-                && settings.read_receipts
-                && let Ok(up_to) = id_from(&r.up_to_id, "receipt")
-            {
-                for view in messages::apply_receipt(cx.c, &m.gid, &up_to)? {
-                    cx.evs.push(Event::MessageUpdated {
-                        conv: m.gid,
-                        message: view,
-                    });
+            if outgoing || in_self {
+                return Ok(());
+            }
+            let views = if r.r#type == receipt::Type::Delivered as i32 {
+                let Some(epoch) = m.receipt_epoch else {
+                    return Ok(());
+                };
+                messages::apply_group_delivered_receipt(
+                    cx.c,
+                    &m.gid,
+                    &from,
+                    &r.delivered_targets,
+                    m.group_seq,
+                    epoch,
+                    cx.now,
+                )?
+            } else if r.r#type == receipt::Type::Read as i32 {
+                // Reciprocal (F070): with our read receipts off we don't show others'.
+                if !selfsync::content_settings(cx.c)?.read_receipts {
+                    return Ok(());
                 }
+                if m.conv_kind == messages::CONV_GROUP {
+                    // Legacy receipts name only an upper bound. In a group we
+                    // can safely credit that exact message, not its predecessors.
+                    let ids = if r.read_message_ids.is_empty() {
+                        std::slice::from_ref(&r.up_to_id)
+                    } else {
+                        &r.read_message_ids
+                    };
+                    messages::apply_group_read_receipt(cx.c, &m.gid, &from, ids, m.group_seq)?
+                } else if let Ok(up_to) = id_from(&r.up_to_id, "receipt") {
+                    messages::apply_receipt(cx.c, &m.gid, &up_to)?
+                } else {
+                    vec![]
+                }
+            } else {
+                return Ok(());
+            };
+            for view in views {
+                cx.evs.push(Event::MessageUpdated {
+                    conv: m.gid,
+                    message: view,
+                });
             }
         }
         Kind::ProfileKey(k) => profile_key(cx, m, &k)?,
@@ -293,8 +411,45 @@ fn typing(cx: &mut Ctx<'_>, conv: Id, account: Id, started: bool) {
 }
 
 fn displayed(cx: &mut Ctx<'_>, m: &Msg<'_>, outgoing: bool, nudge: bool) -> Result<(), MlsError> {
+    match m.content.body.as_ref() {
+        Some(msv_proto::content::content::Body::GiphyGif(gif))
+            if !crate::api::rich_content::valid_gif_id(&gif.id) =>
+        {
+            return Ok(());
+        }
+        Some(msv_proto::content::content::Body::SharedLocation(location))
+            if crate::api::rich_content::location_view(location).is_none()
+                || crate::api::rich_content::live_expiry(
+                    location,
+                    m.content.sent_at_ms,
+                    cx.now,
+                )
+                .is_some_and(|expires| expires <= cx.now) =>
+        {
+            return Ok(());
+        }
+        _ => {}
+    }
     let mid = id_from(&m.content.id, "content id").map_err(rejected)?;
     let from = m.sender.account_id;
+    let clean = if crate::view_once::is_body(m.content) {
+        if !crate::view_once::remember_received(cx.c, &m.gid, &mid)? {
+            return Ok(());
+        }
+        // This account's other devices only get a non-openable sender placeholder.
+        outgoing.then(|| {
+            crate::view_once::placeholder(m.content)
+                .unwrap()
+                .encode_to_vec()
+        })
+    } else if matches!(
+        m.content.body,
+        Some(content::content::Body::SharedObjectCreate(_))
+    ) {
+        Some(crate::api::shared_objects::card(m.content))
+    } else {
+        None
+    };
     let inserted = messages::insert_message(
         cx.c,
         &NewMessage {
@@ -304,7 +459,7 @@ fn displayed(cx: &mut Ctx<'_>, m: &Msg<'_>, outgoing: bool, nudge: bool) -> Resu
             sender_device: &m.sender.device_id,
             outgoing,
             sent_at: m.content.sent_at_ms,
-            content: m.raw,
+            content: clean.as_deref().unwrap_or(m.raw),
             status: if outgoing {
                 MessageStatus::Sent
             } else {
@@ -320,6 +475,17 @@ fn displayed(cx: &mut Ctx<'_>, m: &Msg<'_>, outgoing: bool, nudge: bool) -> Resu
     let Some(view) = messages::get_message(cx.c, &m.gid, &mid)? else {
         return Ok(());
     };
+    if let Some(epoch) = m.receipt_epoch
+        && view.expires_at.is_none_or(|expires| expires > cx.now)
+        && messages::supports_group_delivered(m.content)
+    {
+        if outgoing {
+            // Another device of this account received the original MLS ciphertext.
+            messages::record_delivery_epoch(cx.c, &m.gid, &mid, epoch)?;
+        } else if m.can_queue_delivered {
+            crate::sync::queue_group_delivered(cx.c, &m.gid, &mid, m.group_seq, epoch)?;
+        }
+    }
     let mut after = Vec::new();
     if !outgoing {
         // A message ends the sender's typing indicator.
@@ -437,8 +603,11 @@ fn self_sync(
                 return Ok(());
             };
             if let Some(seq) = messages::mark_read(c, &conv, &up_to)? {
-                // The device that read it sent any receipt.
-                messages::set_receipt_seq(c, &conv, seq)?;
+                // A group marker reflects another device's local inbox order;
+                // it doesn't establish which explicit receipts that device sent.
+                if messages::conversation_kind(c, &conv)? == Some(messages::CONV_DM) {
+                    messages::set_receipt_seq(c, &conv, seq)?;
+                }
                 cx.evs.push(Event::ConversationsChanged);
                 // F153: withdraw notifications the other device made redundant.
                 cx.evs.push(Event::NotificationCleared { conv, up_to });
@@ -477,6 +646,11 @@ fn self_sync(
                 muted: s.muted,
             };
             if messages::set_chat_state(c, &conv, &state)? {
+                cx.evs.push(Event::ConversationsChanged);
+            }
+        }
+        Some(self_sync::Item::DraftState(d)) => {
+            if selfsync::apply_draft(c, &d)? {
                 cx.evs.push(Event::ConversationsChanged);
             }
         }

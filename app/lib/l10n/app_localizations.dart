@@ -122,6 +122,24 @@ abstract class AppLocalizations {
   /// **'Offline'**
   String get presenceOffline;
 
+  /// No description provided for @lastSeenToday.
+  ///
+  /// In en, this message translates to:
+  /// **'Last seen today'**
+  String get lastSeenToday;
+
+  /// No description provided for @lastSeenThisWeek.
+  ///
+  /// In en, this message translates to:
+  /// **'Last seen this week'**
+  String get lastSeenThisWeek;
+
+  /// No description provided for @presenceWithLastSeen.
+  ///
+  /// In en, this message translates to:
+  /// **'{presence} — {lastSeen}'**
+  String presenceWithLastSeen(String presence, String lastSeen);
+
   /// No description provided for @presenceBusy.
   ///
   /// In en, this message translates to:
@@ -595,6 +613,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Privacy'**
   String get sectionPrivacy;
+
+  /// No description provided for @lastSeenSharing.
+  ///
+  /// In en, this message translates to:
+  /// **'Share last seen'**
+  String get lastSeenSharing;
+
+  /// No description provided for @lastSeenSharingHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Only accepted contacts who also share can see ‘today’ or ‘this week’. Off by default.'**
+  String get lastSeenSharingHint;
 
   /// No description provided for @readReceipts.
   ///
@@ -1832,6 +1862,66 @@ abstract class AppLocalizations {
   /// **'Emoji'**
   String get emoji;
 
+  /// No description provided for @giphyPickerTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Search GIPHY'**
+  String get giphyPickerTitle;
+
+  /// No description provided for @giphySearch.
+  ///
+  /// In en, this message translates to:
+  /// **'Search GIFs'**
+  String get giphySearch;
+
+  /// No description provided for @giphySearchDisclosure.
+  ///
+  /// In en, this message translates to:
+  /// **'Searching sends your search terms and IP address to GIPHY. Selecting a GIF sends it as a message.'**
+  String get giphySearchDisclosure;
+
+  /// No description provided for @giphyNoResults.
+  ///
+  /// In en, this message translates to:
+  /// **'No GIFs found.'**
+  String get giphyNoResults;
+
+  /// No description provided for @giphySearchFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'GIPHY search failed. Try again.'**
+  String get giphySearchFailed;
+
+  /// No description provided for @giphyMediaLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'GIPHY GIF'**
+  String get giphyMediaLabel;
+
+  /// No description provided for @giphyLoad.
+  ///
+  /// In en, this message translates to:
+  /// **'Load GIF'**
+  String get giphyLoad;
+
+  /// No description provided for @giphyLoadDisclosure.
+  ///
+  /// In en, this message translates to:
+  /// **'Loading shares your IP address and which GIF you view with GIPHY.'**
+  String get giphyLoadDisclosure;
+
+  /// No description provided for @giphyLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load the GIF.'**
+  String get giphyLoadFailed;
+
+  /// No description provided for @giphyUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'GIPHY GIF unavailable'**
+  String get giphyUnavailable;
+
   /// No description provided for @sendOptions.
   ///
   /// In en, this message translates to:
@@ -2257,6 +2347,78 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Add members'**
   String get addMembers;
+
+  /// No description provided for @groupAdmissionWaiting.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for guardian approval'**
+  String get groupAdmissionWaiting;
+
+  /// No description provided for @groupAdmissionWaitingBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Messages may stay queued until this add is resolved. Ask the guardian to review the request, or stop this device from trying to add these members.'**
+  String get groupAdmissionWaitingBody;
+
+  /// No description provided for @groupAdmissionChecking.
+  ///
+  /// In en, this message translates to:
+  /// **'Checking guardian approval'**
+  String get groupAdmissionChecking;
+
+  /// No description provided for @groupAdmissionCheckingBody.
+  ///
+  /// In en, this message translates to:
+  /// **'This device will continue checking when connected. Messages may stay queued until the add is resolved.'**
+  String get groupAdmissionCheckingBody;
+
+  /// No description provided for @groupAdmissionDenied.
+  ///
+  /// In en, this message translates to:
+  /// **'Guardian declined the member add'**
+  String get groupAdmissionDenied;
+
+  /// No description provided for @groupAdmissionDeniedBody.
+  ///
+  /// In en, this message translates to:
+  /// **'This add did not take effect. Check with the guardian before asking to add these members again.'**
+  String get groupAdmissionDeniedBody;
+
+  /// No description provided for @groupAdmissionExpired.
+  ///
+  /// In en, this message translates to:
+  /// **'Stopped waiting for guardian approval'**
+  String get groupAdmissionExpired;
+
+  /// No description provided for @groupAdmissionExpiredBody.
+  ///
+  /// In en, this message translates to:
+  /// **'This device timed out waiting for approval. To try again, choose Add members.'**
+  String get groupAdmissionExpiredBody;
+
+  /// No description provided for @groupAdmissionFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not complete the member add'**
+  String get groupAdmissionFailed;
+
+  /// No description provided for @groupAdmissionFailedBody.
+  ///
+  /// In en, this message translates to:
+  /// **'The group or the selected accounts may have changed. Review the members before trying again.'**
+  String get groupAdmissionFailedBody;
+
+  /// No description provided for @groupAdmissionStop.
+  ///
+  /// In en, this message translates to:
+  /// **'Stop waiting'**
+  String get groupAdmissionStop;
+
+  /// No description provided for @groupAdmissionStopBody.
+  ///
+  /// In en, this message translates to:
+  /// **'This stops the queued add on this device. It does not withdraw the request from the guardian\'s approval list.'**
+  String get groupAdmissionStopBody;
 
   /// No description provided for @clearHistory.
   ///

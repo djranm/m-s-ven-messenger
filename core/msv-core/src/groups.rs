@@ -39,6 +39,8 @@ pub const MAX_GROUP_ACCOUNTS: usize = 100;
 pub const MAX_NAME_CHARS: usize = 64;
 /// GroupAvatar.image limit.
 pub const MAX_AVATAR_BYTES: usize = 64 << 10;
+/// Maximum pinned message references in one encrypted group context.
+pub const MAX_PINNED_MESSAGES: usize = 32;
 
 /// GroupMeta plus the tenure list.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -53,6 +55,16 @@ impl Meta {
     pub fn decode(bytes: &[u8]) -> Result<Self, MlsError> {
         let mut base =
             GroupMeta::decode(bytes).map_err(|e| MlsError::Rejected(format!("GroupMeta: {e}")))?;
+        let pins = &base.pinned_message_ids;
+        if (!pins.is_empty() && base.kind != MetaKind::Group as i32)
+            || pins.len() > MAX_PINNED_MESSAGES
+            || pins
+                .iter()
+                .enumerate()
+                .any(|(i, id)| id.len() != 16 || pins[..i].contains(id))
+        {
+            return Err(reject("invalid GroupMeta pinned messages"));
+        }
         let tenure = std::mem::take(&mut base.members_by_tenure)
             .iter()
             .map(|a| {
@@ -427,6 +439,11 @@ pub enum Op {
         account: String,
         admin: bool,
     },
+    /// F090: add or remove a group message reference in the encrypted metadata.
+    PinMessage {
+        message_id: Id,
+        pinned: bool,
+    },
     /// Leave: remove our other devices' leaves, then propose our own removal.
     Leave,
     /// F056: new GroupMeta.disappear_after_s (groups: admins; DMs: either side).
@@ -514,6 +531,26 @@ mod tests {
         // Plain GroupMeta readers see the standard fields.
         let g = GroupMeta::decode(m.encode().as_slice()).unwrap();
         assert_eq!(g.name, "g");
+    }
+
+    #[test]
+    fn pins_require_group_admin_and_valid_bounded_ids() {
+        let (mut meta, _) = base();
+        meta.base.pinned_message_ids = vec![vec![4; 16], vec![5; 16]];
+        assert_eq!(Meta::decode(&meta.encode()).unwrap(), meta);
+        assert!(check_commit(&with_meta(info(0, vec![], vec![]), &meta), None).is_ok());
+        assert!(check_commit(&with_meta(info(2, vec![], vec![]), &meta), None).is_err());
+        meta.base.pinned_message_ids.push(vec![4; 16]);
+        assert!(Meta::decode(&meta.encode()).is_err());
+        meta.base.pinned_message_ids = vec![vec![4; 15]];
+        assert!(Meta::decode(&meta.encode()).is_err());
+        meta.base.pinned_message_ids = (0..=MAX_PINNED_MESSAGES)
+            .map(|i| vec![i as u8; 16])
+            .collect();
+        assert!(Meta::decode(&meta.encode()).is_err());
+        meta.base.pinned_message_ids = vec![vec![4; 16]];
+        meta.base.kind = MetaKind::Dm as i32;
+        assert!(Meta::decode(&meta.encode()).is_err());
     }
 
     #[test]

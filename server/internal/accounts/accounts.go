@@ -184,7 +184,9 @@ func (s *Service) Register(ctx context.Context, req *wirepb.RegisterAccount) (*w
 		}
 		notify, err = s.Contacts.LinkTx(ctx, tx, cert.AccountID, [16]byte(inviter))
 		if _, ok := errors.AsType[*apierr.Error](err); ok {
-			// E.g. the inviter's roster is full: register anyway, without the contact.
+			// E.g. the inviter's roster is full or guardian approval is pending:
+			// register anyway without the contact. A pending approval survives for
+			// the newly registered pair, which can use the normal contact flow.
 			s.log().Info("invite contact skipped", "inviter", fmt.Sprintf("%x", inviter), "err", err)
 			return nil
 		}
@@ -365,9 +367,11 @@ func (s *Service) Seen(ctx context.Context, dev [16]byte) error {
 func (s *Service) GetAccount(ctx context.Context, acct [16]byte) (*wirepb.AccountInfo, error) {
 	info := &wirepb.AccountInfo{AccountId: acct[:]}
 	var email sql.NullString
-	err := s.DB.QueryRowContext(ctx, `SELECT email, discoverable, busy FROM accounts WHERE id = ?`, acct[:]).
-		Scan(&email, &info.Discoverable, &info.Busy)
+	var sharing bool
+	err := s.DB.QueryRowContext(ctx, `SELECT email, discoverable, busy, last_seen_sharing FROM accounts WHERE id = ?`, acct[:]).
+		Scan(&email, &info.Discoverable, &info.Busy, &sharing)
 	info.Email = email.String
+	info.LastSeenSharing = &sharing
 	return info, err
 }
 

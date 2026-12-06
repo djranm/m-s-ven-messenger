@@ -454,6 +454,18 @@ pub async fn http_request(
     headers: &[(&str, &str)],
     body: &[u8],
 ) -> Result<HttpResponse> {
+    http_request_bounded(server_url, tls, method, path, headers, body, None).await
+}
+
+pub(crate) async fn http_request_bounded(
+    server_url: &str,
+    tls: &Arc<ClientConfig>,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &[u8],
+    response_limit: Option<usize>,
+) -> Result<HttpResponse> {
     let t = parse_url(server_url)?;
     let tcp = tokio::time::timeout(
         CONNECT_TIMEOUT,
@@ -500,13 +512,34 @@ pub async fn http_request(
     tls_stream.flush().await?;
 
     let mut raw = Vec::new();
-    tokio::time::timeout(Duration::from_secs(60), tls_stream.read_to_end(&mut raw))
-        .await
-        .map_err(|_| CoreError::network("http read timeout"))??;
+    tokio::time::timeout(Duration::from_secs(60), async {
+        match response_limit {
+            Some(limit) => {
+                // Bound the entire HTTP response, allowing a small fixed header budget.
+                let limit = limit.saturating_add(16 * 1024);
+                tls_stream
+                    .take((limit as u64).saturating_add(1))
+                    .read_to_end(&mut raw)
+                    .await?;
+                if raw.len() > limit {
+                    return Err(CoreError::network("HTTP response exceeds size limit"));
+                }
+            }
+            None => {
+                tls_stream.read_to_end(&mut raw).await?;
+            }
+        }
+        Ok::<_, CoreError>(())
+    })
+    .await
+    .map_err(|_| CoreError::network("http read timeout"))??;
 
     let Some(split) = raw.windows(4).position(|w| w == b"\r\n\r\n") else {
         return Err(CoreError::network("malformed HTTP response"));
     };
+    if response_limit.is_some() && split > 16 * 1024 {
+        return Err(CoreError::network("HTTP headers exceed size limit"));
+    }
     let hdr_str = String::from_utf8_lossy(&raw[..split]);
     let mut lines = hdr_str.lines();
     let status = lines
@@ -534,6 +567,9 @@ pub async fn http_request(
     } else {
         raw_body.to_vec()
     };
+    if response_limit.is_some_and(|limit| body_out.len() > limit) {
+        return Err(CoreError::network("HTTP body exceeds size limit"));
+    }
     Ok(HttpResponse {
         status,
         headers: resp_headers,

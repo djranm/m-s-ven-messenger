@@ -26,7 +26,7 @@ modern core:
 |---|---|
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Design: decisions, crypto, linking, delivery, bots, calls, push, roadmap |
 | [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) | What's protected from whom, non-goals, security invariants |
-| [`instant_messaging_feature_catalog.xlsx`](instant_messaging_feature_catalog.xlsx) | 278 catalogued features with scope decisions, priority group and implementation sequence |
+| [`instant_messaging_feature_catalog.xlsx`](instant_messaging_feature_catalog.xlsx) | 279 catalogued features with scope decisions, priority group and implementation sequence |
 | [`proto/`](proto/) | Protocol schemas: `wire/v1` (client↔server) and `content/v1` (inside E2EE) |
 | [`server/`](server/) | `msvd`, the Go server |
 | [`docs/OPERATIONS.md`](docs/OPERATIONS.md) | Self-hosted deployment, admin CLI, online SQLite backups, restore drill |
@@ -49,15 +49,17 @@ field; issue numbers no longer follow the sequence):
 | M2 · Devices & groups | Device linking/revocation, sync, group chats, roles, reactions, safety numbers |
 | M3 · Messaging essentials | Replies, edits, deletes, mentions, Markdown, search, permalinks, disappearing messages, … |
 | M4 · Android, media & recovery | Android, built-in UnifiedPush, attachments, voice/video notes, backups + recovery key, history transfer |
-| M5 · 1:1 calls | Audio and video calls, E2EE via SFrame keyed from MLS |
-| M6 · Shared objects & extras | Checklists, events, polls, collaborative notes, webxdc mini apps, watch-together, location, push-to-talk, … |
+| M5 · Shared objects & extras | Checklists, polls, collaborative notes, webxdc mini apps, whiteboard, location, GIPHY GIF search, … |
+| M6 · 1:1 calls | Audio and video calls, E2EE via SFrame keyed from MLS, push-to-talk, screen sharing |
 | M7 · Group calls | Small group calls through an SFU built into `msvd` |
 | M8 · Bots | Bot accounts as E2EE members via `msv-botd` |
 | M9 · Bridges | Bridges to other networks and a unified inbox (design deferred) |
+| M10 · Events, calendar & watch-together | Events and RSVPs, `.ics` calendar export and local app integration, synchronized media playback |
 
 The first release (v1.0, the MVP) is cut **after M4**. Each later milestone gets
-its own release: M5 is v1.1, through M9 at v1.5. Release-mode builds before M4
-are for testing; they are not the MVP.
+its own release: M5 is v1.1, through M10 at v1.6. M5 will not ship until generic
+webxdc apps can run in a verified sandbox on Android, Linux, macOS, and Windows.
+Release-mode builds before M4 are for testing; they are not the MVP.
 
 ## Local release builds
 
@@ -139,6 +141,14 @@ cd core && MSVD_BIN=/tmp/msvd cargo test -p msv-core    # unit + e2e (MSV_TEST_T
 cd app && flutter test                                  # widget tests on an in-memory FakeCore
 cd app && flutter run -d linux                          # real core; add --demo for the FakeCore
 ```
+
+Configure GIPHY with `--dart-define=GIPHY_SEARCH_API_KEY=...` for the opt-in
+picker and `--dart-define=GIPHY_LOOKUP_API_KEY=...` for recipient-initiated loads.
+A missing key disables that surface. Provision authorized client keys per
+platform and integration section, and confirm the search-only picker and
+recipient loading flow with GIPHY before release. Production use may require
+approval for higher quotas. Compiled clients expose these keys; do not use a
+secret server credential.
 
 The app builds the Rust library itself (CMake on Linux/Windows, CocoaPods on macOS,
 Gradle on Android). On Windows, install Strawberry Perl and set

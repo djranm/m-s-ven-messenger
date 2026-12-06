@@ -53,6 +53,36 @@ void main() {
     expect(members.map((m) => m.accountId), contains(t.core.sam));
   });
 
+  testWidgets('requester sees guardian status and can stop waiting', (tester) async {
+    final t = await pumpApp(tester);
+    await openGroupInfo(tester, 'Family');
+
+    t.core.simulateGroupAdmission(t.core.family,
+        const GroupAdmission(token: '1', state: GroupAdmissionState.waiting));
+    await tester.pumpAndSettle();
+    expect(find.text('Waiting for guardian approval'), findsOneWidget);
+    expect(tester.widget<TextButton>(find.widgetWithText(TextButton, 'Add')).onPressed, isNull);
+
+    await tester.tap(find.widgetWithText(TextButton, 'Stop waiting'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('does not withdraw the request'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Stop waiting'));
+    await tester.pumpAndSettle();
+    expect(find.text('Waiting for guardian approval'), findsNothing);
+
+    t.core.simulateGroupAdmission(t.core.family,
+        const GroupAdmission(token: '2', state: GroupAdmissionState.denied));
+    await tester.pumpAndSettle();
+    expect(find.text('Guardian declined the member add'), findsOneWidget);
+    expect(tester.widget<TextButton>(find.widgetWithText(TextButton, 'Add')).onPressed, isNotNull);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(MaterialBanner, 'Guardian declined the member add'), findsOneWidget);
+    await tester.tap(find.widgetWithText(TextButton, 'Group info'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('This add did not take effect'), findsOneWidget);
+  });
+
   testWidgets('admin: rename and disappearing timer', (tester) async {
     final t = await pumpApp(tester);
     await openGroupInfo(tester, 'Family');

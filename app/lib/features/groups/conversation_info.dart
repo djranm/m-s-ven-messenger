@@ -1,5 +1,7 @@
 // Chat/group info: members and roles, admin actions, rename, avatar,
 // disappearing timer, mute/pin/archive, leave, clear history.
+import 'dart:async';
+
 import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -26,25 +28,37 @@ class ConversationInfoScreen extends StatefulWidget {
 class _ConversationInfoScreenState extends State<ConversationInfoScreen> {
   late final AppController app = context.read<AppController>();
   List<MemberView>? _members;
+  int? _memberCount;
+  GroupAdmissionState? _admissionState;
+  int _loadGeneration = 0;
 
   @override
-  void initState() {
-    super.initState();
-    _loadMembers();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final c = context.watch<AppController>().conversation(widget.conv);
+    // Commits complete asynchronously. Refresh the displayed roster too, not
+    // just the conversation header, when a pending add finishes.
+    if (c != null && c.kind == ConversationKind.group &&
+        (_memberCount != c.members || _admissionState != c.groupAdmission?.state)) {
+      _memberCount = c.members;
+      _admissionState = c.groupAdmission?.state;
+      unawaited(_loadMembers());
+    }
   }
 
   Future<void> _loadMembers() async {
     final c = app.conversation(widget.conv);
     if (c == null || c.kind != ConversationKind.group) return;
+    final load = ++_loadGeneration;
     try {
       final m = await app.groupMembers(widget.conv);
       m.sort((a, b) {
         if (a.role != b.role) return a.role == GroupRole.admin ? -1 : 1;
         return app.nameOf(a.accountId).compareTo(app.nameOf(b.accountId));
       });
-      if (mounted) setState(() => _members = m);
+      if (mounted && load == _loadGeneration) setState(() => _members = m);
     } on CoreError catch (e) {
-      if (mounted) {
+      if (mounted && load == _loadGeneration) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
       }
     }
@@ -53,6 +67,37 @@ class _ConversationInfoScreenState extends State<ConversationInfoScreen> {
   Future<void> _act(Future<void> Function() f) async {
     await guard(context, f);
     await _loadMembers();
+  }
+
+  Future<void> _stopWaiting(GroupAdmission admission) async {
+    final l = context.l10n;
+    if (await confirm(context, title: l.groupAdmissionStop,
+        body: l.groupAdmissionStopBody, action: l.groupAdmissionStop) && mounted) {
+      await guard(context, () => app.core.cancelGroupAdmission(widget.conv, admission.token));
+    }
+  }
+
+  Widget _admissionTile(GroupAdmission admission) {
+    final l = context.l10n;
+    final (title, body) = switch (admission.state) {
+      GroupAdmissionState.waiting => (l.groupAdmissionWaiting, l.groupAdmissionWaitingBody),
+      GroupAdmissionState.checking => (l.groupAdmissionChecking, l.groupAdmissionCheckingBody),
+      GroupAdmissionState.denied => (l.groupAdmissionDenied, l.groupAdmissionDeniedBody),
+      GroupAdmissionState.expired => (l.groupAdmissionExpired, l.groupAdmissionExpiredBody),
+      GroupAdmissionState.failed => (l.groupAdmissionFailed, l.groupAdmissionFailedBody),
+    };
+    return ListTile(
+      leading: const Icon(Icons.shield_outlined),
+      title: Text(title),
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(body),
+          if (admission.state == GroupAdmissionState.waiting)
+            TextButton(onPressed: () => _stopWaiting(admission), child: Text(l.groupAdmissionStop)),
+        ],
+      ),
+    );
   }
 
   Future<void> _pickAvatar() async {
@@ -210,7 +255,7 @@ class _ConversationInfoScreenState extends State<ConversationInfoScreen> {
                     ? TextButton.icon(
                         icon: const Icon(Icons.person_add_alt_1_outlined),
                         label: Text(context.l10n.add),
-                        onPressed: () async {
+                        onPressed: c.groupAdmission?.pending == true ? null : () async {
                           final picked = await pickContacts(context,
                               title: context.l10n.addMembers,
                               exclude: {...?_members?.map((m) => m.accountId)});
@@ -221,7 +266,9 @@ class _ConversationInfoScreenState extends State<ConversationInfoScreen> {
                       )
                     : null,
               ),
+              if (c.groupAdmission case final admission?) _admissionTile(admission),
               if (_members == null)
+
                 const Padding(
                   padding: EdgeInsets.all(16),
                   child: Center(child: CircularProgressIndicator()),
@@ -247,7 +294,7 @@ class _ConversationInfoScreenState extends State<ConversationInfoScreen> {
               ListTile(
                 leading: Icon(Icons.logout, color: t.colorScheme.error),
                 title: Text(context.l10n.leaveGroup, style: TextStyle(color: t.colorScheme.error)),
-                onTap: () async {
+                onTap: c.groupAdmission?.pending == true ? null : () async {
                   if (await confirm(context,
                       title: context.l10n.leaveGroupTitle(c.title),
                       body: admin ? context.l10n.leaveGroupAdminNote : null,

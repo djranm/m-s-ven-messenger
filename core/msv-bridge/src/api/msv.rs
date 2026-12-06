@@ -216,6 +216,14 @@ pub async fn busy() -> Result<bool, CoreError> {
     with(|o| async move { o.core.busy().await }).await
 }
 
+pub async fn set_last_seen_sharing(enabled: bool) -> Result<(), CoreError> {
+    with(|o| async move { o.core.set_last_seen_sharing(enabled).await }).await
+}
+
+pub async fn last_seen_sharing() -> Result<bool, CoreError> {
+    with(|o| async move { o.core.last_seen_sharing().await }).await
+}
+
 pub async fn settings() -> Result<Settings, CoreError> {
     with(|o| async move { o.core.settings().await })
         .await
@@ -289,6 +297,330 @@ pub async fn send_text(conv: Vec<u8>, text: SendText) -> Result<Vec<u8>, CoreErr
     with(|o| async move { o.core.send_text(c, text).await })
         .await
         .map(|m| m.to_vec())
+}
+
+pub async fn cancel_group_admission(conv: Vec<u8>, token: String) -> Result<(), CoreError> {
+    let conv = id(&conv, "conversation id")?;
+    with(|o| async move { o.core.cancel_group_admission(conv, token).await }).await
+}
+
+pub async fn guardian_approvals(
+    after_id: Option<Vec<u8>>,
+) -> Result<GuardianApprovalsPage, CoreError> {
+    let after_id = opt_id(after_id, "approval cursor")?;
+    with(|o| async move { o.core.guardian_approvals(after_id).await })
+        .await
+        .map(|page| GuardianApprovalsPage {
+            next_after_id: page.next_after_id.map(|id| id.to_vec()),
+            approvals: page
+                .approvals
+                .into_iter()
+                .map(|a| GuardianApproval {
+                    id: a.id.to_vec(),
+                    supervised_account_id: a.supervised_account_id.to_vec(),
+                    requester_account_id: a.requester_account_id.to_vec(),
+                    kind: match a.kind {
+                        mc::GuardianApprovalKind::Contact => "contact",
+                        mc::GuardianApprovalKind::GroupAdd => "group_add",
+                        _ => "unknown",
+                    }
+                    .into(),
+                    state: match a.state {
+                        mc::GuardianApprovalState::Pending => "pending",
+                        mc::GuardianApprovalState::Approved => "approved",
+                        mc::GuardianApprovalState::Denied => "denied",
+                        _ => "unknown",
+                    }
+                    .into(),
+                    contact_account_id: a.contact_account_id.map(|id| id.to_vec()),
+                    group_id: a.group_id.map(|id| id.to_vec()),
+                    group_account_ids: a.group_account_ids.into_iter().map(|id| id.to_vec()).collect(),
+                    added_account_ids: a
+                        .added_account_ids
+                        .into_iter()
+                        .map(|id| id.to_vec())
+                        .collect(),
+                    expires_at: a.expires_at_ms,
+                })
+                .collect(),
+        })
+}
+
+pub async fn decide_guardian_approval(
+    approval_id: Vec<u8>,
+    approve: bool,
+) -> Result<(), CoreError> {
+    let approval_id = id(&approval_id, "approval id")?;
+    with(|o| async move { o.core.decide_guardian_approval(approval_id, approve).await }).await
+}
+
+pub async fn set_message_pinned(
+    conv: Vec<u8>,
+    message_id: Vec<u8>,
+    pinned: bool,
+) -> Result<(), CoreError> {
+    let conv = id(&conv, "conversation id")?;
+    let message_id = id(&message_id, "message id")?;
+    with(|o| async move { o.core.set_message_pinned(conv, message_id, pinned).await }).await
+}
+
+pub async fn pinned_messages(conv: Vec<u8>) -> Result<Vec<Vec<u8>>, CoreError> {
+    let conv = id(&conv, "conversation id")?;
+    with(|o| async move { o.core.pinned_messages(conv).await })
+        .await
+        .map(|ids| ids.into_iter().map(|id| id.to_vec()).collect())
+}
+
+pub async fn draft(conv: Vec<u8>) -> Result<Option<Draft>, CoreError> {
+    let conv = id(&conv, "conversation id")?;
+    with(|o| async move { o.core.draft(conv).await })
+        .await
+        .map(|draft| {
+            draft.map(|draft| Draft {
+                text: draft.body,
+                reply_to: draft.reply_to.map(|m| m.to_vec()),
+                mentions: draft.mentions.into_iter().map(Into::into).collect(),
+            })
+        })
+}
+
+pub async fn set_draft(conv: Vec<u8>, draft: Option<Draft>) -> Result<(), CoreError> {
+    let conv = id(&conv, "conversation id")?;
+    let draft = draft
+        .map(|d| {
+            Ok::<_, CoreError>(mc::Draft {
+                body: d.text,
+                markdown: true,
+                reply_to: opt_id(d.reply_to, "reply target")?,
+                mentions: d
+                    .mentions
+                    .into_iter()
+                    .map(TryInto::try_into)
+                    .collect::<Result<_, _>>()?,
+            })
+        })
+        .transpose()?;
+    with(|o| async move { o.core.set_draft(conv, draft).await }).await
+}
+
+pub async fn forward_message(
+    source: Vec<u8>,
+    message_id: Vec<u8>,
+    destination: Vec<u8>,
+) -> Result<Vec<u8>, CoreError> {
+    let source = id(&source, "source conversation")?;
+    let message_id = id(&message_id, "message id")?;
+    let destination = id(&destination, "destination conversation")?;
+    with(|o| async move {
+        o.core
+            .forward_message(source, message_id, destination)
+            .await
+    })
+    .await
+    .map(|m| m.to_vec())
+}
+
+pub async fn message_receipts(
+    conv: Vec<u8>,
+    message_id: Vec<u8>,
+) -> Result<Vec<MessageReceipt>, CoreError> {
+    let conv = id(&conv, "conversation id")?;
+    let message_id = id(&message_id, "message id")?;
+    with(|o| async move { o.core.message_receipts(conv, message_id).await })
+        .await
+        .map(|receipts| {
+            receipts
+                .into_iter()
+                .map(|receipt| MessageReceipt {
+                    account_id: receipt.account_id.to_vec(),
+                    read: receipt.status == mc::ReceiptStatus::Read,
+                })
+                .collect()
+        })
+}
+
+pub async fn send_batch_attachments(
+    conv: Vec<u8>,
+    files: Vec<SendAttachment>,
+    reply_to: Option<Vec<u8>>,
+    urgent: bool,
+    silent: bool,
+    progress: StreamSink<BatchAttachmentProgress>,
+) -> Result<(), CoreError> {
+    let conv = id(&conv, "conversation id")?;
+    let reply_to = opt_id(reply_to, "reply target")?;
+    let files = files
+        .into_iter()
+        .map(TryInto::try_into)
+        .collect::<Result<_, _>>()?;
+    with(|o| async move {
+        let result = o
+            .core
+            .send_batch_attachments_with_progress(
+                conv,
+                mc::SendBatchAttachments {
+                    files,
+                    reply_to,
+                    urgent,
+                    silent,
+                },
+                |stage| {
+                    use mc::BatchAttachmentProgress as P;
+                    let (index, stage, error) = match stage {
+                        P::Uploading { index } => (index, "Uploading", None),
+                        P::Uploaded { index } => (index, "Uploaded", None),
+                        P::Failed(error) => (error.index, "Failed", Some(error.error)),
+                    };
+                    let _ = progress.add(BatchAttachmentProgress {
+                        index,
+                        stage: stage.into(),
+                        error,
+                        result: None,
+                    });
+                },
+            )
+            .await?;
+        let result = SendBatchAttachmentsResult {
+            message_id: result.message_id.map(|id| id.to_vec()),
+            failures: result
+                .failures
+                .into_iter()
+                .map(|f| BatchAttachmentFailure {
+                    index: f.index,
+                    error: f.error,
+                })
+                .collect(),
+        };
+        let _ = progress.add(BatchAttachmentProgress {
+            index: 0,
+            stage: "Complete".into(),
+            error: None,
+            result: Some(result),
+        });
+        Ok(())
+    })
+    .await
+}
+
+pub async fn download_batch_attachment(
+    conv: Vec<u8>,
+    message_id: Vec<u8>,
+    index: u32,
+) -> Result<Vec<u8>, CoreError> {
+    let conv = id(&conv, "conversation id")?;
+    let message_id = id(&message_id, "message id")?;
+    with(|o| async move {
+        o.core
+            .download_batch_attachment(conv, message_id, index)
+            .await
+    })
+    .await
+}
+
+pub async fn create_shared_object(conv: Vec<u8>, init_json: String) -> Result<Vec<u8>, CoreError> {
+    let conv = id(&conv, "conversation id")?;
+    let init: mc::shared_objects::SharedObjectInit = serde_json::from_str(&init_json)
+        .map_err(|_| CoreError::invalid("invalid shared object data"))?;
+    with(|o| async move { o.core.create_shared_object(conv, init) })
+        .await
+        .map(|id| id.to_vec())
+}
+
+pub async fn edit_shared_object(
+    conv: Vec<u8>,
+    message_id: Vec<u8>,
+    edit_json: String,
+) -> Result<(), CoreError> {
+    let conv = id(&conv, "conversation id")?;
+    let message_id = id(&message_id, "shared object id")?;
+    let edit: mc::shared_objects::SharedObjectEdit = serde_json::from_str(&edit_json)
+        .map_err(|_| CoreError::invalid("invalid shared object edit"))?;
+    with(|o| async move { o.core.edit_shared_object(conv, message_id, edit) }).await
+}
+
+pub async fn shared_object(
+    conv: Vec<u8>,
+    message_id: Vec<u8>,
+) -> Result<Option<String>, CoreError> {
+    let conv = id(&conv, "conversation id")?;
+    let message_id = id(&message_id, "shared object id")?;
+    let view = with(|o| async move { o.core.shared_object(conv, message_id) }).await?;
+    view.map(|v| serde_json::to_string(&v))
+        .transpose()
+        .map_err(|_| CoreError::invalid("could not render shared object"))
+}
+
+pub async fn webxdc_updates(conv: Vec<u8>, attachment: Vec<u8>) -> Result<Vec<String>, CoreError> {
+    let conv = id(&conv, "conversation id")?;
+    let attachment = id(&attachment, "attachment id")?;
+    with(|o| async move { o.core.webxdc_updates(conv, attachment) }).await
+}
+
+pub async fn append_webxdc_update(
+    conv: Vec<u8>,
+    attachment: Vec<u8>,
+    payload_json: String,
+) -> Result<(), CoreError> {
+    let conv = id(&conv, "conversation id")?;
+    let attachment = id(&attachment, "attachment id")?;
+    with(|o| async move { o.core.append_webxdc_update(conv, attachment, payload_json) }).await
+}
+
+pub async fn send_view_once(conv: Vec<u8>, data: Vec<u8>) -> Result<Vec<u8>, CoreError> {
+    let conv = id(&conv, "conversation id")?;
+    with(|o| async move {
+        o.core
+            .send_view_once(
+                conv,
+                mc::SendViewOnce {
+                    data,
+                    ..Default::default()
+                },
+            )
+            .await
+    })
+    .await
+    .map(|id| id.to_vec())
+}
+
+pub async fn open_view_once(
+    conv: Vec<u8>,
+    message_id: Vec<u8>,
+) -> Result<OpenedViewOnce, CoreError> {
+    let conv = id(&conv, "conversation id")?;
+    let message_id = id(&message_id, "message id")?;
+    with(|o| async move { o.core.open_view_once(conv, message_id).await })
+        .await
+        .map(|value| OpenedViewOnce {
+            data: value.data,
+            kind: value.kind.into(),
+            mime_type: value.mime_type,
+        })
+}
+
+pub async fn send_giphy_gif(conv: Vec<u8>, gif_id: String) -> Result<Vec<u8>, CoreError> {
+    let conv = id(&conv, "conversation id")?;
+    with(|o| async move { o.core.send_giphy_gif(conv, gif_id).await })
+        .await
+        .map(|m| m.to_vec())
+}
+
+pub async fn send_location(
+    conv: Vec<u8>,
+    latitude: f64,
+    longitude: f64,
+    session_id: Option<Vec<u8>>,
+    expires_at: Option<i64>,
+) -> Result<Vec<u8>, CoreError> {
+    let conv = id(&conv, "conversation id")?;
+    let session_id = opt_id(session_id, "location session")?;
+    with(|o| async move {
+        o.core
+            .send_location(conv, latitude, longitude, session_id, expires_at)
+            .await
+    })
+    .await
+    .map(|m| m.to_vec())
 }
 
 pub async fn edit(conv: Vec<u8>, message_id: Vec<u8>, new_body: String) -> Result<(), CoreError> {

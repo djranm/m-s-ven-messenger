@@ -131,6 +131,23 @@ impl Msvd {
         String::from_utf8(out.stdout).unwrap().trim().to_string()
     }
 
+    pub fn supervise(&self, ward: [u8; 16], guardian: [u8; 16]) {
+        let out = Command::new(msvd_bin())
+            .args(["users", "supervise", "-config"])
+            .arg(&self.config)
+            .arg("-id")
+            .arg(uuid::Uuid::from_bytes(ward).to_string())
+            .arg("-guardian")
+            .arg(uuid::Uuid::from_bytes(guardian).to_string())
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "msvd users supervise: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
     pub fn url(&self) -> String {
         format!("wss://localhost:{}/v1/stream", self.port)
     }

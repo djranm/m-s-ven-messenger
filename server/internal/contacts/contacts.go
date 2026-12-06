@@ -14,6 +14,7 @@ import (
 
 	"github.com/djranm/m-s-ven-messenger/server/gen/wirepb"
 	"github.com/djranm/m-s-ven-messenger/server/internal/apierr"
+	"github.com/djranm/m-s-ven-messenger/server/internal/guardians"
 	"github.com/djranm/m-s-ven-messenger/server/internal/hub"
 	"github.com/djranm/m-s-ven-messenger/server/internal/store"
 )
@@ -102,6 +103,9 @@ func (s *Service) Request(ctx context.Context, me AccountID, email string) error
 			if err := s.checkRoster(ctx, tx, me, them); err != nil {
 				return nil, err
 			}
+			if err := guardians.Contact(ctx, tx, s.Now(), me, them, false); err != nil {
+				return nil, err
+			}
 			if _, err := tx.ExecContext(ctx,
 				`INSERT INTO contacts(a, b, state, requested_by, created_at) VALUES (?, ?, ?, ?, ?)`,
 				a[:], b[:], statePending, me[:], s.Now().UnixMilli()); err != nil {
@@ -114,7 +118,7 @@ func (s *Service) Request(ctx context.Context, me AccountID, email string) error
 		case err != nil:
 			return nil, err
 		case (state == statePending || state == stateDeclined) && AccountID(by) == them:
-			return accept(ctx, tx, me, them) // they asked first (even if I declined): accept
+			return s.accept(ctx, tx, me, them) // they asked first (even if I declined): accept
 		default:
 			return nil, nil // already pending from me, or already accepted
 		}
@@ -135,7 +139,10 @@ func (s *Service) Respond(ctx context.Context, me, from AccountID, ok bool) erro
 			return nil, apierr.NotFound("no pending request")
 		}
 		if ok {
-			return accept(ctx, tx, me, from)
+			return s.accept(ctx, tx, me, from)
+		}
+		if err := guardians.ClearContact(ctx, tx, me, from); err != nil {
+			return nil, err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE contacts SET state = ? WHERE a = ? AND b = ?`, stateDeclined, a[:], b[:]); err != nil {
 			return nil, err
@@ -145,7 +152,10 @@ func (s *Service) Respond(ctx context.Context, me, from AccountID, ok bool) erro
 	})
 }
 
-func accept(ctx context.Context, tx *sql.Tx, me, them AccountID) ([]notification, error) {
+func (s *Service) accept(ctx context.Context, tx *sql.Tx, me, them AccountID) ([]notification, error) {
+	if err := guardians.Contact(ctx, tx, s.Now(), me, them, true); err != nil {
+		return nil, err
+	}
 	a, b := pair(me, them)
 	if _, err := tx.ExecContext(ctx, `UPDATE contacts SET state = ? WHERE a = ? AND b = ?`, stateAccepted, a[:], b[:]); err != nil {
 		return nil, err
@@ -192,6 +202,9 @@ func (s *Service) link(ctx context.Context, tx *sql.Tx, me, them AccountID) ([]n
 		if err := s.checkRoster(ctx, tx, me, them); err != nil {
 			return nil, err
 		}
+		if err := guardians.Contact(ctx, tx, s.Now(), me, them, true); err != nil {
+			return nil, err
+		}
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO contacts(a, b, state, requested_by, created_at) VALUES (?, ?, ?, ?, ?)`,
 			a[:], b[:], stateAccepted, me[:], s.Now().UnixMilli()); err != nil {
@@ -206,7 +219,7 @@ func (s *Service) link(ctx context.Context, tx *sql.Tx, me, them AccountID) ([]n
 	case state == stateAccepted:
 		return nil, nil
 	default: // pending or declined, either direction
-		return accept(ctx, tx, me, them)
+		return s.accept(ctx, tx, me, them)
 	}
 }
 
@@ -336,6 +349,9 @@ func (s *Service) Remove(ctx context.Context, me, other AccountID) error {
 }
 
 func removeEdge(ctx context.Context, tx *sql.Tx, me, other AccountID) ([]notification, error) {
+	if err := guardians.ClearContact(ctx, tx, me, other); err != nil {
+		return nil, err
+	}
 	a, b := pair(me, other)
 	var state int
 	err := tx.QueryRowContext(ctx, `DELETE FROM contacts WHERE a = ? AND b = ? RETURNING state`, a[:], b[:]).Scan(&state)
@@ -470,11 +486,19 @@ func AcceptedOf(ctx context.Context, q store.Querier, acct AccountID) ([]Account
 // mutate runs fn in a transaction, then pushes the resulting notifications.
 func (s *Service) mutate(ctx context.Context, fn func(*sql.Tx) ([]notification, error)) error {
 	var notes []notification
+	var needsApproval bool
 	err := s.DB.Tx(ctx, func(tx *sql.Tx) error {
 		var err error
 		notes, err = fn(tx)
+		needsApproval = errors.Is(err, guardians.ErrRequired)
+		if needsApproval {
+			return nil // persist the approval request, not the contact operation
+		}
 		return err
 	})
+	if err == nil && needsApproval {
+		return guardians.ErrRequired
+	}
 	if err != nil || len(notes) == 0 {
 		return err
 	}

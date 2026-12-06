@@ -180,6 +180,10 @@ impl From<mc::PresenceView> for PresenceView {
             overall: p.overall.into(),
             device: p.device.map(Into::into),
             busy: p.busy,
+            last_seen: p.last_seen.map(|s| match s {
+                mc::LastSeen::Today => LastSeen::Today,
+                mc::LastSeen::ThisWeek => LastSeen::ThisWeek,
+            }),
         }
     }
 }
@@ -322,6 +326,16 @@ impl From<mc::ConversationView> for ConversationView {
             my_role: c.my_role.into(),
             peer: c.peer.map(bytes),
             read_up_to: c.read_up_to.map(bytes),
+            group_admission: c.group_admission.map(|a| GroupAdmission {
+                token: a.token,
+                state: match a.state {
+                    mc::GroupAdmissionState::Waiting => GroupAdmissionState::Waiting,
+                    mc::GroupAdmissionState::Checking => GroupAdmissionState::Checking,
+                    mc::GroupAdmissionState::Denied => GroupAdmissionState::Denied,
+                    mc::GroupAdmissionState::Expired => GroupAdmissionState::Expired,
+                    mc::GroupAdmissionState::Failed => GroupAdmissionState::Failed,
+                },
+            }),
         }
     }
 }
@@ -479,6 +493,11 @@ impl From<mc::MessageBody> for MessageBody {
             link_preview: None,
             attachment: None,
             system: None,
+            gif_id: None,
+            location: None,
+            view_once_kind: None,
+            view_once_available: false,
+            batch_attachments: Vec::new(),
         };
         match b {
             mc::MessageBody::Text {
@@ -495,6 +514,35 @@ impl From<mc::MessageBody> for MessageBody {
                 attachment: Some(a.into()),
                 ..body(MessageBodyKind::Attachment)
             },
+            mc::MessageBody::GiphyGif(gif_id) => MessageBody {
+                gif_id: Some(gif_id),
+                ..body(MessageBodyKind::GiphyGif)
+            },
+            mc::MessageBody::Location(location) => MessageBody {
+                location: Some(LocationView {
+                    latitude_e7: location.latitude_e7,
+                    longitude_e7: location.longitude_e7,
+                    session_id: location.session_id.map(bytes),
+                    expires_at: location.expires_at,
+                }),
+                ..body(MessageBodyKind::Location)
+            },
+            mc::MessageBody::BatchAttachments(entries) => MessageBody {
+                batch_attachments: entries
+                    .into_iter()
+                    .map(|entry| BatchAttachmentView {
+                        index: entry.index,
+                        attachment: entry.attachment.into(),
+                    })
+                    .collect(),
+                ..body(MessageBodyKind::BatchAttachments)
+            },
+            mc::MessageBody::ViewOnce(media) => MessageBody {
+                view_once_kind: Some(media.kind.into()),
+                view_once_available: media.available,
+                ..body(MessageBodyKind::ViewOnce)
+            },
+            mc::MessageBody::SharedObject => body(MessageBodyKind::SharedObject),
             mc::MessageBody::Nudge => body(MessageBodyKind::Nudge),
             mc::MessageBody::System(e) => match system_event(e) {
                 Some(e) => MessageBody {

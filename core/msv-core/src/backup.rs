@@ -10,17 +10,21 @@
 use chacha20poly1305::XChaCha20Poly1305;
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use msv_proto::content;
-use prost::Message as _;
+use prost::{Message as _, encoding};
 use rusqlite::{Connection, params};
 use sha2::{Digest, Sha256, Sha512};
+use std::collections::{HashMap, HashSet};
 use zeroize::Zeroizing;
 
+use crate::api::{shared_objects as shared, types::MessageStatus};
 use crate::error::{CoreError, Result};
 use crate::keys::{Id, id_from, random_bytes};
 use crate::messages;
 use crate::profile;
 use crate::selfsync;
+use crate::shared_objects::SharedObject;
 use crate::storage::{self, Identity, ServerPin};
+use crate::webxdc::updates::{self, DocumentHistory};
 
 pub const KV_RECOVERY_KEY: &str = "recovery_key";
 pub const KV_LAST_BACKUP_AT: &str = "last_backup_at";
@@ -29,6 +33,12 @@ const BACKUP_MAGIC: &[u8; 4] = b"MSVK";
 const BACKUP_VERSION: u8 = 1;
 const BACKUP_HEADER_LEN: usize = 4 + 1 + 16 + 24;
 const BACKUP_INFO: &[u8] = b"msv/backup/v1";
+
+// Optional repeated DocumentHistory field on the encrypted BackupArchive wire format.
+// Kept in the Rust archive codec (not Content); older readers skip this field.
+const WEBXDC_HISTORY_TAG: u32 = 18;
+const MAX_WEBXDC_HISTORY_BYTES: usize = 8 * 1024 * 1024;
+const MAX_WEBXDC_DOCUMENTS: usize = 1024;
 
 // 2048-word deterministic table built from 32 distinct onsets x 8 vowels x 8 codas
 // (every word is 3-5 lowercase ASCII letters, pronounceable and unambiguous).
@@ -166,6 +176,10 @@ fn hmac_sha512(key: &[u8], data: &[u8]) -> [u8; 64] {
 
 /// Encrypts a `BackupArchive` under `recovery_key` (HKDF-SHA-512 + XChaCha20-Poly1305).
 pub fn seal_archive(archive: &content::BackupArchive, recovery_key: &[u8; 32]) -> Result<Vec<u8>> {
+    seal(&archive.encode_to_vec(), recovery_key)
+}
+
+fn seal(plaintext: &[u8], recovery_key: &[u8; 32]) -> Result<Vec<u8>> {
     let salt: [u8; 16] = random_bytes();
     let nonce: [u8; 24] = random_bytes();
     let key = hkdf_sha512(recovery_key, &salt, BACKUP_INFO);
@@ -177,12 +191,11 @@ pub fn seal_archive(archive: &content::BackupArchive, recovery_key: &[u8; 32]) -
     header.extend_from_slice(&salt);
     header.extend_from_slice(&nonce);
 
-    let plaintext = archive.encode_to_vec();
     let ct = cipher
         .encrypt(
             (&nonce).into(),
             Payload {
-                msg: &plaintext,
+                msg: plaintext,
                 aad: &header,
             },
         )
@@ -192,8 +205,13 @@ pub fn seal_archive(archive: &content::BackupArchive, recovery_key: &[u8; 32]) -
     Ok(out)
 }
 
-/// Decrypts a `BackupArchive` sealed with [`seal_archive`].
+/// Decrypts the base `BackupArchive` fields; restore uses `Snapshot::open` to
+/// also read the optional archive-only document history.
 pub fn open_archive(sealed: &[u8], recovery_key: &[u8; 32]) -> Result<content::BackupArchive> {
+    decode_archive(&open(sealed, recovery_key)?)
+}
+
+fn open(sealed: &[u8], recovery_key: &[u8; 32]) -> Result<Vec<u8>> {
     if sealed.len() < BACKUP_HEADER_LEN + 16 {
         return Err(CoreError::crypto("backup archive too short"));
     }
@@ -205,7 +223,7 @@ pub fn open_archive(sealed: &[u8], recovery_key: &[u8; 32]) -> Result<content::B
     let nonce: &[u8; 24] = sealed[21..45].try_into().unwrap();
     let key = hkdf_sha512(recovery_key, salt, BACKUP_INFO);
     let cipher = XChaCha20Poly1305::new((&*key).into());
-    let plain = cipher
+    cipher
         .decrypt(
             nonce.into(),
             Payload {
@@ -213,13 +231,171 @@ pub fn open_archive(sealed: &[u8], recovery_key: &[u8; 32]) -> Result<content::B
                 aad: header,
             },
         )
-        .map_err(|_| CoreError::crypto("backup decryption failed (wrong recovery key?)"))?;
-    content::BackupArchive::decode(plain.as_slice())
+        .map_err(|_| CoreError::crypto("backup decryption failed (wrong recovery key?)"))
+}
+
+fn decode_archive(raw: &[u8]) -> Result<content::BackupArchive> {
+    content::BackupArchive::decode(raw)
         .map_err(|e| CoreError::crypto(format!("backup decode: {e}")))
 }
 
+/// The shared codec for recovery backups and authenticated same-account links.
+/// Document history is archive-only; it never enters Content, self-sync or Welcome.
+pub(crate) struct Snapshot {
+    pub archive: content::BackupArchive,
+    webxdc: Vec<DocumentHistory>,
+}
+
+impl Snapshot {
+    pub(crate) fn export(
+        c: &Connection,
+        ident: &Identity,
+        pin: &ServerPin,
+        include_aik: bool,
+        now: i64,
+    ) -> Result<Self> {
+        let archive = export_archive(c, ident, pin, include_aik, now)?;
+        let mut webxdc = Vec::new();
+        let mut remaining = MAX_WEBXDC_HISTORY_BYTES;
+        // If the archive budget is reached, prefer the most recently added packages.
+        for m in archive.messages.iter().rev() {
+            let Some(digest) = updates::history_digest(m, now) else {
+                continue;
+            };
+            let Some(doc) = DocumentHistory::export(c, &m.conv_id, &m.id, digest)? else {
+                continue;
+            };
+            let len = encoding::message::encoded_len(WEBXDC_HISTORY_TAG, &doc);
+            if len > remaining || webxdc.len() == MAX_WEBXDC_DOCUMENTS {
+                break;
+            }
+            remaining -= len;
+            webxdc.push(doc);
+        }
+        Ok(Self { archive, webxdc })
+    }
+
+    pub(crate) fn encode(&self) -> Vec<u8> {
+        let mut raw = self.archive.encode_to_vec();
+        for doc in &self.webxdc {
+            encoding::message::encode(WEBXDC_HISTORY_TAG, doc, &mut raw);
+        }
+        raw
+    }
+
+    pub(crate) fn decode(mut raw: &[u8]) -> Result<Self> {
+        let archive = decode_archive(raw)?;
+        let mut webxdc = Vec::new();
+        let mut remaining = MAX_WEBXDC_HISTORY_BYTES;
+        let mut documents = 0;
+        while !raw.is_empty() {
+            let before = raw.len();
+            let (tag, wire_type) = encoding::decode_key(&mut raw)?;
+            if tag == WEBXDC_HISTORY_TAG && wire_type == encoding::WireType::LengthDelimited {
+                let len = encoding::decode_length_delimiter(&mut raw)?;
+                // The base decode already validated all outer field lengths.
+                let Some((doc, tail)) = raw.split_at_checked(len) else {
+                    return Err(CoreError::crypto("truncated webxdc history"));
+                };
+                raw = tail;
+                let used = before - raw.len();
+                if used > remaining || documents == MAX_WEBXDC_DOCUMENTS {
+                    break;
+                }
+                documents += 1;
+                remaining -= used;
+                if let Some(doc) = DocumentHistory::decode_bounded(doc) {
+                    webxdc.push(doc);
+                }
+            } else {
+                encoding::skip_field(wire_type, tag, &mut raw, encoding::DecodeContext::default())?;
+            }
+        }
+        Ok(Self { archive, webxdc })
+    }
+
+    pub(crate) fn seal(&self, recovery_key: &[u8; 32]) -> Result<Vec<u8>> {
+        seal(&self.encode(), recovery_key)
+    }
+
+    pub(crate) fn open(sealed: &[u8], recovery_key: &[u8; 32]) -> Result<Self> {
+        Self::decode(&open(sealed, recovery_key)?)
+    }
+
+    pub(crate) fn import(&self, c: &Connection, account: &Id, now: i64) -> Result<()> {
+        if self.archive.account_id.as_slice() != account {
+            return Err(CoreError::invalid("snapshot belongs to another account"));
+        }
+        import_archive(c, account, &self.archive, now)?;
+        if self.webxdc.is_empty() {
+            return Ok(());
+        }
+        let mut documents: HashMap<_, _> = self
+            .webxdc
+            .iter()
+            .map(|doc| ((doc.conv.as_slice(), doc.attachment.as_slice()), doc))
+            .collect();
+        for m in &self.archive.messages {
+            let key = (m.conv_id.as_slice(), m.id.as_slice());
+            if let Some(doc) = documents.get(&key)
+                && m.sender.len() == 16
+                && !excluded_content(&m.raw_content)
+                && updates::history_digest(m, now).as_deref() == Some(doc.digest.as_slice())
+            {
+                doc.import(c, now)?;
+                documents.remove(&key);
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct ExcludedMessages(HashMap<Vec<u8>, HashSet<Vec<u8>>>);
+
+impl ExcludedMessages {
+    fn insert(&mut self, conv: Vec<u8>, id: Vec<u8>) {
+        self.0.entry(conv).or_default().insert(id);
+    }
+
+    fn contains(&self, conv: &[u8], id: &[u8]) -> bool {
+        self.0.get(conv).is_some_and(|ids| ids.contains(id))
+    }
+}
+
+fn excluded_content(raw: &[u8]) -> bool {
+    !matches!(crate::view_once::has_view_once_tag(raw), Ok(false))
+        || !matches!(has_live_location_or_webxdc_update(raw), Ok(false))
+        || !matches!(shared::body_tag(raw), Ok(None | Some(41)))
+        || content::Content::decode(raw).is_err()
+}
+
+fn has_live_location_or_webxdc_update(mut raw: &[u8]) -> Result<bool> {
+    const LOCATION_TAG: u32 = 26;
+    const WEBXDC_UPDATE_TAG: u32 = 44;
+    while !raw.is_empty() {
+        let (tag, wire_type) = encoding::decode_key(&mut raw)?;
+        let ctx = encoding::DecodeContext::default();
+        if tag == WEBXDC_UPDATE_TAG {
+            return Ok(true);
+        }
+        if tag == LOCATION_TAG {
+            // Decode each occurrence: the last oneof case is not necessarily
+            // the only one retained in the raw content snapshot.
+            let mut loc = content::SharedLocation::default();
+            encoding::message::merge(wire_type, &mut loc, &mut raw, ctx)?;
+            if !loc.session_id.is_empty() {
+                return Ok(true);
+            }
+        } else {
+            encoding::skip_field(wire_type, tag, &mut raw, ctx)?;
+        }
+    }
+    Ok(false)
+}
+
 /// Exports the account's backup archive from local SQLCipher storage.
-/// Excludes expired messages and MLS epoch secrets.
+/// Excludes expired messages, view-once media, live location and MLS epoch secrets.
 pub fn export_archive(
     c: &Connection,
     ident: &Identity,
@@ -298,6 +474,7 @@ pub fn export_archive(
     }
 
     // Non-expired non-system messages (deletions/tombstones and edits already applied in DB).
+    let mut excluded = ExcludedMessages::default();
     let mut msgs_out = Vec::new();
     {
         let mut s = c.prepare(
@@ -329,10 +506,40 @@ pub fn export_archive(
                 urgent,
                 expires_at: r.get::<_, Option<i64>>(8)?.unwrap_or(0),
                 group_seq: r.get::<_, Option<i64>>(9)?.unwrap_or(0),
+                shared_object_state: vec![],
             })
         })?;
-        for r in rows {
-            msgs_out.push(r?);
+        for m in rows {
+            let mut m = m?;
+            let mut excluded_message = excluded_content(&m.raw_content);
+            if !excluded_message && shared::body_tag(&m.raw_content)? == Some(41) {
+                let conv = id_from(&m.conv_id, "shared object conversation")?;
+                let id = id_from(&m.id, "shared object card")?;
+                // The archive is an account-private history transfer, not a live
+                // MLS snapshot. Never export unfinished, expired or deleted cards.
+                if !m.deleted
+                    && m.group_seq > 0
+                    && !matches!(
+                        MessageStatus::from_db(i64::from(m.status)),
+                        MessageStatus::Queued | MessageStatus::Failed
+                    )
+                    && let Some(state) = shared::saved_state(c, &conv, &id)?
+                {
+                    m.shared_object_state = state;
+                } else {
+                    excluded_message = true;
+                }
+            }
+            if excluded_message {
+                excluded.insert(m.conv_id, m.id);
+            } else {
+                msgs_out.push(m);
+            }
+        }
+    }
+    for cv in &mut convs_out {
+        if excluded.contains(&cv.id, &cv.read_up_to) {
+            cv.read_up_to.clear();
         }
     }
 
@@ -350,7 +557,10 @@ pub fn export_archive(
             })
         })?;
         for r in rows {
-            reacts_out.push(r?);
+            let r = r?;
+            if !excluded.contains(&r.conv_id, &r.message_id) {
+                reacts_out.push(r);
+            }
         }
     }
 
@@ -380,8 +590,11 @@ pub fn export_archive(
                 edited_at: r.get(4)?,
             })
         })?;
-        for r in rows {
-            edits_out.push(r?);
+        for e in rows {
+            let e = e?;
+            if !excluded.contains(&e.conv_id, &e.message_id) {
+                edits_out.push(e);
+            }
         }
     }
 
@@ -411,7 +624,7 @@ pub fn export_archive(
 }
 
 /// Imports contacts, conversations, messages, reactions and edit history from `archive`.
-/// Skips already-expired messages and preserves existing rows idempotently.
+/// Rejects view-once and live-location content, skips expired messages, and merges idempotently.
 pub fn import_archive(
     c: &Connection,
     my_account: &Id,
@@ -423,6 +636,12 @@ pub fn import_archive(
             "unsupported backup version {}",
             archive.format_version
         )));
+    }
+    let mut excluded = ExcludedMessages::default();
+    for m in &archive.messages {
+        if excluded_content(&m.raw_content) {
+            excluded.insert(m.conv_id.clone(), m.id.clone());
+        }
     }
     if archive.profile_key.len() == 32 {
         let _ = profile::set_my_key(c, &archive.profile_key, archive.profile_key_version);
@@ -481,7 +700,8 @@ pub fn import_archive(
             continue;
         }
         let peer = (cv.peer.len() == 16).then_some(cv.peer.as_slice());
-        let read_up = (cv.read_up_to.len() == 16).then_some(cv.read_up_to.as_slice());
+        let read_up = (cv.read_up_to.len() == 16 && !excluded.contains(&cv.id, &cv.read_up_to))
+            .then_some(cv.read_up_to.as_slice());
         let av_sha: Option<[u8; 32]> =
             (!cv.avatar.is_empty()).then(|| Sha256::digest(&cv.avatar).into());
         c.execute(
@@ -521,9 +741,46 @@ pub fn import_archive(
         if m.id.len() != 16 || m.conv_id.len() != 16 || m.sender.len() != 16 {
             continue;
         }
-        if m.expires_at > 0 && m.expires_at <= now {
+        if excluded.contains(&m.conv_id, &m.id) || m.expires_at > 0 && m.expires_at <= now {
             continue;
         }
+        let object = if shared::body_tag(&m.raw_content)? == Some(41) {
+            let conv = id_from(&m.conv_id, "shared object conversation")?;
+            let id = id_from(&m.id, "shared object card")?;
+            let sender = id_from(&m.sender, "shared object creator")?;
+            let raw = content::Content::decode(m.raw_content.as_slice())?;
+            if archive.account_id.as_slice() != my_account
+                || m.deleted
+                || m.group_seq <= 0
+                || matches!(
+                    MessageStatus::from_db(i64::from(m.status)),
+                    MessageStatus::Queued | MessageStatus::Failed
+                )
+                || !matches!(
+                    messages::conversation_kind(c, &conv)?,
+                    Some(messages::CONV_DM | messages::CONV_GROUP)
+                )
+                || raw.id.as_slice() != id
+                || !matches!(raw.body, Some(content::content::Body::SharedObjectCreate(ref create)) if create.change.is_empty())
+                || shared::seen(c, &conv, &id)?
+            {
+                excluded.insert(m.conv_id.clone(), m.id.clone());
+                continue;
+            }
+            // Only a sealed recovery backup or same-account authenticated link
+            // history can import this previously accepted local representation.
+            let Ok(object) = SharedObject::load_local(conv, id, &m.shared_object_state) else {
+                excluded.insert(m.conv_id.clone(), m.id.clone());
+                continue;
+            };
+            if object.creator() != Some(sender) {
+                excluded.insert(m.conv_id.clone(), m.id.clone());
+                continue;
+            }
+            Some((conv, object))
+        } else {
+            None
+        };
         let exp = (m.expires_at > 0).then_some(m.expires_at);
         let gseq = (m.group_seq > 0).then_some(m.group_seq);
         let outgoing = i64::from(m.sender.as_slice() == my_account.as_slice());
@@ -534,7 +791,7 @@ pub fn import_archive(
                 .ok()
                 .and_then(|ct| messages::searchable_plain(&ct))
         };
-        c.execute(
+        let inserted = c.execute(
             "INSERT OR IGNORE INTO messages(id, conv, sender_account, sender_device, outgoing,
                                             sent_at, received_at, content, status, group_seq,
                                             unread, deleted, expires_at, plain)
@@ -555,6 +812,12 @@ pub fn import_archive(
                 plain,
             ],
         )?;
+        if let Some((conv, object)) = object {
+            if inserted == 0 {
+                continue;
+            }
+            shared::save(c, &conv, &object)?;
+        }
         c.execute(
             "UPDATE conversations SET last_activity = MAX(last_activity, ?1) WHERE id = ?2",
             params![m.received_at, m.conv_id],
@@ -562,7 +825,11 @@ pub fn import_archive(
     }
 
     for r in &archive.reactions {
-        if r.conv_id.len() != 16 || r.message_id.len() != 16 || r.account_id.len() != 16 {
+        if r.conv_id.len() != 16
+            || r.message_id.len() != 16
+            || r.account_id.len() != 16
+            || excluded.contains(&r.conv_id, &r.message_id)
+        {
             continue;
         }
         c.execute(
@@ -573,7 +840,10 @@ pub fn import_archive(
     }
 
     for e in &archive.edits {
-        if e.conv_id.len() != 16 || e.message_id.len() != 16 {
+        if e.conv_id.len() != 16
+            || e.message_id.len() != 16
+            || excluded.contains(&e.conv_id, &e.message_id)
+        {
             continue;
         }
         if let Ok(tid) = id_from(&e.message_id, "edit target") {
@@ -621,6 +891,87 @@ mod tests {
     use super::*;
 
     #[test]
+    fn import_rejects_view_once_and_live_location_but_keeps_static_location() {
+        use content::backup_archive::{
+            BackupConversation, BackupEdit, BackupMessage, BackupReaction,
+        };
+        use content::content::Body;
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = storage::Store::open(&dir.path().join("import.db"), &[4; 32]).unwrap();
+        let c = store.conn();
+        let conv = vec![1; 16];
+        let msg = |id: u8, raw_content: Vec<u8>| BackupMessage {
+            id: vec![id; 16],
+            conv_id: conv.clone(),
+            sender: vec![9; 16],
+            raw_content,
+            ..Default::default()
+        };
+        let mut view = messages::new_content(Body::ViewOnce(content::ViewOnce {
+            key: vec![5; 32],
+            ..Default::default()
+        }))
+        .encode_to_vec();
+        // Even when the decoder selects the later body, raw bytes still have the key.
+        view.extend(messages::new_content(Body::Text(Default::default())).encode_to_vec());
+        let point = content::SharedLocation {
+            latitude_e7: 5,
+            ..Default::default()
+        };
+        let live = content::SharedLocation {
+            session_id: vec![3; 16],
+            ..point.clone()
+        };
+        let archive = content::BackupArchive {
+            format_version: 1,
+            conversations: vec![BackupConversation {
+                id: conv.clone(),
+                kind: messages::CONV_GROUP as i32,
+                read_up_to: vec![2; 16],
+                ..Default::default()
+            }],
+            messages: vec![
+                msg(2, view),
+                msg(
+                    3,
+                    messages::new_content(Body::SharedLocation(live)).encode_to_vec(),
+                ),
+                msg(
+                    4,
+                    messages::new_content(Body::SharedLocation(point)).encode_to_vec(),
+                ),
+            ],
+            reactions: vec![BackupReaction {
+                conv_id: conv.clone(),
+                message_id: vec![2; 16],
+                account_id: vec![9; 16],
+                ..Default::default()
+            }],
+            edits: vec![BackupEdit {
+                conv_id: conv,
+                message_id: vec![2; 16],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        import_archive(c, &[9; 16], &archive, 100).unwrap();
+        let kept: Vec<u8> = c
+            .query_row("SELECT id FROM messages", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(kept, vec![4; 16]);
+        let (count, reactions, edits, marker): (i64, i64, i64, Option<Vec<u8>>) = c
+            .query_row(
+                "SELECT (SELECT count(*) FROM messages), (SELECT count(*) FROM reactions),
+                    (SELECT count(*) FROM message_edits), read_up_to FROM conversations",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!((count, reactions, edits, marker), (1, 0, 0, None));
+    }
+
+    #[test]
     fn recovery_key_24_words_roundtrip_and_checksum() {
         let key: [u8; 32] = random_bytes();
         let words = encode_recovery_key(&key);
@@ -650,6 +1001,9 @@ mod tests {
         let sealed = seal_archive(&arch, &key).unwrap();
         let opened = open_archive(&sealed, &key).unwrap();
         assert_eq!(opened.email, "alice@example.org");
+        let legacy = Snapshot::open(&sealed, &key).unwrap();
+        assert_eq!(legacy.archive, arch);
+        assert!(legacy.webxdc.is_empty());
         let mut wrong = key;
         wrong[0] ^= 0xff;
         assert!(open_archive(&sealed, &wrong).is_err());

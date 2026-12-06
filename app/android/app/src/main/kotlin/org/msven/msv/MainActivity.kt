@@ -18,6 +18,7 @@ class MainActivity : FlutterActivity() {
     private var pushChannel: MethodChannel? = null
     private var pendingShare: Map<String, Any?>? = null
     private var pendingPermissionResult: MethodChannel.Result? = null
+    private var locationBridge: MsvLocationBridge? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -33,6 +34,7 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        locationBridge = MsvLocationBridge(this, messenger)
 
         shareChannel = MethodChannel(messenger, "org.msven.msv/share").apply {
             setMethodCallHandler { call, result ->
@@ -65,6 +67,13 @@ class MainActivity : FlutterActivity() {
                 }
             } else {
                 result.notImplemented()
+            }
+        }
+
+        MethodChannel(messenger, "org.msven.msv/storage").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "noBackupDirectory" -> result.success(noBackupFilesDir.absolutePath)
+                else -> result.notImplemented()
             }
         }
 
@@ -115,12 +124,24 @@ class MainActivity : FlutterActivity() {
         UnifiedPushBridge.attachChannel(pushChannel!!)
     }
 
+    override fun onStop() {
+        locationBridge?.onStop()
+        super.onStop()
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        locationBridge?.close()
+        locationBridge = null
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
     override fun onRequestPermissionsResult(
         requestCode: Int,
         permissions: Array<out String>,
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        locationBridge?.onPermissionResult(requestCode)
         if (requestCode == 4101) {
             val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
             pendingPermissionResult?.success(granted)

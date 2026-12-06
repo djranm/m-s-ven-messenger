@@ -14,6 +14,7 @@ import (
 
 	"github.com/djranm/m-s-ven-messenger/server/gen/wirepb"
 	"github.com/djranm/m-s-ven-messenger/server/internal/apierr"
+	"github.com/djranm/m-s-ven-messenger/server/internal/guardians"
 	"github.com/djranm/m-s-ven-messenger/server/internal/hub"
 	"github.com/djranm/m-s-ven-messenger/server/internal/store"
 )
@@ -115,6 +116,7 @@ func (s *Service) Submit(ctx context.Context, dev DeviceID, req *wirepb.Submit) 
 
 	var acc *wirepb.Accepted
 	var poke []DeviceID
+	var needsApproval bool
 	err := s.DB.Tx(ctx, func(tx *sql.Tx) error {
 		acc, poke = nil, nil
 		var sender []byte
@@ -161,12 +163,22 @@ func (s *Service) Submit(ctx context.Context, dev DeviceID, req *wirepb.Submit) 
 			}
 		}
 
+		now := s.Now()
+		if len(adds) > 0 && !req.GetExternalCommit() {
+			if err := authorizeGroupAdd(ctx, tx, now, guardians.AccountID(sender), req.GetGroupId(), adds); err != nil {
+				if errors.Is(err, guardians.ErrRequired) {
+					needsApproval = true
+					return nil // persist only the approval request; no MLS state or inbox writes
+				}
+				return err
+			}
+		}
+
 		seq = nextSeq
 		newEpoch := epoch
 		if isCommit {
 			newEpoch++
 		}
-		now := s.Now()
 		var routing []byte
 		if isCommit && req.GetRouting() != nil {
 			if routing, err = proto.Marshal(req.GetRouting()); err != nil {
@@ -244,6 +256,9 @@ func (s *Service) Submit(ctx context.Context, dev DeviceID, req *wirepb.Submit) 
 	})
 	if err != nil {
 		return nil, err
+	}
+	if needsApproval {
+		return nil, guardians.ErrRequired
 	}
 	s.Hub.Poke(poke...) // after commit: a crash can never lose an accepted message
 	if s.OnQueued != nil && len(poke) > 0 {
@@ -494,6 +509,48 @@ func (s *Service) checkRouting(ctx context.Context, tx *sql.Tx, members []Device
 	return adds, removes, nil
 }
 
+// authorizeGroupAdd uses the server's account-level group roster, including
+// accounts whose devices expired but remain authorized to rejoin. Adding a
+// device for an existing account (including self-sync) is not a new admission.
+func authorizeGroupAdd(ctx context.Context, tx *sql.Tx, now time.Time, sender guardians.AccountID, groupID []byte, adds []DeviceID) error {
+	rows, err := tx.QueryContext(ctx, `SELECT account_id FROM group_accounts WHERE group_id = ?`, groupID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	seen := make(map[guardians.AccountID]bool)
+	var existing, added []guardians.AccountID
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return err
+		}
+		a := guardians.AccountID(raw)
+		existing = append(existing, a)
+		seen[a] = true
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, d := range adds {
+		var raw []byte
+		if err := tx.QueryRowContext(ctx, `SELECT account_id FROM devices WHERE id = ?`, d[:]).Scan(&raw); err != nil {
+			return err
+		}
+		a := guardians.AccountID(raw)
+		if !seen[a] {
+			added = append(added, a)
+			seen[a] = true
+		}
+	}
+	if len(added) == 0 {
+		return nil
+	}
+	// The MLS group kind is opaque. Do not exempt client-chosen group IDs or
+	// flags that purport to identify a DM.
+	return guardians.GroupAdd(ctx, tx, now, sender, groupID, existing, added)
+}
+
 // enqueue stores one ciphertext and gives each target an inbox row for it.
 // sender (an account ID) is used for Delivered events.
 func (s *Service) enqueue(ctx context.Context, tx *sql.Tx, now time.Time, groupID []byte, seq, epoch uint64,
@@ -646,6 +703,9 @@ func (s *Service) Sweep(ctx context.Context) error {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE expires_at <= ?`, now.UnixMilli()); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM guardian_approvals WHERE expires_at <= ?`, now.UnixMilli()); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `DELETE FROM dedup WHERE expires_at <= ?`, now.UnixMilli())

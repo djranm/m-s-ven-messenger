@@ -27,6 +27,17 @@ class AppLocalizationsEn extends AppLocalizations {
   String get presenceOffline => 'Offline';
 
   @override
+  String get lastSeenToday => 'Last seen today';
+
+  @override
+  String get lastSeenThisWeek => 'Last seen this week';
+
+  @override
+  String presenceWithLastSeen(String presence, String lastSeen) {
+    return '$presence — $lastSeen';
+  }
+
+  @override
   String get presenceBusy => 'Busy';
 
   @override
@@ -374,6 +385,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get sectionPrivacy => 'Privacy';
+
+  @override
+  String get lastSeenSharing => 'Share last seen';
+
+  @override
+  String get lastSeenSharingHint =>
+      'Only accepted contacts who also share can see ‘today’ or ‘this week’. Off by default.';
 
   @override
   String get readReceipts => 'Read receipts';
@@ -1072,6 +1090,38 @@ class AppLocalizationsEn extends AppLocalizations {
   String get emoji => 'Emoji';
 
   @override
+  String get giphyPickerTitle => 'Search GIPHY';
+
+  @override
+  String get giphySearch => 'Search GIFs';
+
+  @override
+  String get giphySearchDisclosure =>
+      'Searching sends your search terms and IP address to GIPHY. Selecting a GIF sends it as a message.';
+
+  @override
+  String get giphyNoResults => 'No GIFs found.';
+
+  @override
+  String get giphySearchFailed => 'GIPHY search failed. Try again.';
+
+  @override
+  String get giphyMediaLabel => 'GIPHY GIF';
+
+  @override
+  String get giphyLoad => 'Load GIF';
+
+  @override
+  String get giphyLoadDisclosure =>
+      'Loading shares your IP address and which GIF you view with GIPHY.';
+
+  @override
+  String get giphyLoadFailed => 'Could not load the GIF.';
+
+  @override
+  String get giphyUnavailable => 'GIPHY GIF unavailable';
+
+  @override
   String get sendOptions => 'Send options';
 
   @override
@@ -1329,6 +1379,48 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get addMembers => 'Add members';
+
+  @override
+  String get groupAdmissionWaiting => 'Waiting for guardian approval';
+
+  @override
+  String get groupAdmissionWaitingBody =>
+      'Messages may stay queued until this add is resolved. Ask the guardian to review the request, or stop this device from trying to add these members.';
+
+  @override
+  String get groupAdmissionChecking => 'Checking guardian approval';
+
+  @override
+  String get groupAdmissionCheckingBody =>
+      'This device will continue checking when connected. Messages may stay queued until the add is resolved.';
+
+  @override
+  String get groupAdmissionDenied => 'Guardian declined the member add';
+
+  @override
+  String get groupAdmissionDeniedBody =>
+      'This add did not take effect. Check with the guardian before asking to add these members again.';
+
+  @override
+  String get groupAdmissionExpired => 'Stopped waiting for guardian approval';
+
+  @override
+  String get groupAdmissionExpiredBody =>
+      'This device timed out waiting for approval. To try again, choose Add members.';
+
+  @override
+  String get groupAdmissionFailed => 'Could not complete the member add';
+
+  @override
+  String get groupAdmissionFailedBody =>
+      'The group or the selected accounts may have changed. Review the members before trying again.';
+
+  @override
+  String get groupAdmissionStop => 'Stop waiting';
+
+  @override
+  String get groupAdmissionStopBody =>
+      'This stops the queued add on this device. It does not withdraw the request from the guardian\'s approval list.';
 
   @override
   String get clearHistory => 'Clear history on my devices';

@@ -58,6 +58,15 @@ void main() {
     expect(presenceLabel(l, const PresenceView(overall: OverallPresence.idle, device: DeviceKind.phone)),
         'Idle · phone');
     expect(presenceLabel(l, PresenceView.offline), 'Offline');
+    expect(
+        presenceLabel(l, const PresenceView(overall: OverallPresence.offline, lastSeen: LastSeen.today)),
+        'Offline — Last seen today');
+    expect(
+        presenceLabel(l, const PresenceView(overall: OverallPresence.idle, lastSeen: LastSeen.thisWeek)),
+        'Idle — Last seen this week');
+    expect(
+        presenceLabel(l, const PresenceView(overall: OverallPresence.active, lastSeen: LastSeen.today)),
+        'Active');
     expect(disappearingLabel(l, 604800), '1 week');
     expect(disappearingLabel(l, 1209600), '2 weeks');
     expect(disappearingLabel(l, 300), '5 minutes');

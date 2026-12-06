@@ -16,6 +16,7 @@ import '../devices/devices_screen.dart';
 import '../../l10n/l10n.dart';
 import 'backup_and_push_screens.dart';
 import 'debug_menu.dart';
+import 'guardian_approvals_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key, this.embedded = false});
@@ -90,7 +91,21 @@ class SettingsScreen extends StatelessWidget {
               },
             ),
 
+            ListTile(
+              leading: const Icon(Icons.rule),
+              title: const Text('Guardian approvals'),
+              onTap: () => AppNav.push(context, const GuardianApprovalsScreen(), name: '/settings/guardian'),
+            ),
             SectionHeader(context.l10n.sectionPrivacy),
+            SwitchListTile(
+              key: const ValueKey('set-last-seen-sharing'),
+              title: Text(context.l10n.lastSeenSharing),
+              subtitle: Text(context.l10n.lastSeenSharingHint),
+              value: app.lastSeenSharing,
+              onChanged: app.connection.kind != ConnectionKind.online || app.changingLastSeenSharing
+                  ? null
+                  : (v) => guard(context, () => app.setLastSeenSharing(v)),
+            ),
             SwitchListTile(
               key: const ValueKey('set-read-receipts'),
               title: Text(context.l10n.readReceipts),

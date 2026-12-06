@@ -122,6 +122,12 @@ Future<void> setBusy({required bool busy}) =>
 
 Future<bool> busy() => RustLib.instance.api.crateApiMsvBusy();
 
+Future<void> setLastSeenSharing({required bool enabled}) =>
+    RustLib.instance.api.crateApiMsvSetLastSeenSharing(enabled: enabled);
+
+Future<bool> lastSeenSharing() =>
+    RustLib.instance.api.crateApiMsvLastSeenSharing();
+
 Future<Settings> settings() => RustLib.instance.api.crateApiMsvSettings();
 
 Future<void> updateSettings({required Settings settings}) =>
@@ -172,6 +178,162 @@ Future<List<MessageView>> messages({
 
 Future<Uint8List> sendText({required List<int> conv, required SendText text}) =>
     RustLib.instance.api.crateApiMsvSendText(conv: conv, text: text);
+
+Future<void> cancelGroupAdmission({
+  required List<int> conv,
+  required String token,
+}) => RustLib.instance.api.crateApiMsvCancelGroupAdmission(
+  conv: conv,
+  token: token,
+);
+
+Future<GuardianApprovalsPage> guardianApprovals({Uint8List? afterId}) =>
+    RustLib.instance.api.crateApiMsvGuardianApprovals(afterId: afterId);
+
+Future<void> decideGuardianApproval({
+  required List<int> approvalId,
+  required bool approve,
+}) => RustLib.instance.api.crateApiMsvDecideGuardianApproval(
+  approvalId: approvalId,
+  approve: approve,
+);
+
+Future<void> setMessagePinned({
+  required List<int> conv,
+  required List<int> messageId,
+  required bool pinned,
+}) => RustLib.instance.api.crateApiMsvSetMessagePinned(
+  conv: conv,
+  messageId: messageId,
+  pinned: pinned,
+);
+
+Future<List<Uint8List>> pinnedMessages({required List<int> conv}) =>
+    RustLib.instance.api.crateApiMsvPinnedMessages(conv: conv);
+
+Future<Draft?> draft({required List<int> conv}) =>
+    RustLib.instance.api.crateApiMsvDraft(conv: conv);
+
+Future<void> setDraft({required List<int> conv, Draft? draft}) =>
+    RustLib.instance.api.crateApiMsvSetDraft(conv: conv, draft: draft);
+
+Future<Uint8List> forwardMessage({
+  required List<int> source,
+  required List<int> messageId,
+  required List<int> destination,
+}) => RustLib.instance.api.crateApiMsvForwardMessage(
+  source: source,
+  messageId: messageId,
+  destination: destination,
+);
+
+Future<List<MessageReceipt>> messageReceipts({
+  required List<int> conv,
+  required List<int> messageId,
+}) => RustLib.instance.api.crateApiMsvMessageReceipts(
+  conv: conv,
+  messageId: messageId,
+);
+
+Stream<BatchAttachmentProgress> sendBatchAttachments({
+  required List<int> conv,
+  required List<SendAttachment> files,
+  Uint8List? replyTo,
+  required bool urgent,
+  required bool silent,
+}) => RustLib.instance.api.crateApiMsvSendBatchAttachments(
+  conv: conv,
+  files: files,
+  replyTo: replyTo,
+  urgent: urgent,
+  silent: silent,
+);
+
+Future<Uint8List> downloadBatchAttachment({
+  required List<int> conv,
+  required List<int> messageId,
+  required int index,
+}) => RustLib.instance.api.crateApiMsvDownloadBatchAttachment(
+  conv: conv,
+  messageId: messageId,
+  index: index,
+);
+
+Future<Uint8List> createSharedObject({
+  required List<int> conv,
+  required String initJson,
+}) => RustLib.instance.api.crateApiMsvCreateSharedObject(
+  conv: conv,
+  initJson: initJson,
+);
+
+Future<void> editSharedObject({
+  required List<int> conv,
+  required List<int> messageId,
+  required String editJson,
+}) => RustLib.instance.api.crateApiMsvEditSharedObject(
+  conv: conv,
+  messageId: messageId,
+  editJson: editJson,
+);
+
+Future<String?> sharedObject({
+  required List<int> conv,
+  required List<int> messageId,
+}) => RustLib.instance.api.crateApiMsvSharedObject(
+  conv: conv,
+  messageId: messageId,
+);
+
+Future<List<String>> webxdcUpdates({
+  required List<int> conv,
+  required List<int> attachment,
+}) => RustLib.instance.api.crateApiMsvWebxdcUpdates(
+  conv: conv,
+  attachment: attachment,
+);
+
+Future<void> appendWebxdcUpdate({
+  required List<int> conv,
+  required List<int> attachment,
+  required String payloadJson,
+}) => RustLib.instance.api.crateApiMsvAppendWebxdcUpdate(
+  conv: conv,
+  attachment: attachment,
+  payloadJson: payloadJson,
+);
+
+Future<Uint8List> sendViewOnce({
+  required List<int> conv,
+  required List<int> data,
+}) => RustLib.instance.api.crateApiMsvSendViewOnce(conv: conv, data: data);
+
+Future<OpenedViewOnce> openViewOnce({
+  required List<int> conv,
+  required List<int> messageId,
+}) => RustLib.instance.api.crateApiMsvOpenViewOnce(
+  conv: conv,
+  messageId: messageId,
+);
+
+Future<Uint8List> sendGiphyGif({
+  required List<int> conv,
+  required String gifId,
+}) => RustLib.instance.api.crateApiMsvSendGiphyGif(conv: conv, gifId: gifId);
+
+Future<Uint8List> sendLocation({
+  required List<int> conv,
+  required double latitude,
+  required double longitude,
+  Uint8List? sessionId,
+  PlatformInt64? expiresAt,
+}) => RustLib.instance.api.crateApiMsvSendLocation(
+  conv: conv,
+  latitude: latitude,
+  longitude: longitude,
+  sessionId: sessionId,
+  expiresAt: expiresAt,
+);
 
 Future<void> edit({
   required List<int> conv,

@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Whiteboard</title>
+<style>
+  body { font: 1rem system-ui, sans-serif; margin: 1rem; }
+  canvas { width: min(100%, 32rem); height: auto; background: white;
+    border: 1px solid #aaa; touch-action: none; display: block; }
+</style>
+<h1>Whiteboard</h1>
+<p>Draw with a finger or mouse.</p>
+<canvas width="600" height="600" aria-label="Whiteboard drawing area"></canvas>
+<p role="status"></p>
+<script src="webxdc.js"></script>
+<script src="board.js"></script>
+</html>

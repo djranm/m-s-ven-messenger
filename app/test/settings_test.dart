@@ -41,6 +41,21 @@ void main() {
     expect(t.sound.played, isEmpty);
   });
 
+  testWidgets('last seen is opt-in and can be turned off', (tester) async {
+    final t = await pumpApp(tester);
+    await goToSettings(tester);
+    final toggle = find.byKey(const ValueKey('set-last-seen-sharing'));
+    expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(await t.core.lastSeenSharing(), isTrue);
+    expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(await t.core.lastSeenSharing(), isFalse);
+    expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
+  });
+
   testWidgets('theme and skin', (tester) async {
     await pumpApp(tester);
     await goToSettings(tester);

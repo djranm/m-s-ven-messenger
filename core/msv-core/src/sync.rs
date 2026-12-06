@@ -28,7 +28,10 @@ use rustls::ClientConfig;
 use sha2::Digest as _;
 use tokio::sync::{Notify, mpsc, watch};
 
-use crate::api::types::{ConnectionState, CoreOptions, Event, MessageStatus, SystemEvent};
+use crate::api::guardians;
+use crate::api::types::{
+    ConnectionState, CoreOptions, Event, GroupAdmissionState, MessageStatus, SystemEvent,
+};
 use crate::contacts::{self, AikCheck};
 use crate::error::{CoreError, ErrorKind, Result};
 use crate::keys::{Id, id_from, new_uuid_v7, random_bytes};
@@ -63,6 +66,13 @@ const OWN_DEVICE_GRACE_MS: i64 = 10_000;
 /// Don't claim our own KeyPackages for the same group more often than this.
 const OWN_CLAIM_INTERVAL_MS: i64 = 5_000;
 const KIND_EPHEMERAL: i32 = wire::MessageKind::Ephemeral as i32;
+const GROUP_DELIVERED_INTENT: &str = "group_delivered";
+// Receipts use ordinary group fanout. Limit amplification and local backlog.
+const MAX_DELIVERED_GROUP_DEVICES: usize = 16;
+const MAX_DELIVERED_GROUP_BATCHES: i64 = 4;
+const MAX_DELIVERED_BATCHES: i64 = 64;
+// Best effort: do not hold up the group's outbox indefinitely.
+const MAX_DELIVERED_SEND_ATTEMPTS: i64 = 4;
 
 /// Local state guarded by one mutex (never held across an `.await`).
 pub(crate) struct Db {
@@ -90,6 +100,8 @@ pub(crate) struct Live {
     pub want_busy: Option<bool>,
     /// Our account's Busy flag (silences notifications and active alerts).
     pub busy: bool,
+    /// Our own last-seen opt-in, as reported by the server.
+    pub last_seen_sharing: bool,
     /// Accounts whose profile should be (re)fetched.
     pub fetch_profiles: HashSet<Id>,
     /// The server's limits (from the last ServerHello).
@@ -193,6 +205,33 @@ impl Shared {
         for e in evs {
             self.emit(e);
         }
+    }
+
+    /// Applies our account's preference, withdrawing existing recency when off.
+    pub fn apply_last_seen_sharing(&self, enabled: bool) -> Result<()> {
+        let (changed, mut evs) = {
+            let mut db = self.db()?;
+            let changed = db.live.last_seen_sharing != enabled;
+            db.live.last_seen_sharing = enabled;
+            let evs = if enabled {
+                Vec::new()
+            } else {
+                db.live
+                    .presence
+                    .clear_recency()
+                    .map(|(account_id, presence)| Event::PresenceChanged {
+                        account_id,
+                        presence,
+                    })
+                    .collect()
+            };
+            (changed, evs)
+        };
+        if changed {
+            evs.push(Event::ContactsChanged);
+        }
+        self.emit_all(evs);
+        Ok(())
     }
 
     /// The live, authenticated connection (for API calls that need the server).
@@ -463,6 +502,18 @@ impl Session {
         queue_profile_keys(&*self.sh.db()?)?;
         self.fetch_profiles().await?;
         self.flush_outbox().await?;
+        let repair = crate::api::shared_objects::prepare_repair(&*self.sh.db()?, self.sh.now());
+        match repair {
+            Ok(Some(submit)) => {
+                // Best effort; the scheduler rechecks the exact scope at the next
+                // interval. No queued ciphertext, retries, or epoch fallback.
+                if let Err(e) = self.conn.request(Body::Submit(submit)).await {
+                    tracing::debug!(error = %e, "shared object repair submit failed");
+                }
+            }
+            Ok(None) => {}
+            Err(e) => tracing::warn!(error = %e, "could not prepare shared object repair"),
+        }
         self.maybe_daily_backup().await;
         Ok(())
     }
@@ -631,10 +682,10 @@ impl Session {
             let Some(pin) = storage::load_server_pin(c)? else {
                 return Ok(None);
             };
-            let arch = crate::backup::export_archive(c, db.ident()?, &pin, true, now)?;
+            let snapshot = crate::backup::Snapshot::export(c, db.ident()?, &pin, true, now)?;
             let mut rk = [0u8; 32];
             rk.copy_from_slice(&raw_rk);
-            let sealed = crate::backup::seal_archive(&arch, &rk)?;
+            let sealed = snapshot.seal(&rk)?;
             let sum: [u8; 32] = sha2::Sha256::digest(&sealed).into();
             Ok(Some((pin.url, sealed, sum)))
         })();
@@ -738,16 +789,17 @@ impl Session {
                     if acct == db.ident()?.account_id {
                         None
                     } else {
-                        let c = db.store.conn();
-                        match messages::mark_delivered(c, &gid, d.group_seq)? {
-                            Some(mid) => messages::get_message(c, &gid, &mid)?.map(|m| {
-                                Event::MessageUpdated {
-                                    conv: gid,
-                                    message: m,
-                                }
-                            }),
-                            None => None,
-                        }
+                        db.store.tx(|c| -> Result<Option<Event>> {
+                            match messages::apply_delivery_notice(c, &gid, d.group_seq, &acct)? {
+                                Some(mid) => Ok(messages::get_message(c, &gid, &mid)?.map(|m| {
+                                    Event::MessageUpdated {
+                                        conv: gid,
+                                        message: m,
+                                    }
+                                })),
+                                None => Ok(None),
+                            }
+                        })?
                     }
                 };
                 if let Some(e) = ev {
@@ -821,15 +873,23 @@ impl Session {
         {
             let mut db = self.sh.db()?;
             if acct == db.ident()?.account_id {
-                // Our own devices; the account-wide Busy flag matters to us.
+                // Our own devices report the account-wide settings to us.
                 if db.live.want_busy.is_none() {
                     db.live.busy = u.busy;
                 }
+                drop(db);
+                if let Some(enabled) = u.own_last_seen_sharing {
+                    self.sh.apply_last_seen_sharing(enabled)?;
+                }
+                return Ok(());
+            }
+            if contacts::state_of(db.store.conn(), &acct)? != Some(wire::ContactState::Accepted) {
                 return Ok(());
             }
             // §5.5: Busy silences our active alerts, like our notifications.
             let alerts = contacts::alerts_enabled(db.store.conn(), &acct)? && !db.live.busy;
-            let r = db.live.presence.apply(u, now, alerts);
+            let show_recency = db.live.last_seen_sharing && u.own_last_seen_sharing.is_none();
+            let r = db.live.presence.apply(u, now, alerts, show_recency);
             if let Some(presence) = r.changed {
                 evs.push(Event::PresenceChanged {
                     account_id: acct,
@@ -871,7 +931,7 @@ impl Session {
         Ok(())
     }
 
-    /// GetAccount (discoverable, busy) and our pending presence preferences.
+    /// Refreshes account preferences and replays pending Busy/device state.
     async fn refresh_account(&mut self) -> Result<()> {
         let Body::AccountInfo(info) = self
             .conn
@@ -881,6 +941,8 @@ impl Session {
             return Err(CoreError::network("expected account_info"));
         };
         self.apply_account_info(&info)?;
+        self.sh
+            .apply_last_seen_sharing(info.last_seen_sharing.unwrap_or(false))?;
         let (state, busy) = {
             let mut db = self.sh.db()?;
             if db.live.want_busy.is_none() {
@@ -893,6 +955,7 @@ impl Session {
                 .request_ok(Body::SetPresence(wire::SetPresence {
                     state: state.unwrap_or(wire::PresenceState::Unspecified) as i32,
                     busy,
+                    last_seen_sharing: None,
                 }))
                 .await?;
             let mut db = self.sh.db()?;
@@ -1064,6 +1127,7 @@ impl Session {
         {
             let mut db = self.sh.db()?;
             let mut newly_accepted = Vec::new();
+            let mut no_longer_accepted = Vec::new();
             db.store.tx(|c| {
                 let mut changed = false;
                 let mut present = Vec::new();
@@ -1077,13 +1141,17 @@ impl Session {
                     }
                     if ct.state == wire::ContactState::Accepted as i32 {
                         accepted.push(id);
+                    } else {
+                        no_longer_accepted.push(id);
                     }
                     if a.now_accepted {
                         newly_accepted.push(id);
                         // (Re-)accepted: they get our current profile key again.
                         c.execute(
-                            "UPDATE conversations SET profile_key_sent = 0 WHERE kind = 1 AND peer_account = ?",
-                            [id.as_slice()],
+                            "UPDATE conversations SET profile_key_sent = 0,
+                                state = CASE WHEN state = ?1 THEN ?2 ELSE state END
+                             WHERE kind = 1 AND peer_account = ?3",
+                            params![messages::STATE_DM_DENIED, messages::STATE_CREATING, id.as_slice()],
                         )?;
                     }
                 }
@@ -1095,6 +1163,9 @@ impl Session {
                 }
                 Ok::<_, CoreError>(())
             })?;
+            for id in no_longer_accepted {
+                db.live.presence.remove(&id);
+            }
             db.live.fetch_profiles.extend(newly_accepted);
             queue_profile_keys(&db)?;
         }
@@ -1136,7 +1207,10 @@ impl Session {
                 return Ok(());
             }
             let c = db.store.conn();
-            if messages::conversation_state(c, &gid)? == Some(messages::STATE_ACTIVE) {
+            if matches!(
+                messages::conversation_state(c, &gid)?,
+                Some(messages::STATE_ACTIVE | messages::STATE_DM_DENIED)
+            ) {
                 return Ok(());
             }
             let pending: i64 = c.query_row(
@@ -1617,18 +1691,32 @@ impl Session {
     async fn submit_item(&mut self, item: &OutboxItem) -> Result<Step> {
         let prepared = {
             let db = self.sh.db()?;
-            match prepare_submit(&db, item) {
+            if item.kind == KIND_COMMIT
+                && let Some(op) = group_ops::op_of_intent(&item.intent)
+                && guardians::admission_expired(db.store.conn(), item.seq, item.attempts, now_ms())?
+            {
+                db.store
+                    .tx(|c| expire_group_admission(&db, c, &item.group_id, op, item.seq))?;
+                drop(db);
+                self.sh.emit(Event::ConversationsChanged);
+                return Ok(Step::Done);
+            }
+            match prepare_submit(&db, item, self.sh.now()) {
                 Ok(p) => p,
                 // Can't be encrypted (broken group state): retrying won't help.
                 Err(e) if e.kind == ErrorKind::Crypto => {
                     tracing::warn!(error = %e, intent = %item.intent, "outbox item can't be prepared");
-                    Prepared::Dropped(fail_item(&db, item)?)
+                    Prepared::Dropped(fail_item(&db, item, None)?)
                 }
                 Err(e) => return Err(e),
             }
         };
         let submit = match prepared {
             Prepared::Submit(s) => s,
+            Prepared::CheckingAdmission(s) => {
+                self.sh.emit(Event::ConversationsChanged);
+                s
+            }
             Prepared::Blocked => return Ok(Step::Blocked),
             Prepared::Dropped(evs) => {
                 self.sh.emit_all(evs);
@@ -1640,12 +1728,13 @@ impl Session {
             tracing::warn!(error = %e, intent = %item.intent, "outbox item exceeds the server's limits");
             let evs = {
                 let db = self.sh.db()?;
-                fail_item(&db, item)?
+                fail_item(&db, item, None)?
             };
             self.sh.emit_all(evs);
             return Ok(Step::Done);
         }
         tracing::debug!(group = %hex::encode(&submit.group_id[..4]), epoch = submit.epoch, kind = submit.kind, intent = %item.intent, "submit");
+        let submitted_epoch = submit.epoch;
         let res = self.conn.request(Body::Submit(submit)).await;
         tracing::debug!(ok = res.is_ok(), err = ?res.as_ref().err(), "submit result");
         let sh = self.sh.clone();
@@ -1653,7 +1742,18 @@ impl Session {
             let db = sh.db()?;
             match res {
                 Ok(Body::Accepted(a)) => {
-                    let evs = accept_item(&db, item, &a)?;
+                    use crate::api::shared_objects as shared;
+                    // The relay accepts ordinary apps one epoch late, but for
+                    // shared objects receivers refuse that stale ciphertext.
+                    let evs = if matches!(
+                        item.intent.as_str(),
+                        shared::CREATE_INTENT | shared::UPDATE_INTENT
+                    ) && a.epoch != submitted_epoch
+                    {
+                        fail_item(&db, item, None)?
+                    } else {
+                        accept_item(&db, item, &a, submitted_epoch)?
+                    };
                     drop(db);
                     self.sh.emit_all(evs);
                     Ok(Step::Done)
@@ -1664,16 +1764,31 @@ impl Session {
                     let n = storage::kv_get_u64(db.store.conn(), KV_EPOCH_CONFLICTS)?;
                     storage::kv_set_u64(db.store.conn(), KV_EPOCH_CONFLICTS, n + 1)?;
                     if item.kind == KIND_COMMIT {
-                        db.store.tx(|c| {
+                        let changed = db.store.tx(|c| {
                             let p = MlsProvider::new(&db.crypto, c);
                             if let Some(mut g) = mls::load_group(&p, &item.group_id)?
                                 && g.pending_commit().is_some()
                             {
                                 mls::clear_pending(&p, &mut g)?;
                             }
-                            outbox_delete(c, item.seq)
+                            let changed = guardians::admission_replan(c, item.seq)?;
+                            outbox_delete(c, item.seq)?;
+                            Ok::<_, CoreError>(changed)
                         })?;
+                        if changed {
+                            self.sh.emit(Event::ConversationsChanged);
+                        }
+                    } else if item.intent == GROUP_DELIVERED_INTENT {
+                        // A receipt can never be retried in another epoch.
+                        outbox_delete(db.store.conn(), item.seq)?;
+                        return Ok(Step::Done);
                     } else {
+                        // The relay checks dedup first: EpochConflict proves this
+                        // client_msg_id wasn't accepted. It can now be re-encrypted.
+                        db.store.conn().execute(
+                            "UPDATE outbox SET delivery_submit = NULL WHERE seq = ? AND delivery_submit IS NOT NULL",
+                            [item.seq],
+                        )?;
                         self.defer(&db, item)?;
                     }
                     Ok(Step::Blocked)
@@ -1693,6 +1808,33 @@ impl Session {
                     Ok(Step::Done)
                 }
                 Err(e) if matches!(e.kind, ErrorKind::Network) => Err(e),
+                Err(e) if e.is_server(wire::ErrorCode::GuardianApprovalRequired) => {
+                    if item.kind == KIND_COMMIT
+                        && let Some(op) = group_admission_op(db.store.conn(), item)?
+                    {
+                        let expired = db.store.tx(|c| {
+                            let expired = guardians::admission_waiting(
+                                c,
+                                &item.group_id,
+                                op,
+                                item.seq,
+                                now_ms(),
+                            )?;
+                            if expired {
+                                expire_group_admission(&db, c, &item.group_id, op, item.seq)?;
+                            }
+                            Ok::<_, CoreError>(expired)
+                        })?;
+                        self.sh.emit(Event::ConversationsChanged);
+                        if expired {
+                            return Ok(Step::Done);
+                        }
+                    }
+                    // Retry the same ciphertext and id. A new commit on every poll
+                    // would consume MLS handshake generations unseen by other leaves.
+                    self.defer_at_least(&db, item, Duration::from_secs(15))?;
+                    Ok(Step::Blocked)
+                }
                 Err(e) if e.is_transient() => {
                     let wait = match e.kind {
                         ErrorKind::RateLimited { retry_after_ms } => {
@@ -1707,7 +1849,7 @@ impl Session {
                 }
                 Err(e) => {
                     tracing::warn!(error = %e, intent = %item.intent, "outbox item failed permanently");
-                    let evs = fail_item(&db, item)?;
+                    let evs = fail_item(&db, item, e.server_code())?;
                     drop(db);
                     self.sh.emit_all(evs);
                     Ok(Step::Done)
@@ -1795,8 +1937,8 @@ pub(crate) fn queue_self_update(db: &Db, gid: &Id, force: bool) -> Result<bool> 
     })
 }
 
-/// Encrypts an EPHEMERAL Content (typing) for `gid` right away; `None` if the group
-/// can't send now (missing, or a commit of ours is pending). Never stored or retried.
+/// Encrypts an EPHEMERAL Content for `gid` right away; `None` if the group
+/// can't send now. Only the MLS ratchet state is persisted, never the payload.
 pub(crate) fn prepare_ephemeral(
     db: &Db,
     gid: &Id,
@@ -1809,7 +1951,7 @@ pub(crate) fn prepare_ephemeral(
         let Some(mut g) = mls::load_group(&p, gid)? else {
             return Ok(None);
         };
-        if g.pending_commit().is_some() {
+        if !g.is_active() || g.pending_commit().is_some() || g.pending_proposals().next().is_some() {
             return Ok(None);
         }
         let mls_message = mls::encrypt(&p, &mut g, id, &padded)?;
@@ -2072,6 +2214,16 @@ fn handle_group_message(
         // Someone else's commit won this epoch: ours (if any) is void.
         if d.epoch == epoch && g.pending_commit().is_some() {
             mls::clear_pending(p, &mut g)?;
+            if let Some(seq) = c
+                .query_row(
+                    "SELECT seq FROM outbox WHERE group_id = ? AND kind = ?",
+                    params![gid.as_slice(), KIND_COMMIT],
+                    |r| r.get(0),
+                )
+                .optional()?
+            {
+                guardians::admission_replan(c, seq)?;
+            }
             c.execute(
                 "DELETE FROM outbox WHERE group_id = ? AND kind = ?",
                 params![gid.as_slice(), KIND_COMMIT],
@@ -2108,7 +2260,11 @@ fn handle_group_message(
                 cx.live.proposals_seen.entry(*gid).or_insert(cx.now);
             }
         }
-        Processed::Application { sender, plaintext } => {
+        Processed::Application {
+            sender,
+            plaintext,
+            epoch: app_epoch,
+        } => {
             if restricted && !allowed(&sender.account_id) {
                 return Err(MlsError::Rejected(
                     "sender is not part of this conversation".into(),
@@ -2117,6 +2273,48 @@ fn handle_group_message(
             let raw = messages::unpad(&plaintext).map_err(|e| MlsError::Rejected(e.message))?;
             let content =
                 Content::decode(raw).map_err(|e| MlsError::Rejected(format!("content: {e}")))?;
+            use crate::api::shared_objects as shared;
+            let receipt_epoch = (conv_kind == messages::CONV_GROUP
+                && d.kind == KIND_APP
+                && d.group_seq != 0
+                && d.inbox_seq != 0)
+                .then_some(app_epoch);
+            let can_queue_delivered = receipt_epoch == Some(epoch)
+                && sender.account_id != me
+                && delivered_group_active(c, gid, &g)?;
+            let shared_scope = if matches!(
+                content.body,
+                Some(
+                    content::content::Body::SharedObjectCreate(_)
+                        | content::content::Body::SharedObjectUpdate(_)
+                        | content::content::Body::SharedObjectRepair(_)
+                )
+            ) {
+                if app_epoch != epoch || d.kind != KIND_APP || d.group_seq == 0 {
+                    return Err(MlsError::Rejected(
+                        "shared object outside the active MLS epoch".into(),
+                    ));
+                }
+                for (account, device) in
+                    [(me, cx.id.device_id), (sender.account_id, sender.device_id)]
+                {
+                    shared::require_current(c, gid, &g, account, device)
+                        .map_err(|e| MlsError::Rejected(e.message))?;
+                }
+                if matches!(content.body, Some(content::content::Body::SharedObjectRepair(_))) {
+                    if d.epoch != epoch || d.inbox_seq == 0 {
+                        return Err(MlsError::Rejected("invalid repair delivery epoch or kind".into()));
+                    }
+                    shared::require_repair_support(&g)
+                        .map_err(|e| MlsError::Rejected(e.message))?;
+                }
+                let aik = aiks.pinned_aik(&sender.account_id).ok_or_else(|| {
+                    MlsError::Rejected("missing pinned shared object author".into())
+                })?;
+                Some((shared::scope(&g, &sender.device_id), aik))
+            } else {
+                None
+            };
             inbound::application(
                 cx,
                 p,
@@ -2128,6 +2326,9 @@ fn handle_group_message(
                     raw,
                     content: &content,
                     group_seq: d.group_seq,
+                    receipt_epoch,
+                    can_queue_delivered,
+                    shared_scope,
                 },
             )?;
         }
@@ -2270,6 +2471,70 @@ pub(crate) fn queue_content(c: &Sql, gid: &Id, content: &Content, intent: &str) 
 pub(crate) fn queue_content_bytes(c: &Sql, gid: &Id, content: &[u8], intent: &str) -> Result<()> {
     let padded = messages::pad(content)?;
     outbox_insert(c, &new_uuid_v7(), gid, KIND_APP, intent, &padded, None)
+}
+
+fn delivered_group_active(c: &Sql, gid: &Id, g: &openmls::prelude::MlsGroup) -> Result<bool> {
+    Ok(g.is_active()
+        && g.members().take(MAX_DELIVERED_GROUP_DEVICES + 1).count() <= MAX_DELIVERED_GROUP_DEVICES
+        && messages::conversation_state(c, gid)? == Some(messages::STATE_ACTIVE))
+}
+
+/// Called only for a newly inserted, supported durable message in the active epoch.
+/// Coalesce into an unsent batch; never mutate a batch whose submit may have succeeded.
+pub(crate) fn queue_group_delivered(
+    c: &Sql,
+    gid: &Id,
+    mid: &Id,
+    group_seq: u64,
+    epoch: u64,
+) -> Result<()> {
+    let target = content::receipt::DeliveredTarget {
+        message_id: mid.to_vec(),
+        group_seq,
+    };
+    let last: Option<(i64, Vec<u8>)> = c
+        .query_row(
+            "SELECT seq, payload FROM outbox WHERE group_id = ? AND intent = 'group_delivered'
+         AND delivered_receipt_epoch = ? AND attempts = 0 ORDER BY seq DESC LIMIT 1",
+            params![gid.as_slice(), epoch as i64],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    if let Some((seq, payload)) = last {
+        let mut batch = Content::decode(messages::unpad(&payload)?)?;
+        if let Some(content::content::Body::Receipt(r)) = &mut batch.body
+            && r.delivered_targets.len() < messages::MAX_GROUP_DELIVERED_IDS
+        {
+            r.delivered_targets.push(target);
+            let padded = messages::pad(&batch.encode_to_vec())?;
+            c.execute(
+                "UPDATE outbox SET payload = ? WHERE seq = ?",
+                params![padded, seq],
+            )?;
+            return Ok(());
+        }
+    }
+    let (total, in_group): (i64, i64) = c.query_row(
+        "SELECT count(*), count(CASE WHEN group_id = ? THEN 1 END)
+         FROM outbox WHERE intent = 'group_delivered'",
+        [gid.as_slice()],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if total >= MAX_DELIVERED_BATCHES || in_group >= MAX_DELIVERED_GROUP_BATCHES {
+        return Ok(());
+    }
+    let batch = messages::new_content(content::content::Body::Receipt(content::Receipt {
+        r#type: content::receipt::Type::Delivered as i32,
+        delivered_targets: vec![target],
+        ..Default::default()
+    }));
+    let padded = messages::pad(&batch.encode_to_vec())?;
+    c.execute(
+        "INSERT INTO outbox(client_msg_id, group_id, kind, intent, payload, created_at, delivered_receipt_epoch)
+         VALUES (?, ?, ?, 'group_delivered', ?, ?, ?)",
+        params![new_uuid_v7().as_slice(), gid.as_slice(), KIND_APP, padded, now_ms(), epoch as i64],
+    )?;
+    Ok(())
 }
 
 /// Sends our current profile key into every DM with an accepted contact (and our
@@ -2456,21 +2721,35 @@ fn outbox_heads(c: &Sql, now: i64) -> Result<Vec<OutboxItem>> {
 
 enum Prepared {
     Submit(wire::Submit),
+    CheckingAdmission(wire::Submit),
     Blocked,
     Dropped(Vec<Event>),
 }
 
-fn prepare_submit(db: &Db, item: &OutboxItem) -> Result<Prepared> {
+fn prepare_submit(db: &Db, item: &OutboxItem, now: i64) -> Result<Prepared> {
     let id = db.ident()?;
     db.store.tx(|c| {
-        c.execute(
+        if item.intent == crate::api::rich_content::LIVE_LOCATION_INTENT {
+            // Normally purged at open. Never replay a live fix from the outbox,
+            // even if it hasn't expired yet or MLS can't send right now.
+            outbox_delete(c, item.seq)?;
+            return Ok(Prepared::Dropped(vec![]));
+        }
+        let found = c.execute(
             "UPDATE outbox SET attempts = attempts + 1 WHERE seq = ?",
             [item.seq],
         )?;
+        // An earlier request may have been in flight since flush_outbox read its heads.
+        if found == 0 {
+            return Ok(Prepared::Dropped(vec![]));
+        }
         if item.kind == KIND_COMMIT {
-            return Ok(Prepared::Submit(wire::Submit::decode(
-                item.payload.as_slice(),
-            )?));
+            let submit = wire::Submit::decode(item.payload.as_slice())?;
+            return Ok(if guardians::admission_checking(c, item.seq)? {
+                Prepared::CheckingAdmission(submit)
+            } else {
+                Prepared::Submit(submit)
+            });
         }
         let p = MlsProvider::new(&db.crypto, c);
         if item.intent == group_ops::INTENT_LEAVE {
@@ -2502,6 +2781,21 @@ fn prepare_submit(db: &Db, item: &OutboxItem) -> Result<Prepared> {
             outbox_delete(c, item.seq)?;
             return Ok(Prepared::Dropped(fail_message(c, item)?));
         };
+        let epoch = g.epoch().as_u64();
+        if item.intent == GROUP_DELIVERED_INTENT {
+            let queued_epoch: Option<i64> = c.query_row(
+                "SELECT delivered_receipt_epoch FROM outbox WHERE seq = ?",
+                [item.seq],
+                |r| r.get(0),
+            )?;
+            if queued_epoch != Some(epoch as i64)
+                || item.attempts >= MAX_DELIVERED_SEND_ATTEMPTS
+                || !delivered_group_active(c, &item.group_id, &g)?
+            {
+                outbox_delete(c, item.seq)?;
+                return Ok(Prepared::Dropped(vec![]));
+            }
+        }
         if g.pending_commit().is_some() {
             let queued: i64 = c.query_row(
                 "SELECT count(*) FROM outbox WHERE group_id = ? AND kind = ?",
@@ -2515,12 +2809,66 @@ fn prepare_submit(db: &Db, item: &OutboxItem) -> Result<Prepared> {
             tracing::warn!(group = %hex::encode(item.group_id), "clearing orphaned pending commit");
             mls::clear_pending(&p, &mut g)?;
         }
-        // Encrypted afresh on every attempt (the epoch may have moved); the server
-        // deduplicates by client_msg_id, so at most one copy is ever accepted.
+        if item.intent == crate::view_once::OUTBOX_INTENT {
+            // Check the exact MLS epoch being encrypted, including after retries and
+            // concurrent commits. A newly added member cannot decrypt a past epoch.
+            let exists = match &item.message_id {
+                Some(mid) => crate::view_once::queued_message_exists(c, &item.group_id, mid, now)?,
+                None => false,
+            };
+            if !exists || crate::view_once::require_support(&g).is_err() {
+                outbox_delete(c, item.seq)?;
+                return Ok(Prepared::Dropped(fail_message(c, item)?));
+            }
+        }
+        if item.intent == crate::webxdc::updates::OUTBOX_INTENT
+            && !crate::webxdc::updates::can_send(c, &item.group_id, &item.payload, now)?
+        {
+            outbox_delete(c, item.seq)?;
+            return Ok(Prepared::Dropped(vec![]));
+        }
+        use crate::api::shared_objects as shared;
+        if matches!(
+            item.intent.as_str(),
+            shared::CREATE_INTENT | shared::UPDATE_INTENT
+        ) {
+            let allowed = match &item.message_id {
+                Some(mid) => shared::can_submit(
+                    c, &item.group_id, mid, &g, id, &db.my_aik, &item.intent, &item.payload, now,
+                )?,
+                None => false,
+            };
+            if !allowed {
+                outbox_delete(c, item.seq)?;
+                return Ok(Prepared::Dropped(fail_message(c, item)?));
+            }
+        }
+        // Pin the exact ciphertext for eligible outgoing messages. Accepted.epoch
+        // describes the relay's group, not the ciphertext, and a retry may get an
+        // earlier acceptance (if the connection dropped before we saw it).
+        let mut track_epoch = item.intent == "message"
+            && item.message_id.is_some()
+            && messages::conversation_kind(c, &item.group_id)? == Some(messages::CONV_GROUP)
+            && messages::supports_group_delivered(&Content::decode(messages::unpad(
+                &item.payload,
+            )?)?);
+        if track_epoch {
+            let cached: Option<Vec<u8>> = c.query_row(
+                "SELECT delivery_submit FROM outbox WHERE seq = ?",
+                [item.seq],
+                |r| r.get(0),
+            )?;
+            if let Some(cached) = cached {
+                if !cached.is_empty() {
+                    return Ok(Prepared::Submit(wire::Submit::decode(cached.as_slice())?));
+                }
+                track_epoch = false; // upgraded with a potentially accepted older attempt
+            }
+        }
         let mls_message = mls::encrypt(&p, &mut g, id, &item.payload)?;
-        Ok(Prepared::Submit(wire::Submit {
+        let submit = wire::Submit {
             group_id: item.group_id.to_vec(),
-            epoch: g.epoch().as_u64(),
+            epoch,
             kind: KIND_APP,
             client_msg_id: item.client_msg_id.clone(),
             mls_message,
@@ -2528,11 +2876,23 @@ fn prepare_submit(db: &Db, item: &OutboxItem) -> Result<Prepared> {
             welcome: vec![],
             group_info: vec![],
             external_commit: false,
-        }))
+        };
+        if track_epoch {
+            c.execute(
+                "UPDATE outbox SET delivery_submit = ? WHERE seq = ?",
+                params![submit.encode_to_vec(), item.seq],
+            )?;
+        }
+        Ok(Prepared::Submit(submit))
     })
 }
 
-fn accept_item(db: &Db, item: &OutboxItem, a: &wire::Accepted) -> Result<Vec<Event>> {
+fn accept_item(
+    db: &Db,
+    item: &OutboxItem,
+    a: &wire::Accepted,
+    submitted_epoch: u64,
+) -> Result<Vec<Event>> {
     db.store.tx(|c| {
         let mut evs = Vec::new();
         if item.kind == KIND_COMMIT {
@@ -2566,6 +2926,7 @@ fn accept_item(db: &Db, item: &OutboxItem, a: &wire::Accepted) -> Result<Vec<Eve
                 && !group_ops::op_is_leave(c, seq)?
             {
                 group_ops::delete_op(c, seq)?;
+                guardians::admission_clear(c, seq)?;
             }
 
             messages::touch_self_update(c, &item.group_id)?;
@@ -2574,7 +2935,32 @@ fn accept_item(db: &Db, item: &OutboxItem, a: &wire::Accepted) -> Result<Vec<Eve
                 queue_profile_keys_in(&p, c, &me)?;
                 evs.push(Event::ConversationsChanged);
             }
+        } else if item.intent == crate::api::shared_objects::UPDATE_INTENT {
+            if let Some(mid) = &item.message_id {
+                let id = db.ident()?;
+                if let Some(ev) = crate::api::shared_objects::confirm_update(
+                    c, &item.group_id, mid, id, a, &item.payload, now_ms(),
+                )? {
+                    evs.push(ev);
+                }
+            }
+        } else if item.intent == crate::webxdc::updates::OUTBOX_INTENT {
+            crate::webxdc::updates::confirm_sent(
+                c,
+                &item.group_id,
+                &db.ident()?.device_id,
+                &item.payload,
+                now_ms(),
+            )?;
         } else if let Some(mid) = &item.message_id {
+            let tracked: bool = c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM outbox WHERE seq = ? AND length(delivery_submit) > 0)",
+                [item.seq],
+                |r| r.get(0),
+            )?;
+            if tracked {
+                messages::record_delivery_epoch(c, &item.group_id, mid, submitted_epoch)?;
+            }
             messages::set_status(
                 c,
                 &item.group_id,
@@ -2595,8 +2981,20 @@ fn accept_item(db: &Db, item: &OutboxItem, a: &wire::Accepted) -> Result<Vec<Eve
 }
 
 fn fail_message(c: &Sql, item: &OutboxItem) -> Result<Vec<Event>> {
+    if item.intent == crate::api::shared_objects::UPDATE_INTENT
+        && let Some(mid) = &item.message_id
+    {
+        return Ok(crate::api::shared_objects::refresh_card(c, &item.group_id, mid, now_ms())?
+            .into_iter()
+            .collect());
+    }
     let mut evs = Vec::new();
-    if let Some(mid) = &item.message_id {
+    if item.intent != crate::webxdc::updates::OUTBOX_INTENT
+        && let Some(mid) = &item.message_id
+    {
+        if item.intent == crate::api::shared_objects::CREATE_INTENT {
+            crate::api::shared_objects::retire(c, &item.group_id, mid)?;
+        }
         messages::set_status(c, &item.group_id, mid, MessageStatus::Failed, None)?;
         if let Some(m) = messages::get_message(c, &item.group_id, mid)? {
             evs.push(Event::MessageUpdated {
@@ -2608,9 +3006,50 @@ fn fail_message(c: &Sql, item: &OutboxItem) -> Result<Vec<Event>> {
     Ok(evs)
 }
 
-fn fail_item(db: &Db, item: &OutboxItem) -> Result<Vec<Event>> {
+fn group_admission_op(c: &Sql, item: &OutboxItem) -> Result<Option<i64>> {
+    let Some(op) = group_ops::op_of_intent(&item.intent) else {
+        return Ok(None);
+    };
+    Ok(
+        (messages::conversation_kind(c, &item.group_id)? == Some(messages::CONV_GROUP)
+            && group_ops::op_is_add(c, op)?)
+        .then_some(op),
+    )
+}
+
+/// Discard only the matching outbox commit. Callers must have proof it was not
+/// accepted (not merely a timeout); otherwise we could lose the MLS epoch keys.
+pub(crate) fn discard_group_admission(db: &Db, c: &Sql, gid: &Id, op: i64, seq: i64) -> Result<()> {
+    let deleted = c.execute(
+        "DELETE FROM outbox WHERE seq = ? AND group_id = ? AND kind = ? AND intent = ?",
+        params![seq, gid.as_slice(), KIND_COMMIT, format!("op:{op}")],
+    )?;
+    if deleted != 1 {
+        return Err(CoreError::storage("missing group admission commit"));
+    }
+    let p = MlsProvider::new(&db.crypto, c);
+    if let Some(mut g) = mls::load_group(&p, gid)? {
+        mls::clear_pending(&p, &mut g)?;
+    }
+    group_ops::delete_op(c, op)
+}
+
+fn expire_group_admission(db: &Db, c: &Sql, gid: &Id, op: i64, seq: i64) -> Result<()> {
+    discard_group_admission(db, c, gid, op, seq)?;
+    guardians::admission_finish(c, op, GroupAdmissionState::Expired)?;
+    Ok(())
+}
+
+fn fail_item(db: &Db, item: &OutboxItem, code: Option<wire::ErrorCode>) -> Result<Vec<Event>> {
     db.store.tx(|c| {
+        let denied = code == Some(wire::ErrorCode::GuardianApprovalDenied);
+        let mut admission_changed = false;
+        if denied && let Some(seq) = group_admission_op(c, item)? {
+            guardians::admission_denied(c, &item.group_id, seq)?;
+            admission_changed = true;
+        }
         if let Some(seq) = group_ops::op_of_intent(&item.intent) {
+            admission_changed |= guardians::admission_finish(c, seq, GroupAdmissionState::Failed)?;
             tracing::warn!(intent = %item.intent, "group operation failed permanently");
             group_ops::delete_op(c, seq)?;
         }
@@ -2623,7 +3062,21 @@ fn fail_item(db: &Db, item: &OutboxItem) -> Result<Vec<Event>> {
             }
         }
         outbox_delete(c, item.seq)?;
-        fail_message(c, item)
+        let mut evs = fail_message(c, item)?;
+        if admission_changed {
+            evs.push(Event::ConversationsChanged);
+        }
+        if denied {
+            if item.intent == "dm_create" {
+                // Don't rebuild the denied commit on every maintenance tick.
+                // A new contact acceptance can start a fresh DM attempt.
+                messages::set_conversation_state(c, &item.group_id, messages::STATE_DM_DENIED)?;
+            }
+            evs.push(Event::GuardianApprovalDenied {
+                conv: item.group_id,
+            });
+        }
+        Ok(evs)
     })
 }
 
@@ -2637,6 +3090,172 @@ pub(crate) fn outbox_len(c: &Sql) -> Result<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delivered_epoch_uses_original_encryption_even_if_accepted_epoch_differs() {
+        use crate::keys::{AccountKey, DeviceKey, make_device_cert};
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("t.db"), &[1; 32]).unwrap();
+        let (me, device_id, gid) = ([1; 16], [2; 16], [3; 16]);
+        let aik = AccountKey::generate();
+        let device = DeviceKey::generate();
+        let device_kind = wire::DeviceKind::Desktop;
+        let cert = make_device_cert(
+            &aik,
+            &me,
+            &device_id,
+            &device.public_key(),
+            device_kind,
+            now_ms(),
+        )
+        .unwrap();
+        let db = Db {
+            store,
+            crypto: storage::mls::new_crypto().unwrap(),
+            my_aik: aik.public_key(),
+            identity: Some(Identity {
+                account_id: me,
+                device_id,
+                email: String::new(),
+                aik,
+                device,
+                device_kind,
+                device_name: String::new(),
+                cert,
+                display_name: String::new(),
+            }),
+            live: Live::default(),
+        };
+        let c = db.store.conn();
+        let p = MlsProvider::new(&db.crypto, c);
+        let id = db.ident().unwrap();
+        let mut group = mls::create_group(&p, id, &gid, &mls::dm_meta()).unwrap();
+        messages::insert_conversation(
+            c,
+            &gid,
+            messages::CONV_GROUP,
+            None,
+            "group",
+            messages::STATE_ACTIVE,
+        )
+        .unwrap();
+        let mid = [4; 16];
+        let content =
+            messages::text_content(&mid, &crate::api::types::SendText::plain("original epoch"));
+        let raw = content.encode_to_vec();
+        messages::insert_message(
+            c,
+            &messages::NewMessage {
+                id: &mid,
+                conv: &gid,
+                sender_account: &me,
+                sender_device: &device_id,
+                outgoing: true,
+                sent_at: content.sent_at_ms,
+                content: &raw,
+                status: MessageStatus::Queued,
+                group_seq: None,
+                unread: false,
+            },
+        )
+        .unwrap();
+        outbox_insert(
+            c,
+            &[5; 16],
+            &gid,
+            KIND_APP,
+            "message",
+            &messages::pad(&raw).unwrap(),
+            Some(&mid),
+        )
+        .unwrap();
+        let epoch = group.epoch().as_u64();
+        queue_group_delivered(c, &gid, &mid, 4, epoch).unwrap();
+        let item = outbox_heads(c, now_ms()).unwrap().pop().unwrap();
+        let Prepared::Submit(first) = prepare_submit(&db, &item, now_ms()).unwrap() else {
+            panic!()
+        };
+        assert_eq!(first.epoch, epoch);
+        // A response has been lost. The next encrypt would use a different epoch.
+        group = mls::load_group(&p, &gid).unwrap().unwrap();
+        mls::self_update(&p, &mut group, id).unwrap();
+        mls::merge_pending(&p, &mut group).unwrap();
+        let Prepared::Submit(retry) = prepare_submit(&db, &item, now_ms()).unwrap() else {
+            panic!()
+        };
+        assert_eq!(retry, first);
+        accept_item(
+            &db,
+            &item,
+            &wire::Accepted {
+                group_seq: 5,
+                epoch: epoch + 1,
+            },
+            retry.epoch,
+        )
+        .unwrap();
+        let recorded: i64 = c
+            .query_row(
+                "SELECT delivered_epoch FROM messages WHERE id = ?",
+                [mid.as_slice()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(recorded, epoch as i64);
+
+        let receipt = outbox_heads(c, now_ms()).unwrap().pop().unwrap();
+        assert_eq!(receipt.intent, GROUP_DELIVERED_INTENT);
+        assert!(matches!(
+            prepare_submit(&db, &receipt, now_ms()).unwrap(),
+            Prepared::Dropped(_)
+        ));
+        assert_eq!(outbox_len(c).unwrap(), 0);
+    }
+
+    #[test]
+    fn delivered_batches_are_bounded_and_never_mutate_attempted_receipts() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("t.db"), &[1; 32]).unwrap();
+        let c = store.conn();
+        let gid = [1; 16];
+        let mid = [2; 16];
+        let cap = messages::MAX_GROUP_DELIVERED_IDS as u64 * MAX_DELIVERED_GROUP_BATCHES as u64;
+        for seq in 1..=cap + 1 {
+            queue_group_delivered(c, &gid, &mid, seq, 2).unwrap();
+        }
+        assert_eq!(outbox_len(c).unwrap(), MAX_DELIVERED_GROUP_BATCHES);
+        let targets = |gid: Id| {
+            let payload: Vec<u8> = c
+                .query_row(
+                    "SELECT payload FROM outbox WHERE group_id = ? ORDER BY seq LIMIT 1",
+                    [gid.as_slice()],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let decoded = Content::decode(messages::unpad(&payload).unwrap()).unwrap();
+            let Some(content::content::Body::Receipt(r)) = decoded.body else {
+                panic!()
+            };
+            r.delivered_targets
+        };
+        assert_eq!(targets(gid).len(), messages::MAX_GROUP_DELIVERED_IDS);
+
+        let other = [3; 16];
+        queue_group_delivered(c, &other, &mid, 1, 2).unwrap();
+        c.execute(
+            "UPDATE outbox SET attempts = 1 WHERE group_id = ?",
+            [other.as_slice()],
+        )
+        .unwrap();
+        queue_group_delivered(c, &other, &mid, 2, 2).unwrap();
+        assert_eq!(targets(other).len(), 1);
+        assert_eq!(outbox_len(c).unwrap(), MAX_DELIVERED_GROUP_BATCHES + 2);
+
+        for n in 4..=MAX_DELIVERED_BATCHES as u8 + 4 {
+            queue_group_delivered(c, &[n; 16], &mid, 1, 2).unwrap();
+        }
+        assert_eq!(outbox_len(c).unwrap(), MAX_DELIVERED_BATCHES);
+    }
 
     #[test]
     fn retry_delay_honours_retry_after() {

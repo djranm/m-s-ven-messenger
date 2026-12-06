@@ -29,7 +29,12 @@ class ChatController extends ChangeNotifier {
   /// First unread message when the chat was opened ("New messages" divider).
   MessageId? firstUnread;
 
-  MessageView? replyTo;
+  /// A reply draft can outlive its preview (pagination, sync, or deletion).
+  MessageId? get replyToId => _replyToId;
+  MessageId? _replyToId;
+  MessageView? get replyTo => _replyTo;
+  MessageView? _replyTo;
+  int _replyRevision = 0;
   MessageView? editing;
 
   /// Bumped when the view should scroll to [highlight].
@@ -123,45 +128,125 @@ class ChatController extends ChangeNotifier {
   // Core events -------------------------------------------------------------
 
   void onAdded(MessageView m) {
-    if (!atLatest || messages.any((x) => x.id == m.id)) return;
-    messages = [...messages, m];
-    _notify();
+    final add = atLatest && !messages.any((x) => x.id == m.id);
+    final updateReply = m.id == replyToId;
+    if (add) messages = [...messages, m];
+    if (updateReply) _setReply(m.id, m);
+    if (add || updateReply) _notify();
   }
 
   void onUpdated(MessageView m) {
     final i = messages.indexWhere((x) => x.id == m.id);
-    if (i < 0) return;
-    messages = [...messages]..[i] = m;
-    if (editing?.id == m.id && m.deleted) editing = null;
-    _notify();
+    final updateReply = m.id == replyToId;
+    final stopEditing = editing?.id == m.id && m.deleted;
+    if (i >= 0) messages = [...messages]..[i] = m;
+    if (updateReply) _setReply(m.id, m);
+    if (stopEditing) editing = null;
+    if (i >= 0 || updateReply || stopEditing) _notify();
   }
 
   void onRemoved(MessageId mid) {
     final before = messages.length;
     messages = messages.where((m) => m.id != mid).toList();
-    if (replyTo?.id == mid) replyTo = null;
-    if (editing?.id == mid) editing = null;
-    if (messages.length != before) _notify();
+    final updateReply = replyToId == mid;
+    final stopEditing = editing?.id == mid;
+    if (updateReply) _setReply(mid, null);
+    if (stopEditing) editing = null;
+    if (messages.length != before || updateReply || stopEditing) _notify();
   }
 
-  // Drafts ------------------------------------------------------------------
+  int draftRefresh = 0;
 
-  void startReply(MessageView m) {
-    editing = null;
-    replyTo = m;
+  void refreshDraft() {
+    draftRefresh++;
     _notify();
   }
 
+  Future<Draft?> readDraft() => app.core.draft(id);
+
+  Future<void> saveDraft(Draft? draft) => app.core.setDraft(id, draft);
+
+  void startReply(MessageView m) {
+    editing = null;
+    _setReply(m.id, m);
+    _notify();
+  }
+
+  void restoreReply(MessageId? target) {
+    if (replyToId == target && editing == null) return;
+    final preview = messages.where((m) => m.id == target && m.conv == id).firstOrNull;
+    editing = null;
+    _setReply(target, preview);
+    final revision = _replyRevision;
+    _notify();
+    if (target != null && preview == null) {
+      unawaited(_loadReplyPreview(target, revision));
+    }
+  }
+
+  void _setReply(MessageId? target, MessageView? preview) {
+    _replyToId = target;
+    _replyTo = preview;
+    _replyRevision++;
+  }
+
+  Future<MessageView?> _findReplyTarget(MessageId target) async {
+    try {
+      final around = await app.core.messagesAround(id, messageId: target, limit: 1);
+      return around.where((m) => m.id == target && m.conv == id).firstOrNull;
+    } on CoreError catch (e) {
+      if (e.kind != CoreErrorKind.notFound) rethrow;
+      return null;
+    }
+  }
+
+  Future<void> _loadReplyPreview(MessageId target, int revision) async {
+    try {
+      final preview = await _findReplyTarget(target);
+      if (_disposed || revision != _replyRevision || preview == null) return;
+      _replyTo = preview;
+      _notify();
+    } on CoreError {
+      // Preview lookup is best-effort. Keep the ID and retry on send.
+    }
+  }
+
+  Future<void> checkReplyTarget(MessageId reply) async {
+    final revision = _replyRevision;
+    var target = await _findReplyTarget(reply);
+    if (replyToId == reply) {
+      if (revision != _replyRevision) {
+        // A message event superseded the lookup while it was in flight.
+        target = replyTo;
+      } else if (!_disposed && target != replyTo) {
+        _setReply(reply, target);
+        _notify();
+      }
+    }
+    if (target?.deleted == true) {
+      throw CoreError(CoreErrorKind.notFound, app.l10n.messageDeleted);
+    }
+    if (target == null || target.body is SystemBody) {
+      throw CoreError(CoreErrorKind.notFound, app.l10n.messageUnavailable);
+    }
+  }
+
   void startEdit(MessageView m) {
-    replyTo = null;
+    _setReply(null, null);
     editing = m;
     _notify();
   }
 
   void cancelDraftMode() {
-    replyTo = null;
+    _setReply(null, null);
     editing = null;
     _notify();
+  }
+
+  void _finishReply(MessageId? reply) {
+    if (reply != null && replyToId == reply && editing == null) {
+      cancelDraftMode();
+    }
   }
 
   // Commands ----------------------------------------------------------------
@@ -172,25 +257,29 @@ class ChatController extends ChangeNotifier {
     bool urgent = false,
     bool silent = false,
     LinkPreviewView? linkPreview,
+    Future<void>? draftSaved,
   }) async {
     final body = text.trim();
     if (body.isEmpty) return;
+    // Capture the outgoing mode before any async draft write or timeline load.
     final edit = editing;
+    final reply = replyToId;
+    if (draftSaved != null) await draftSaved;
     if (edit != null) {
-      editing = null;
-      _notify();
+      if (editing?.id == edit.id) {
+        editing = null;
+        _notify();
+      }
       await app.core.edit(id, edit.id, body);
       return;
     }
-    final reply = replyTo;
-    replyTo = null;
-    _notify();
     if (!atLatest) await jumpToLatest();
+    if (reply != null) await checkReplyTarget(reply);
     await app.core.sendText(
       id,
       SendText(
         body: body,
-        replyTo: reply?.id,
+        replyTo: reply,
         mentions: mentions,
         urgent: urgent,
         silent: silent,
@@ -198,13 +287,14 @@ class ChatController extends ChangeNotifier {
       ),
     );
     firstUnread = null;
+    _finishReply(reply);
   }
 
   Future<void> sendAttachment(SendAttachment att) async {
-    final reply = replyTo;
-    replyTo = null;
-    _notify();
+    final draftReply = replyToId;
+    final reply = att.replyTo ?? draftReply;
     if (!atLatest) await jumpToLatest();
+    if (reply != null) await checkReplyTarget(reply);
     await app.core.sendAttachment(
       id,
       SendAttachment(
@@ -218,12 +308,13 @@ class ChatController extends ChangeNotifier {
         durationMs: att.durationMs,
         waveform: att.waveform,
         caption: att.caption,
-        replyTo: att.replyTo ?? reply?.id,
+        replyTo: reply,
         urgent: att.urgent,
         silent: att.silent,
       ),
     );
     firstUnread = null;
+    _finishReply(draftReply);
   }
 
   Future<void> markReadLatest() async {

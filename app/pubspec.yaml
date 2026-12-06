@@ -56,8 +56,10 @@ flutter:
   generate: true
   assets:
     - assets/launcher.png
+    - assets/giphy_powered.png
     - assets/sounds/
     - assets/tray/
+    - assets/webxdc/whiteboard.xdc
 
 # cnativeapi 0.6.2 (native code behind tray_manager/window_manager, built by a
 # build hook) misses `#include <new>` in cxx_impl/src/capi/string_utils_c.cpp,

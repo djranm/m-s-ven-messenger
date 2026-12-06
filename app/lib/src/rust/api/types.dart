@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 class AccountSummary {
   final Uint8List accountId;
@@ -144,6 +144,70 @@ class BackupInfo {
           runtimeType == other.runtimeType &&
           createdAt == other.createdAt &&
           size == other.size;
+}
+
+class BatchAttachmentFailure {
+  final int index;
+  final String error;
+
+  const BatchAttachmentFailure({required this.index, required this.error});
+
+  @override
+  int get hashCode => index.hashCode ^ error.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BatchAttachmentFailure &&
+          runtimeType == other.runtimeType &&
+          index == other.index &&
+          error == other.error;
+}
+
+class BatchAttachmentProgress {
+  final int index;
+  final String stage;
+  final String? error;
+  final SendBatchAttachmentsResult? result;
+
+  const BatchAttachmentProgress({
+    required this.index,
+    required this.stage,
+    this.error,
+    this.result,
+  });
+
+  @override
+  int get hashCode =>
+      index.hashCode ^ stage.hashCode ^ error.hashCode ^ result.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BatchAttachmentProgress &&
+          runtimeType == other.runtimeType &&
+          index == other.index &&
+          stage == other.stage &&
+          error == other.error &&
+          result == other.result;
+}
+
+class BatchAttachmentView {
+  final int index;
+  final AttachmentView attachment;
+
+  const BatchAttachmentView({required this.index, required this.attachment});
+
+  @override
+  int get hashCode => index.hashCode ^ attachment.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BatchAttachmentView &&
+          runtimeType == other.runtimeType &&
+          index == other.index &&
+          attachment == other.attachment;
 }
 
 class BuddyGroup {
@@ -283,6 +347,7 @@ class ConversationView {
   /// The other account of a DM.
   final Uint8List? peer;
   final Uint8List? readUpTo;
+  final GroupAdmission? groupAdmission;
 
   const ConversationView({
     required this.id,
@@ -297,6 +362,7 @@ class ConversationView {
     required this.myRole,
     this.peer,
     this.readUpTo,
+    this.groupAdmission,
   });
 
   @override
@@ -312,7 +378,8 @@ class ConversationView {
       members.hashCode ^
       myRole.hashCode ^
       peer.hashCode ^
-      readUpTo.hashCode;
+      readUpTo.hashCode ^
+      groupAdmission.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -330,7 +397,8 @@ class ConversationView {
           members == other.members &&
           myRole == other.myRole &&
           peer == other.peer &&
-          readUpTo == other.readUpTo;
+          readUpTo == other.readUpTo &&
+          groupAdmission == other.groupAdmission;
 }
 
 /// Options for `open`. All empty/None/false is what the apps use.
@@ -586,6 +654,26 @@ class DeviceView {
           lastActiveAt == other.lastActiveAt;
 }
 
+class Draft {
+  final String text;
+  final Uint8List? replyTo;
+  final List<Mention> mentions;
+
+  const Draft({required this.text, this.replyTo, required this.mentions});
+
+  @override
+  int get hashCode => text.hashCode ^ replyTo.hashCode ^ mentions.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Draft &&
+          runtimeType == other.runtimeType &&
+          text == other.text &&
+          replyTo == other.replyTo &&
+          mentions == other.mentions;
+}
+
 /// One version of an edited message (`edit_history`, original first).
 class EditView {
   final String body;
@@ -613,6 +701,99 @@ class EditView {
           editedAt == other.editedAt;
 }
 
+class GroupAdmission {
+  final String token;
+  final GroupAdmissionState state;
+
+  const GroupAdmission({required this.token, required this.state});
+
+  @override
+  int get hashCode => token.hashCode ^ state.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GroupAdmission &&
+          runtimeType == other.runtimeType &&
+          token == other.token &&
+          state == other.state;
+}
+
+enum GroupAdmissionState { waiting, checking, denied, expired, failed }
+
+class GuardianApproval {
+  final Uint8List id;
+  final Uint8List supervisedAccountId;
+  final Uint8List requesterAccountId;
+  final String kind;
+  final String state;
+  final Uint8List? contactAccountId;
+  final Uint8List? groupId;
+  final List<Uint8List> groupAccountIds;
+  final List<Uint8List> addedAccountIds;
+  final PlatformInt64 expiresAt;
+
+  const GuardianApproval({
+    required this.id,
+    required this.supervisedAccountId,
+    required this.requesterAccountId,
+    required this.kind,
+    required this.state,
+    this.contactAccountId,
+    this.groupId,
+    required this.groupAccountIds,
+    required this.addedAccountIds,
+    required this.expiresAt,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      supervisedAccountId.hashCode ^
+      requesterAccountId.hashCode ^
+      kind.hashCode ^
+      state.hashCode ^
+      contactAccountId.hashCode ^
+      groupId.hashCode ^
+      groupAccountIds.hashCode ^
+      addedAccountIds.hashCode ^
+      expiresAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GuardianApproval &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          supervisedAccountId == other.supervisedAccountId &&
+          requesterAccountId == other.requesterAccountId &&
+          kind == other.kind &&
+          state == other.state &&
+          contactAccountId == other.contactAccountId &&
+          groupId == other.groupId &&
+          groupAccountIds == other.groupAccountIds &&
+          addedAccountIds == other.addedAccountIds &&
+          expiresAt == other.expiresAt;
+}
+
+class GuardianApprovalsPage {
+  final List<GuardianApproval> approvals;
+  final Uint8List? nextAfterId;
+
+  const GuardianApprovalsPage({required this.approvals, this.nextAfterId});
+
+  @override
+  int get hashCode => approvals.hashCode ^ nextAfterId.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GuardianApprovalsPage &&
+          runtimeType == other.runtimeType &&
+          approvals == other.approvals &&
+          nextAfterId == other.nextAfterId;
+}
+
 class InviteLink {
   final String url;
   final PlatformInt64 expiresAt;
@@ -630,6 +811,8 @@ class InviteLink {
           url == other.url &&
           expiresAt == other.expiresAt;
 }
+
+enum LastSeen { today, thisWeek }
 
 class LinkPreviewView {
   final String url;
@@ -680,6 +863,37 @@ class LinkSession {
       other is LinkSession &&
           runtimeType == other.runtimeType &&
           qr == other.qr;
+}
+
+class LocationView {
+  final int latitudeE7;
+  final int longitudeE7;
+  final Uint8List? sessionId;
+  final PlatformInt64? expiresAt;
+
+  const LocationView({
+    required this.latitudeE7,
+    required this.longitudeE7,
+    this.sessionId,
+    this.expiresAt,
+  });
+
+  @override
+  int get hashCode =>
+      latitudeE7.hashCode ^
+      longitudeE7.hashCode ^
+      sessionId.hashCode ^
+      expiresAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LocationView &&
+          runtimeType == other.runtimeType &&
+          latitudeE7 == other.latitudeE7 &&
+          longitudeE7 == other.longitudeE7 &&
+          sessionId == other.sessionId &&
+          expiresAt == other.expiresAt;
 }
 
 enum MediaFilter { all, media, files, voice }
@@ -740,7 +954,6 @@ class Mention {
           length == other.length;
 }
 
-/// `Text { body, markdown, link_preview } | Attachment | Nudge | System | Unsupported`.
 class MessageBody {
   final MessageBodyKind kind;
 
@@ -750,6 +963,11 @@ class MessageBody {
   final LinkPreviewView? linkPreview;
   final AttachmentView? attachment;
   final SystemEvent? system;
+  final String? gifId;
+  final LocationView? location;
+  final AttachmentKind? viewOnceKind;
+  final bool viewOnceAvailable;
+  final List<BatchAttachmentView> batchAttachments;
 
   const MessageBody({
     required this.kind,
@@ -758,6 +976,11 @@ class MessageBody {
     this.linkPreview,
     this.attachment,
     this.system,
+    this.gifId,
+    this.location,
+    this.viewOnceKind,
+    required this.viewOnceAvailable,
+    required this.batchAttachments,
   });
 
   @override
@@ -767,7 +990,12 @@ class MessageBody {
       markdown.hashCode ^
       linkPreview.hashCode ^
       attachment.hashCode ^
-      system.hashCode;
+      system.hashCode ^
+      gifId.hashCode ^
+      location.hashCode ^
+      viewOnceKind.hashCode ^
+      viewOnceAvailable.hashCode ^
+      batchAttachments.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -779,10 +1007,44 @@ class MessageBody {
           markdown == other.markdown &&
           linkPreview == other.linkPreview &&
           attachment == other.attachment &&
-          system == other.system;
+          system == other.system &&
+          gifId == other.gifId &&
+          location == other.location &&
+          viewOnceKind == other.viewOnceKind &&
+          viewOnceAvailable == other.viewOnceAvailable &&
+          batchAttachments == other.batchAttachments;
 }
 
-enum MessageBodyKind { text, attachment, nudge, system, unsupported }
+enum MessageBodyKind {
+  text,
+  attachment,
+  nudge,
+  system,
+  unsupported,
+  giphyGif,
+  location,
+  viewOnce,
+  batchAttachments,
+  sharedObject,
+}
+
+class MessageReceipt {
+  final Uint8List accountId;
+  final bool read;
+
+  const MessageReceipt({required this.accountId, required this.read});
+
+  @override
+  int get hashCode => accountId.hashCode ^ read.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MessageReceipt &&
+          runtimeType == other.runtimeType &&
+          accountId == other.accountId &&
+          read == other.read;
+}
 
 enum MessageStatus { queued, sent, delivered, read, failed }
 
@@ -857,6 +1119,30 @@ class MessageView {
           expiresAt == other.expiresAt;
 }
 
+class OpenedViewOnce {
+  final Uint8List data;
+  final AttachmentKind kind;
+  final String mimeType;
+
+  const OpenedViewOnce({
+    required this.data,
+    required this.kind,
+    required this.mimeType,
+  });
+
+  @override
+  int get hashCode => data.hashCode ^ kind.hashCode ^ mimeType.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OpenedViewOnce &&
+          runtimeType == other.runtimeType &&
+          data == other.data &&
+          kind == other.kind &&
+          mimeType == other.mimeType;
+}
+
 /// `(ConversationId, MessageId)` of `resolve_permalink`.
 class PermalinkTarget {
   final Uint8List conv;
@@ -882,11 +1168,18 @@ class PresenceView {
   final PresenceState overall;
   final DeviceKind? device;
   final bool busy;
+  final LastSeen? lastSeen;
 
-  const PresenceView({required this.overall, this.device, required this.busy});
+  const PresenceView({
+    required this.overall,
+    this.device,
+    required this.busy,
+    this.lastSeen,
+  });
 
   @override
-  int get hashCode => overall.hashCode ^ device.hashCode ^ busy.hashCode;
+  int get hashCode =>
+      overall.hashCode ^ device.hashCode ^ busy.hashCode ^ lastSeen.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -895,7 +1188,8 @@ class PresenceView {
           runtimeType == other.runtimeType &&
           overall == other.overall &&
           device == other.device &&
-          busy == other.busy;
+          busy == other.busy &&
+          lastSeen == other.lastSeen;
 }
 
 class ProfileInput {
@@ -1193,6 +1487,24 @@ class SendAttachment {
           replyTo == other.replyTo &&
           urgent == other.urgent &&
           silent == other.silent;
+}
+
+class SendBatchAttachmentsResult {
+  final Uint8List? messageId;
+  final List<BatchAttachmentFailure> failures;
+
+  const SendBatchAttachmentsResult({this.messageId, required this.failures});
+
+  @override
+  int get hashCode => messageId.hashCode ^ failures.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SendBatchAttachmentsResult &&
+          runtimeType == other.runtimeType &&
+          messageId == other.messageId &&
+          failures == other.failures;
 }
 
 class SendText {

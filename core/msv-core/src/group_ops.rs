@@ -22,7 +22,8 @@ use openmls_traits::OpenMlsProvider as _;
 use prost::Message as _;
 use rusqlite::{Connection as Sql, OptionalExtension, params};
 
-use crate::api::types::Event;
+use crate::api::guardians;
+use crate::api::types::{Event, GroupAdmissionState};
 use crate::error::{CoreError, Result};
 use crate::groups::{self, Meta, Op};
 use crate::keys::{Id, id_from, new_uuid_v7};
@@ -74,6 +75,15 @@ fn first_op(c: &Sql, gid: &Id) -> Result<Option<(i64, Op)>> {
     })
 }
 
+/// An add already queued may still enter guardian waiting after Leave starts.
+pub(crate) fn has_add(c: &Sql, gid: &Id) -> Result<bool> {
+    Ok(c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM group_ops WHERE group_id = ? AND json_extract(op, '$.op') = 'add')",
+        [gid.as_slice()],
+        |r| r.get(0),
+    )?)
+}
+
 pub(crate) fn has_ops(c: &Sql, gid: &Id) -> Result<bool> {
     Ok(c.query_row(
         "SELECT count(*) FROM group_ops WHERE group_id = ?",
@@ -92,13 +102,21 @@ pub(crate) fn op_of_intent(intent: &str) -> Option<i64> {
     intent.strip_prefix("op:")?.parse().ok()
 }
 
-pub(crate) fn op_is_leave(c: &Sql, seq: i64) -> Result<bool> {
+fn read_op(c: &Sql, seq: i64) -> Result<Option<Op>> {
     let json: Option<String> = c
         .query_row("SELECT op FROM group_ops WHERE seq = ?", [seq], |r| {
             r.get(0)
         })
         .optional()?;
-    Ok(json.is_some_and(|j| matches!(serde_json::from_str(&j), Ok(Op::Leave))))
+    Ok(json.and_then(|j| serde_json::from_str(&j).ok()))
+}
+
+pub(crate) fn op_is_leave(c: &Sql, seq: i64) -> Result<bool> {
+    Ok(matches!(read_op(c, seq)?, Some(Op::Leave)))
+}
+
+pub(crate) fn op_is_add(c: &Sql, seq: i64) -> Result<bool> {
+    Ok(matches!(read_op(c, seq)?, Some(Op::Add { .. })))
 }
 
 fn commit_queued(c: &Sql, gid: &Id) -> Result<bool> {
@@ -171,6 +189,10 @@ pub(crate) fn mark_left(
     }
     c.execute("DELETE FROM group_ops WHERE group_id = ?", [gid.as_slice()])?;
     c.execute("DELETE FROM outbox WHERE group_id = ?", [gid.as_slice()])?;
+    c.execute(
+        "DELETE FROM group_admissions WHERE conv = ?",
+        [gid.as_slice()],
+    )?;
     c.execute("DELETE FROM kv WHERE key = ?", [leave_epoch_key(gid)])?;
     messages::set_conversation_state(c, gid, messages::STATE_LEFT)?;
     c.execute(
@@ -328,6 +350,9 @@ fn stage(
         &submit.encode_to_vec(),
         None,
     )?;
+    if let Some(op) = op_of_intent(intent) {
+        guardians::admission_replanned(c, op, c.last_insert_rowid())?;
+    }
     Ok(true)
 }
 
@@ -377,6 +402,9 @@ pub(crate) fn plan(db: &mut Db, now: i64) -> Result<Vec<Event>> {
                 store.tx(|c| -> Result<()> {
                     if let Some((seq, _)) = first_op(c, &gid)? {
                         delete_op(c, seq)?;
+                        if guardians::admission_finish(c, seq, GroupAdmissionState::Failed)? {
+                            evs.push(Event::ConversationsChanged);
+                        }
                     } else {
                         // Proposals we can't commit: forget them.
                         let p = MlsProvider::new(crypto, c);
@@ -471,6 +499,12 @@ fn plan_group(
         }
         return Ok(());
     };
+    if guardians::admission_replan_expired(c, seq, now)? {
+        delete_op(c, seq)?;
+        guardians::admission_finish(c, seq, GroupAdmissionState::Expired)?;
+        evs.push(Event::ConversationsChanged);
+        return Ok(());
+    }
     let intent = format!("op:{seq}");
     let done = match op {
         Op::Leave => {
@@ -614,6 +648,41 @@ fn plan_group(
                 )?
             }
         }
+        Op::PinMessage { message_id, pinned } => {
+            let pins = &meta.base.pinned_message_ids;
+            let present = pins.iter().any(|id| id.as_slice() == message_id);
+            if !admin
+                || !meta.is_group()
+                || present == pinned
+                || (pinned
+                    && (pins.len() >= groups::MAX_PINNED_MESSAGES
+                        || !messages::can_pin(c, gid, &message_id)?))
+            {
+                true
+            } else {
+                let transform = |m: &mut Meta| {
+                    let pins = &mut m.base.pinned_message_ids;
+                    if pinned {
+                        pins.push(message_id.to_vec());
+                    } else {
+                        pins.retain(|id| id.as_slice() != message_id);
+                    }
+                };
+                !stage(
+                    p,
+                    c,
+                    id,
+                    aiks,
+                    gid,
+                    &mut group,
+                    vec![],
+                    vec![],
+                    Some(&transform),
+                    true,
+                    &intent,
+                )?
+            }
+        }
         Op::SetAdmin {
             account,
             admin: make,
@@ -649,6 +718,9 @@ fn plan_group(
     };
     if done {
         delete_op(c, seq)?;
+        if guardians::admission_finish(c, seq, GroupAdmissionState::Failed)? {
+            evs.push(Event::ConversationsChanged);
+        }
     }
     Ok(())
 }

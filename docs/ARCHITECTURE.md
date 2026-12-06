@@ -2,7 +2,7 @@
 
 Status: draft v1. Scope decisions live in `instant_messaging_feature_catalog.xlsx`
 (Decision/Notes of *Feature catalog*; *Design decisions*). Notes are tagged with a
-priority group `M0`–`M9` (spreadsheet **Group** column) and a global **Sequence** number.
+priority group `M0`–`M10` (spreadsheet **Group** column) and a global **Sequence** number.
 
 ## 1. Product in one paragraph
 
@@ -230,7 +230,7 @@ message Content {
     Edit edit = 16;  Delete delete = 17;              // [M3]
     ProfileKey profile_key = 18;  AccountData account_data = 19;
     Command command = 20;  BotProfile bot_profile = 21; // [M8]
-    CallSignal call = 22;                              // [M5]
+    CallSignal call = 22;                              // [M6]
   }
   bytes reply_to = 30;                                 // [M3] UI
 }
@@ -265,8 +265,18 @@ mismatch. A lying client can only break delivery for its own group.
 - **Per-device cursor.** `Resume{after}` replays. Acks are batched. A ciphertext row is
   deleted when its last inbox row is acked, or after a 30-day TTL. An expired device
   gets `QUEUE_EXPIRED` and is re-added by a peer.
-- **States.** Sent = `Accepted{group_seq}`. Delivered = server relays the device ack.
-  Read = E2EE `Receipt` (reciprocal opt-out).
+- **States.** Sent = `Accepted{group_seq}`. The server still relays device acks to
+  online senders (including DMs). In groups of up to 16 MLS devices, updated
+  clients also batch encrypted Delivered receipts after accepting new text,
+  attachments, GIFs or static locations. These use the existing group inbox, so
+  offline senders can observe delivery after reconnecting without a Read receipt.
+  They credit the authenticated MLS sender's account once, only for messages
+  encrypted in the same epoch as the receipt. Stale batches are dropped instead
+  of re-encrypted; backlog is capped at 32 targets per batch, 4 batches per group
+  and 64 per device, with up to four send attempts per batch. Older clients ignore
+  this receipt type, and restored history, transient content and other body types
+  do not generate it. A missing receipt means the status is unknown. Read remains
+  an E2EE `Receipt` (reciprocal opt-out) and takes precedence over Delivered.
 - **Ephemeral** kinds (typing) go only to connected devices and are never stored.
 
 ### 5.5 Presence, modernised
@@ -348,28 +358,73 @@ assumptions until designed:
   display name), not as msv accounts. Puppeting is an open question.
 - Unsupported features degrade via the existing fallback rendering (F235).
 
-### 6.2 Shared objects and mini apps [M6]
+### 6.2 Shared objects and mini apps [M5, expanded in M10]
 
-One primitive serves checklists (F061), events/RSVP (F062), shared reminders (F065),
-collaborative notes (F068), polls (F060), whiteboard and watch-together (F118):
+In M5, one shared-object primitive serves checklists (F061), shared reminders
+(F065), collaborative notes (F068), and polls (F060). The whiteboard (F118) has
+a separate attachment-scoped document update log:
 
-- A **shared object** is a CRDT document owned by a conversation. Its operations
-  travel as E2EE `Content` messages, and every device materialises the state.
-  Objects are included in backups. The server sees ordinary MLS traffic.
-- Built-in object types get native UI.
-- **CRDT library:** Automerge or Yrs (both Rust), chosen when M6 starts.
+- A **shared object** is a CRDT document owned by a conversation. Its signed
+  operations travel as E2EE `Content` messages, and eligible devices materialise
+  the state. Confirmed state travels in account-private backups and linked-device
+  history, not in a catch-up snapshot to new conversation members. A pending edit
+  is not re-encrypted into a different MLS epoch. Compatible groups periodically replay
+  bounded, genesis-encrypted chunks of a device's own confirmed edits in the current
+  epoch. This can repair missing edits on existing cards, not a missing genesis or
+  old-epoch history. Replay does not compact the signed log. The server sees ordinary
+  MLS traffic.
+- Built-in object types get native UI. Personal message reminders are device-local
+  and stored outside Android automatic backups. They notify while the app is running
+  and are checked again at next launch. Shared reminders sync their due date, details,
+  and completed state in MLS but do not schedule personal alerts.
+- **CRDT library:** Automerge in the Rust core.
 - **Polls** (F060): votes are signed, so polls are not anonymous and the UI says so.
   Optionally, results stay hidden until the poll closes.
-- **Mini apps** (F240) are sandboxed WebViews with no network access and no message
-  access, **compatible with Delta Chat's webxdc format**: a zip of HTML/JS whose
-  update API is mapped onto the conversation's shared object. They're shared as
-  attachments, which also answers how mini apps are distributed. Games and the
-  whiteboard ship as mini apps.
-- **Watch-together** (F118) is native rather than a mini app, because the sandbox
-  can't fetch media: the player sits outside the sandbox, only playback position is
-  synced through a shared object, and each device fetches the media itself.
+- **Webxdc packages** (F240) can be shared as standalone E2EE attachments. The
+  Rust core validates a strict Store/Deflate ZIP subset in memory, including
+  portable paths, integrity checks, and expanded-size limits. Validation never
+  authorizes execution.
+- **Whiteboard** (F118) ships as a webxdc package. On Android, Linux, macOS, and
+  Windows, only an exact match to the bundled package selects the trusted Flutter
+  whiteboard; no package HTML or JavaScript runs in m-s-ven. The renderer reads and
+  appends only bounded JSON document updates for that attachment. Updates travel
+  via MLS, not chat messages. Confirmed updates for eligible attachments are
+  included in bounded account-private backups and linked-device history, not in
+  catch-up history for newly added conversation members.
+- **Generic webxdc execution is an M5 release requirement** on Android, Linux,
+  macOS, and Windows. It is currently disabled everywhere. Before enabling it,
+  verify on each target that packages cannot access the network, messenger files,
+  or other mini-app instances, and that the host bridge exposes only updates for
+  the opened attachment. Do not fall back to an ordinary WebView or browser.
 
-## 7. Calls [M5 1:1, M7 group]
+In M10, **events and RSVPs** (F062) use the same shared-object primitive. Clients
+export events to the OS calendar as `.ics` and open attachments in local apps
+(F244); there is no server-side integration. **Watch-together** (F279) uses a
+native player outside the mini-app sandbox. Only playback position is synced
+through a shared object; each device fetches the media itself.
+
+### 6.3 GIPHY GIF search [M5]
+
+The composer offers an opt-in GIPHY picker (F041); the picker and loaded GIFs
+show “Powered by GIPHY” and creator or source credit where available. Search
+queries go directly to GIPHY, not through `msvd`. GIPHY sees the query and
+client IP, but the app sends no conversation IDs, chat history, or account
+identifiers. Only the selected GIF ID travels inside MLS; recipients must choose
+to resolve it and load external media.
+Before shipping, confirm the sharing flow against
+[GIPHY's integration rules](https://developers.giphy.com/docs/api/best-practices/).
+Do not cache, proxy, or rehost GIPHY media.
+
+### 6.4 View-once media [M5]
+
+Each compatible receiving device can open a view-once item once. The core
+consumes its local secret only after a verified download and never caches the
+plaintext. View-once data is excluded from backups and linked history. The Flutter
+client opens photos in memory; video is not enabled without an in-memory playback
+backend. This does not prevent screenshots or an eligible second device opening
+its own copy.
+
+## 7. Calls [M6 1:1, M7 group]
 
 - **Signaling** is E2EE `CallSignal` messages (offer/answer/ICE/hangup) in the DM
   group. Every callee device rings; the first to answer wins and the rest get
@@ -382,6 +437,8 @@ collaborative notes (F068), polls (F060), whiteboard and watch-together (F118):
   epoch secret comes from a hybrid KEM. They're re-derived on every epoch change.
 - **TURN/STUN** is embedded in msvd (`pion/turn`), with short-lived HMAC credentials
   issued to authenticated devices. "Always relay calls" hides your IP from the peer.
+- **[M6] Push-to-talk and screen sharing** build on the call stack. Push-to-talk
+  uses half-duplex audio; screen sharing adds a video track, without remote control.
 - **[M7] Small group calls**: a Pion SFU embedded in msvd forwards SFrame-encrypted
   media it can't decrypt. Keys come from the group's MLS exporter and rekey on
   membership change.
@@ -457,7 +514,7 @@ proto/msv/content/v1   E2EE application content (clients only)
   `encoding/json/v2`, and generic methods for typed store helpers.
 - **External deps:** `coder/websocket`, `modernc.org/sqlite`,
   `google.golang.org/protobuf`, `golang.org/x/crypto` (argon2, acme/autocert),
-  `pion/turn` [M5].
+  `pion/turn` [M6].
 
 ### Schema sketch
 
@@ -525,18 +582,23 @@ spreadsheet's **Sequence** column (mirrored on the GitHub project) orders every 
 | **M2 Devices & groups** | Linking, revocation, self-group sync, group chats + roles + kick, reactions, safety numbers | M0 |
 | **M3 Messaging essentials** | Replies, edits, deletes, mentions, Markdown + spoilers, urgent delivery, note to self, archive/pin, search + permalinks, disappearing msgs, email change, notification actions and coordination | M1, M2 |
 | **M4 Android, media & recovery** | Android app, built-in UnifiedPush, E2EE images/files, resumable uploads, voice/video notes, media gallery, link previews, share target, backups + recovery key + external-commit rejoin, history transfer, account deletion, admin CLI, operator backup docs, packaging | M1, M2 |
-| **M5 1:1 calls** | Audio + video, SFrame/MLS keys, embedded TURN, relay-only option | M2, M4 |
-| **M6 Shared objects & extras** | CRDT shared objects (checklists, events, reminders, polls, collab notes), webxdc mini apps, whiteboard, watch-together, guardian accounts, location, push-to-talk, screen share, view-once, forward, pins, synced drafts, winks, last seen | M4; M5 for PTT/screen share |
-| **M7 Group calls** | Pion SFU in msvd forwarding SFrame media | M5 |
+| **M5 Shared objects & extras** | CRDT shared objects (checklists, reminders, polls, collab notes), webxdc mini apps, whiteboard, guardian accounts, location, view-once media, forwarding, message pins, per-member group receipts, synced drafts, batch attachments, GIPHY GIF search, last seen | M4 |
+| **M6 1:1 calls** | Audio + video, SFrame/MLS keys, embedded TURN, relay-only option, call quality adaptation and recovery, push-to-talk, screen sharing | M2, M4 |
+| **M7 Group calls** | Pion SFU in msvd forwarding SFrame media | M6 |
 | **M8 Bots** | Bot accounts, msv-botd API, slash commands, cards and buttons | M2 |
 | **M9 Bridges** | Bridges + unified inbox (design deferred), built on the bot runtime | M8 |
+| **M10 Events, calendar & watch-together** | Events and RSVPs, `.ics` calendar export and local app integration, synchronized media playback | M5 |
 
 The first release (v1.0, the MVP) follows completion of M0–M4. Each
-subsequent milestone gets one release, from M5 (v1.1) through M9 (v1.5).
+subsequent milestone gets one release, from M5 (v1.1) through M10 (v1.6).
 
 Two product design decisions remain open:
-- **Location (F106, M6):** coordinates travel in E2EE messages. Drawing the map
-  is separate: fetching map tiles directly tells the provider the viewer's IP,
+- **Location (F106, M5):** coordinates travel in E2EE messages and are displayed
+  without an automatic map request. Android supports device fixes and live updates;
+  desktop supports manual points. Live fixes are not queued for retry or held for
+  offline recipients. Stopping prevents new submissions, not delivery already in
+  flight. Drawing the map is separate: fetching map tiles directly tells the
+  provider the viewer's IP,
   the area viewed and the zoom level. Decide whether to use a hosted service,
   let the operator serve tiles, or use offline maps. Weigh privacy against
   coverage, attribution/licensing, cost and storage or maintenance needs.

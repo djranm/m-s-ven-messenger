@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../core/core_api.dart';
+import '../features/chat/personal_reminders.dart';
 import '../features/devices/revoked_screen.dart';
 import '../features/onboarding/onboarding_screen.dart';
 import '../features/settings/backup_and_push_screens.dart';
@@ -16,6 +17,7 @@ import 'routing.dart';
 import 'services.dart';
 import 'shell.dart';
 import 'theme.dart';
+import 'widgets.dart';
 
 class MsvApp extends StatefulWidget {
   const MsvApp({
@@ -23,12 +25,14 @@ class MsvApp extends StatefulWidget {
     required this.core,
     required this.services,
     required this.prefsStore,
+    this.reminderStore,
     this.trackIdle = true,
   });
 
   final MsvCore core;
   final AppServices services;
   final PrefsStore prefsStore;
+  final PersonalReminderStore? reminderStore;
   final bool trackIdle;
 
   @override
@@ -41,6 +45,7 @@ class _MsvAppState extends State<MsvApp> {
     core: widget.core,
     services: widget.services,
     prefs: prefs,
+    reminderStore: widget.reminderStore,
     trackIdle: widget.trackIdle,
   );
 
@@ -159,6 +164,7 @@ class _HomeHostState extends State<HomeHost> with WidgetsBindingObserver {
       ..add(AndroidBridge.instance.upUnregistrations.listen((tok) {
         unawaited(app.core.unregisterUpApp(tok));
       }));
+    app.activatePersonalReminders();
     AndroidBridge.instance.init();
     unawaited(AndroidBridge.instance.takePendingShare().then((s) {
       if (s != null && mounted) showShareTargetPicker(context, s);
@@ -187,6 +193,8 @@ class _HomeHostState extends State<HomeHost> with WidgetsBindingObserver {
     if (!mounted) return;
     final messenger = ScaffoldMessenger.of(context);
     final who = t.accountId;
+    final conv = t.conv;
+    final scope = app.reminders.scope;
     messenger.showSnackBar(SnackBar(
       behavior: SnackBarBehavior.floating,
       width: DesktopScope.read(context) ? 420 : null,
@@ -197,9 +205,18 @@ class _HomeHostState extends State<HomeHost> with WidgetsBindingObserver {
             ? TextStyle(color: Theme.of(context).colorScheme.onErrorContainer)
             : null,
       ),
-      action: who == null
-          ? null
-          : SnackBarAction(label: context.l10n.open, onPressed: () => AppNav.openDm(context, who)),
+      action: conv != null
+          ? SnackBarAction(
+              label: context.l10n.open,
+              onPressed: () {
+                if (mounted && scope != null && app.reminders.scope == scope) {
+                  unawaited(guard(context, () => AppNav.openChat(context, conv, at: t.messageId)));
+                }
+              },
+            )
+          : who == null
+              ? null
+              : SnackBarAction(label: context.l10n.open, onPressed: () => AppNav.openDm(context, who)),
     ));
   }
 

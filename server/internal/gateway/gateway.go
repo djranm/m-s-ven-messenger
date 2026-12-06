@@ -24,6 +24,7 @@ import (
 	"github.com/djranm/m-s-ven-messenger/server/internal/blobs"
 	"github.com/djranm/m-s-ven-messenger/server/internal/contacts"
 	"github.com/djranm/m-s-ven-messenger/server/internal/delivery"
+	"github.com/djranm/m-s-ven-messenger/server/internal/guardians"
 	"github.com/djranm/m-s-ven-messenger/server/internal/hub"
 	"github.com/djranm/m-s-ven-messenger/server/internal/linking"
 	"github.com/djranm/m-s-ven-messenger/server/internal/metrics"
@@ -167,6 +168,18 @@ func (c *conn) run(parent context.Context, binding []byte, mode wirepb.ChannelBi
 
 	sess, unregister := c.s.Hub.Register(c.dev.ID)
 	defer unregister()
+	// Do not rely on the writer draining its queue: it may be writing a
+	// snapshot, fetching the inbox, or blocked on the socket. Close outside
+	// the hub and presence locks so a withdrawal can even evict its caller.
+	go func() {
+		select {
+		case <-sess.Overflowed():
+			cancel(nil)
+		case <-ctx.Done():
+			return
+		}
+		c.ws.CloseNow()
+	}()
 	queueExpired, err := c.s.Accounts.Touch(ctx, c.dev.ID)
 	if err != nil {
 		return err
@@ -446,6 +459,12 @@ func (c *conn) dispatch(ctx context.Context, f *wirepb.Frame, out chan<- *wirepb
 	case *wirepb.Frame_ListContacts:
 		list, err := c.s.Contacts.List(ctx, me)
 		return c.reply(f, &wirepb.Frame{Body: &wirepb.Frame_Contacts{Contacts: &wirepb.Contacts{Contacts: list}}}, "list contacts", err)
+	case *wirepb.Frame_ListGuardianApprovals:
+		list, err := guardians.List(ctx, c.s.Accounts.DB, c.s.Accounts.Now(), me, c.dev.ID, b.ListGuardianApprovals.GetAfterId())
+		return c.reply(f, &wirepb.Frame{Body: &wirepb.Frame_GuardianApprovals{GuardianApprovals: list}}, "list guardian approvals", err)
+	case *wirepb.Frame_DecideGuardianApproval:
+		err := guardians.Decide(ctx, c.s.Accounts.DB, c.s.Accounts.Now(), me, c.dev.ID, b.DecideGuardianApproval.GetApprovalId(), b.DecideGuardianApproval.GetApprove())
+		return c.reply(f, ok, "decide guardian approval", err)
 
 	case *wirepb.Frame_ListDevices:
 		devs, err := c.s.Accounts.ListDevices(ctx, me)
@@ -458,7 +477,7 @@ func (c *conn) dispatch(ctx context.Context, f *wirepb.Frame, out chan<- *wirepb
 		return c.reply(f, ok, "revoke device", err)
 
 	case *wirepb.Frame_SetPresence:
-		return c.reply(f, ok, "set presence", c.s.Presence.Set(ctx, me, c.dev.ID, b.SetPresence.GetState(), b.SetPresence.Busy))
+		return c.reply(f, ok, "set presence", c.s.Presence.Set(ctx, me, c.dev.ID, b.SetPresence))
 	case *wirepb.Frame_PutProfile:
 		return c.reply(f, ok, "put profile", c.s.Profiles.Put(ctx, me, b.PutProfile.GetVersion(), b.PutProfile.GetBlob()))
 	case *wirepb.Frame_GetProfiles:
@@ -746,6 +765,16 @@ func (c *conn) read(ctx context.Context) (*wirepb.Frame, error) {
 func (c *conn) write(ctx context.Context, f *wirepb.Frame) error {
 	if e := f.GetError(); e != nil {
 		c.s.Metrics.Errors.Inc(enumLabel(e.GetCode().String(), "ERROR_CODE_"))
+	}
+	if u := f.GetPresenceUpdate(); c.dev != nil && u.GetLastSeen() != wirepb.LastSeen_LAST_SEEN_UNSPECIFIED {
+		bucket := wirepb.LastSeen_LAST_SEEN_UNSPECIFIED
+		if subject, err := accountID(u.GetAccountId()); err == nil {
+			bucket = c.s.Presence.VisibleLastSeen(ctx, c.dev.AccountID, subject)
+		}
+		if bucket != u.GetLastSeen() {
+			f = proto.CloneOf(f) // the hub may share the frame across devices
+			f.GetPresenceUpdate().LastSeen = bucket
+		}
 	}
 	data, err := proto.Marshal(f)
 	if err != nil {

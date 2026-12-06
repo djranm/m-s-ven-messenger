@@ -222,6 +222,13 @@ class RustCore implements MsvCore {
   Future<bool> busy() => _guard(rs.busy);
 
   @override
+  Future<void> setLastSeenSharing(bool enabled) =>
+      _guard(() => rs.setLastSeenSharing(enabled: enabled));
+
+  @override
+  Future<bool> lastSeenSharing() => _guard(rs.lastSeenSharing);
+
+  @override
   Future<Settings> settings() async {
     final s = await _guard(rs.settings);
     return Settings(
@@ -292,6 +299,103 @@ class RustCore implements MsvCore {
       (await _guard(() => rs.messages(conv: conv.bytes, before: before?.bytes, limit: limit)))
           .map(_message)
           .toList();
+
+  @override
+  Future<(List<GuardianApproval>, Uuid?)> guardianApprovals({Uuid? afterId}) async {
+    final page = await _guard(() => rs.guardianApprovals(afterId: afterId?.bytes));
+    return ([for (final a in page.approvals) GuardianApproval(
+      id: Uuid(a.id), supervisedAccountId: Uuid(a.supervisedAccountId),
+      requesterAccountId: Uuid(a.requesterAccountId), kind: a.kind, state: a.state,
+      contactAccountId: a.contactAccountId == null ? null : Uuid(a.contactAccountId!),
+      groupId: a.groupId == null ? null : Uuid(a.groupId!),
+      groupAccountIds: a.groupAccountIds.map(Uuid.new).toList(),
+      addedAccountIds: a.addedAccountIds.map(Uuid.new).toList(), expiresAt: a.expiresAt,
+    )], page.nextAfterId == null ? null : Uuid(page.nextAfterId!));
+  }
+
+  @override
+  Future<void> decideGuardianApproval(Uuid approvalId, {required bool approve}) =>
+      _guard(() => rs.decideGuardianApproval(approvalId: approvalId.bytes, approve: approve));
+
+  @override
+  Future<List<MessageId>> pinnedMessages(ConversationId conv) async =>
+      (await _guard(() => rs.pinnedMessages(conv: conv.bytes))).map(Uuid.new).toList();
+
+  @override
+  Future<void> setMessagePinned(ConversationId conv, MessageId messageId, {required bool pinned}) =>
+      _guard(() => rs.setMessagePinned(conv: conv.bytes, messageId: messageId.bytes, pinned: pinned));
+
+  @override
+  Future<MessageId> createSharedObject(ConversationId conv, String initJson) async =>
+      Uuid(await _guard(() => rs.createSharedObject(conv: conv.bytes, initJson: initJson)));
+
+  @override
+  Future<void> editSharedObject(ConversationId conv, MessageId messageId, String editJson) =>
+      _guard(() => rs.editSharedObject(conv: conv.bytes, messageId: messageId.bytes, editJson: editJson));
+
+  @override
+  Future<String?> sharedObject(ConversationId conv, MessageId messageId) =>
+      _guard(() => rs.sharedObject(conv: conv.bytes, messageId: messageId.bytes));
+
+  @override
+  Future<List<String>> webxdcUpdates(ConversationId conv, MessageId attachment) =>
+      _guard(() => rs.webxdcUpdates(conv: conv.bytes, attachment: attachment.bytes));
+
+  @override
+  Future<void> appendWebxdcUpdate(ConversationId conv, MessageId attachment, String payloadJson) =>
+      _guard(() => rs.appendWebxdcUpdate(conv: conv.bytes, attachment: attachment.bytes, payloadJson: payloadJson));
+
+  @override
+  Future<Draft?> draft(ConversationId conv) async {
+    final draft = await _guard(() => rs.draft(conv: conv.bytes));
+    if (draft == null) return null;
+    return Draft(draft.text,
+        replyTo: draft.replyTo == null ? null : Uuid(draft.replyTo!),
+        mentions: [for (final m in draft.mentions) _fromMention(draft.text, m)]);
+  }
+
+  @override
+  Future<void> setDraft(ConversationId conv, Draft? draft) => _guard(() => rs.setDraft(
+        conv: conv.bytes,
+        draft: draft == null ? null : rs.Draft(text: draft.text, replyTo: draft.replyTo?.bytes,
+          mentions: [for (final m in draft.mentions) _toMention(draft.text, m)]),
+      ));
+
+  @override
+  Future<MessageId> forwardMessage(ConversationId source, MessageId messageId,
+          ConversationId destination) async =>
+      Uuid(await _guard(() => rs.forwardMessage(source: source.bytes,
+          messageId: messageId.bytes, destination: destination.bytes)));
+
+  @override
+  Future<List<MessageReceipt>> messageReceipts(ConversationId conv, MessageId messageId) async => [
+        for (final r in await _guard(() => rs.messageReceipts(conv: conv.bytes, messageId: messageId.bytes)))
+          MessageReceipt(Uuid(r.accountId), read: r.read),
+      ];
+
+  @override
+  Future<MessageId> sendViewOnce(ConversationId conv, Uint8List data) async =>
+      Uuid(await _guard(() => rs.sendViewOnce(conv: conv.bytes, data: data)));
+
+  @override
+  Future<OpenedViewOnce> openViewOnce(ConversationId conv, MessageId messageId) async {
+    final value = await _guard(() => rs.openViewOnce(conv: conv.bytes, messageId: messageId.bytes));
+    return OpenedViewOnce(value.data, _fromAttachmentKind(value.kind), value.mimeType);
+  }
+
+  @override
+  Future<MessageId> sendGiphyGif(ConversationId conv, String gifId) async =>
+      Uuid(await _guard(() => rs.sendGiphyGif(conv: conv.bytes, gifId: gifId)));
+
+  @override
+  Future<MessageId> sendLocation(ConversationId conv, double latitude, double longitude,
+          {Uuid? sessionId, int? expiresAt}) async =>
+      Uuid(await _guard(() => rs.sendLocation(
+          conv: conv.bytes,
+          latitude: latitude,
+          longitude: longitude,
+          sessionId: sessionId?.bytes,
+          expiresAt: expiresAt)));
 
   @override
   Future<MessageId> sendText(ConversationId conv, SendText msg) async =>
@@ -404,6 +508,10 @@ class RustCore implements MsvCore {
       () => rs.addMembers(conv: conv.bytes, members: [for (final m in members) m.bytes]));
 
   @override
+  Future<void> cancelGroupAdmission(ConversationId conv, String token) =>
+      _guard(() => rs.cancelGroupAdmission(conv: conv.bytes, token: token));
+
+  @override
   Future<void> removeMember(ConversationId conv, AccountId accountId) =>
       _guard(() => rs.removeMember(conv: conv.bytes, accountId: accountId.bytes));
 
@@ -492,22 +600,28 @@ class RustCore implements MsvCore {
   Future<MessageId> sendAttachment(ConversationId conv, SendAttachment attachment) async =>
       Uuid(await _guard(() => rs.sendAttachment(
             conv: conv.bytes,
-            attachment: rs.SendAttachment(
-              kind: _toAttachmentKind(attachment.kind),
-              fileName: attachment.fileName,
-              mimeType: attachment.mimeType,
-              data: attachment.data,
-              thumbnail: attachment.thumbnail,
-              width: attachment.width,
-              height: attachment.height,
-              durationMs: attachment.durationMs,
-              waveform: Uint8List.fromList(attachment.waveform),
-              caption: attachment.caption,
-              replyTo: attachment.replyTo?.bytes,
-              urgent: attachment.urgent,
-              silent: attachment.silent,
-            ),
+            attachment: _toAttachment(attachment),
           )));
+
+  @override
+  Future<BatchSendResult> sendBatchAttachments(ConversationId conv, List<SendAttachment> files,
+      {MessageId? replyTo, bool urgent = false, bool silent = false,
+        void Function(int index, String stage, String? error)? onProgress}) => _guard(() async {
+    await for (final update in rs.sendBatchAttachments(conv: conv.bytes,
+        files: files.map(_toAttachment).toList(), replyTo: replyTo?.bytes,
+        urgent: urgent, silent: silent)) {
+      if (update.result case final result?) {
+        return BatchSendResult(result.messageId == null ? null : Uuid(result.messageId!),
+            {for (final f in result.failures) f.index: f.error});
+      }
+      onProgress?.call(update.index, update.stage, update.error);
+    }
+    throw const CoreError(CoreErrorKind.invalidInput, 'Upload did not complete');
+  });
+
+  @override
+  Future<Uint8List> downloadBatchAttachment(ConversationId conv, MessageId messageId, int index) =>
+      _guard(() => rs.downloadBatchAttachment(conv: conv.bytes, messageId: messageId.bytes, index: index));
 
   @override
   Future<Uint8List> downloadAttachment(ConversationId conv, MessageId messageId) =>
@@ -720,6 +834,11 @@ PresenceView _presence(rs.PresenceView p) => PresenceView(
       },
       device: p.device == null ? null : _deviceKind(p.device!),
       busy: p.busy,
+      lastSeen: switch (p.lastSeen) {
+        rs.LastSeen.today => LastSeen.today,
+        rs.LastSeen.thisWeek => LastSeen.thisWeek,
+        null => null,
+      },
     );
 
 ContactView _contact(rs.ContactView c) => ContactView(
@@ -761,6 +880,19 @@ ConversationView _conversation(rs.ConversationView c) => ConversationView(
       members: c.members,
       myRole: _role(c.myRole),
       peer: c.peer == null ? null : Uuid(c.peer!),
+      groupAdmission: switch (c.groupAdmission) {
+        final a? => GroupAdmission(
+            token: a.token,
+            state: switch (a.state) {
+              rs.GroupAdmissionState.waiting => GroupAdmissionState.waiting,
+              rs.GroupAdmissionState.checking => GroupAdmissionState.checking,
+              rs.GroupAdmissionState.denied => GroupAdmissionState.denied,
+              rs.GroupAdmissionState.expired => GroupAdmissionState.expired,
+              rs.GroupAdmissionState.failed => GroupAdmissionState.failed,
+            },
+          ),
+        null => null,
+      },
     );
 
 MessageStatus _status(rs.MessageStatus s) => switch (s) {
@@ -822,32 +954,43 @@ LinkPreviewView _fromLinkPreview(rs.LinkPreviewView lp) => LinkPreviewView(
       thumbnail: lp.thumbnail,
     );
 
+rs.SendAttachment _toAttachment(SendAttachment a) => rs.SendAttachment(
+    kind: _toAttachmentKind(a.kind), fileName: a.fileName, mimeType: a.mimeType, data: a.data,
+    thumbnail: a.thumbnail, width: a.width, height: a.height, durationMs: a.durationMs,
+    waveform: Uint8List.fromList(a.waveform), caption: a.caption, replyTo: a.replyTo?.bytes,
+    urgent: a.urgent, silent: a.silent);
+
+AttachmentView _attachment(rs.AttachmentView a) => AttachmentView(
+    blobId: Uuid(a.blobId), mimeType: a.mimeType, size: a.size.toInt(), fileName: a.fileName,
+    thumbnail: a.thumbnail, width: a.width, height: a.height, kind: _fromAttachmentKind(a.kind),
+    durationMs: a.durationMs, waveform: a.waveform, caption: a.caption, dangerous: a.dangerous);
+
 MessageBody _body(rs.MessageBody b) => switch (b.kind) {
       rs.MessageBodyKind.text => TextBody(
           b.text,
           markdown: b.markdown,
           linkPreview: b.linkPreview == null ? null : _fromLinkPreview(b.linkPreview!),
         ),
-      rs.MessageBodyKind.attachment when b.attachment != null => AttachmentBody(AttachmentView(
-          blobId: Uuid(b.attachment!.blobId),
-          mimeType: b.attachment!.mimeType,
-          size: b.attachment!.size.toInt(),
-          fileName: b.attachment!.fileName,
-          thumbnail: b.attachment!.thumbnail,
-          width: b.attachment!.width,
-          height: b.attachment!.height,
-          kind: _fromAttachmentKind(b.attachment!.kind),
-          durationMs: b.attachment!.durationMs,
-          waveform: b.attachment!.waveform,
-          caption: b.attachment!.caption,
-          dangerous: b.attachment!.dangerous,
-        )),
+      rs.MessageBodyKind.attachment when b.attachment != null => AttachmentBody(_attachment(b.attachment!)),
+      rs.MessageBodyKind.batchAttachments => BatchAttachmentBody([
+        for (final file in b.batchAttachments) BatchAttachment(file.index, _attachment(file.attachment)),
+      ]),
+      rs.MessageBodyKind.viewOnce when b.viewOnceKind != null =>
+          ViewOnceBody(_fromAttachmentKind(b.viewOnceKind!), available: b.viewOnceAvailable),
+      rs.MessageBodyKind.giphyGif when b.gifId != null => GiphyGifBody(b.gifId!),
+      rs.MessageBodyKind.location when b.location != null => LocationBody(
+          b.location!.latitudeE7 / 1e7,
+          b.location!.longitudeE7 / 1e7,
+          sessionId: b.location!.sessionId == null ? null : Uuid(b.location!.sessionId!),
+          expiresAt: b.location!.expiresAt,
+        ),
+      rs.MessageBodyKind.sharedObject => const SharedObjectBody(),
       rs.MessageBodyKind.nudge => const NudgeBody(),
       rs.MessageBodyKind.system => switch (_system(b.system)) {
           final e? => SystemBody(e),
           null => const UnsupportedBody(),
         },
-      rs.MessageBodyKind.unsupported || rs.MessageBodyKind.attachment => const UnsupportedBody(),
+      _ => const UnsupportedBody(),
     };
 
 SystemEvent? _system(rs.SystemEvent? e) {

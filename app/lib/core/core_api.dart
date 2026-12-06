@@ -91,6 +91,9 @@ enum PresenceState { active, idle }
 /// Strongest state across a contact's devices.
 enum OverallPresence { active, idle, offline }
 
+/// Account activity recency in UTC-day buckets, never an exact timestamp.
+enum LastSeen { today, thisWeek }
+
 enum ConversationKind { dm, group, self }
 
 enum GroupRole { admin, member }
@@ -341,6 +344,32 @@ class AttachmentView {
 }
 
 @immutable
+class GuardianApproval {
+  const GuardianApproval({required this.id, required this.supervisedAccountId,
+    required this.requesterAccountId, required this.kind, required this.state,
+    required this.contactAccountId, required this.groupId, required this.groupAccountIds,
+    required this.addedAccountIds, required this.expiresAt});
+
+  final Uuid id;
+  final AccountId supervisedAccountId;
+  final AccountId requesterAccountId;
+  final String kind;
+  final String state;
+  final AccountId? contactAccountId;
+  final ConversationId? groupId;
+  final List<AccountId> groupAccountIds;
+  final List<AccountId> addedAccountIds;
+  final int expiresAt;
+}
+
+class Draft {
+  const Draft(this.text, {this.replyTo, this.mentions = const []});
+
+  final String text;
+  final MessageId? replyTo;
+  final List<Mention> mentions;
+}
+
 class SendText {
   const SendText({
     required this.body,
@@ -481,13 +510,19 @@ class ProfileView {
 
 @immutable
 class PresenceView {
-  const PresenceView({required this.overall, this.device, this.busy = false});
+  const PresenceView({
+    required this.overall,
+    this.device,
+    this.busy = false,
+    this.lastSeen,
+  });
 
   static const offline = PresenceView(overall: OverallPresence.offline);
 
   final OverallPresence overall;
   final DeviceKind? device;
   final bool busy;
+  final LastSeen? lastSeen;
 }
 
 @immutable
@@ -566,6 +601,13 @@ class EditView {
 }
 
 @immutable
+class MessageReceipt {
+  const MessageReceipt(this.accountId, {required this.read});
+
+  final AccountId accountId;
+  final bool read;
+}
+
 class ReactionView {
   // GAP: ReactionView's fields are not defined in CORE_API.md.
   const ReactionView({required this.emoji, required this.by});
@@ -588,6 +630,60 @@ class TextBody extends MessageBody {
 class AttachmentBody extends MessageBody {
   const AttachmentBody(this.attachment);
   final AttachmentView attachment;
+}
+
+class BatchAttachment {
+  const BatchAttachment(this.index, this.attachment);
+
+  final int index;
+  final AttachmentView attachment;
+}
+
+class BatchAttachmentBody extends MessageBody {
+  const BatchAttachmentBody(this.files);
+
+  final List<BatchAttachment> files;
+}
+
+class BatchSendResult {
+  const BatchSendResult(this.messageId, this.failures);
+
+  final MessageId? messageId;
+  final Map<int, String> failures;
+}
+
+class SharedObjectBody extends MessageBody {
+  const SharedObjectBody();
+}
+
+class ViewOnceBody extends MessageBody {
+  const ViewOnceBody(this.kind, {required this.available});
+
+  final AttachmentKind kind;
+  final bool available;
+}
+
+class OpenedViewOnce {
+  const OpenedViewOnce(this.data, this.kind, this.mimeType);
+
+  final Uint8List data;
+  final AttachmentKind kind;
+  final String mimeType;
+}
+
+class GiphyGifBody extends MessageBody {
+  const GiphyGifBody(this.gifId);
+
+  final String gifId;
+}
+
+class LocationBody extends MessageBody {
+  const LocationBody(this.latitude, this.longitude, {this.sessionId, this.expiresAt});
+
+  final double latitude;
+  final double longitude;
+  final Uuid? sessionId;
+  final int? expiresAt;
 }
 
 class NudgeBody extends MessageBody {
@@ -725,6 +821,18 @@ class MessageView {
       );
 }
 
+enum GroupAdmissionState { waiting, checking, denied, expired, failed }
+
+@immutable
+class GroupAdmission {
+  const GroupAdmission({required this.token, required this.state});
+
+  final String token;
+  final GroupAdmissionState state;
+
+  bool get pending => state == GroupAdmissionState.waiting || state == GroupAdmissionState.checking;
+}
+
 @immutable
 class ConversationView {
   const ConversationView({
@@ -739,6 +847,7 @@ class ConversationView {
     this.members = 2,
     this.myRole = GroupRole.member,
     this.peer,
+    this.groupAdmission,
   });
 
   final ConversationId id;
@@ -755,6 +864,9 @@ class ConversationView {
   /// GAP: for DMs the UI needs the other account (presence, safety number).
   /// CORE_API.md only offers `dm_with(account)` in the other direction.
   final AccountId? peer;
+
+  /// Requester-only status; not shared with the group.
+  final GroupAdmission? groupAdmission;
 }
 
 @immutable
@@ -1005,6 +1117,8 @@ abstract class MsvCore {
   Future<void> setProfile(ProfileInput profile);
   Future<void> setPresence(PresenceState state);
   Future<void> setBusy(bool busy);
+  Future<void> setLastSeenSharing(bool enabled);
+  Future<bool> lastSeenSharing();
   Future<Settings> settings();
   Future<void> updateSettings(Settings settings);
   Future<void> changeEmail(String newEmail, String password);
@@ -1033,6 +1147,33 @@ abstract class MsvCore {
   Future<List<MessageView>> messages(ConversationId conv,
       {MessageId? before, int limit = 50});
   Future<MessageId> sendText(ConversationId conv, SendText msg);
+  Future<(List<GuardianApproval>, Uuid?)> guardianApprovals({Uuid? afterId});
+  Future<void> decideGuardianApproval(Uuid approvalId, {required bool approve});
+  Future<List<MessageId>> pinnedMessages(ConversationId conv);
+  Future<void> setMessagePinned(ConversationId conv, MessageId messageId, {required bool pinned});
+  Future<MessageId> createSharedObject(ConversationId conv, String initJson);
+  Future<void> editSharedObject(ConversationId conv, MessageId messageId, String editJson);
+  Future<String?> sharedObject(ConversationId conv, MessageId messageId);
+  Future<List<String>> webxdcUpdates(ConversationId conv, MessageId attachment);
+  Future<void> appendWebxdcUpdate(ConversationId conv, MessageId attachment, String payloadJson);
+  Future<Draft?> draft(ConversationId conv);
+  Future<void> setDraft(ConversationId conv, Draft? draft);
+  Future<MessageId> forwardMessage(ConversationId source, MessageId messageId, ConversationId destination);
+  Future<List<MessageReceipt>> messageReceipts(ConversationId conv, MessageId messageId);
+  Future<BatchSendResult> sendBatchAttachments(ConversationId conv, List<SendAttachment> files,
+      {MessageId? replyTo, bool urgent = false, bool silent = false,
+        void Function(int index, String stage, String? error)? onProgress});
+  Future<Uint8List> downloadBatchAttachment(ConversationId conv, MessageId messageId, int index);
+  Future<MessageId> sendViewOnce(ConversationId conv, Uint8List data);
+  Future<OpenedViewOnce> openViewOnce(ConversationId conv, MessageId messageId);
+  Future<MessageId> sendGiphyGif(ConversationId conv, String gifId);
+
+  /// Static points are queued normally. Supply both [sessionId] and [expiresAt]
+  /// for a live fix: it is sent only once and never queued or retried. Success
+  /// means the relay accepted it, not that a recipient received it. On failure,
+  /// drop the fix rather than retrying it (it may already be in flight).
+  Future<MessageId> sendLocation(ConversationId conv, double latitude, double longitude,
+      {Uuid? sessionId, int? expiresAt});
   Future<void> edit(ConversationId conv, MessageId messageId, String newBody);
   Future<void> deleteForEveryone(ConversationId conv, MessageId messageId);
   Future<void> deleteForMe(ConversationId conv, List<MessageId> messageIds);
@@ -1057,6 +1198,7 @@ abstract class MsvCore {
   // Groups (M2)
   Future<ConversationId> createGroup(String name, List<AccountId> members);
   Future<void> addMembers(ConversationId conv, List<AccountId> members);
+  Future<void> cancelGroupAdmission(ConversationId conv, String token);
   Future<void> removeMember(ConversationId conv, AccountId accountId);
   Future<void> leave(ConversationId conv);
   Future<void> renameGroup(ConversationId conv, String name);

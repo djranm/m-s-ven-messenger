@@ -305,3 +305,199 @@ async fn linking_history_backup_restore_rejoin_push_and_delete() {
     bob_reset.core().connect().await.unwrap();
     let _ = Event::AccountDeleted;
 }
+
+#[tokio::test]
+async fn view_once_rejects_oversized_upload_and_download() {
+    use msv_core::{ErrorKind, SendViewOnce};
+
+    let srv = Msvd::start();
+    let (alice, bob, _, _, dm) = befriended_pair(&srv, srv.options()).await;
+    let data = b"GIF89a test view-once image".to_vec();
+    let mut oversized = data.clone();
+    oversized.resize((20 << 20) + 1, 0);
+    let err = alice
+        .core()
+        .send_view_once(
+            dm,
+            SendViewOnce {
+                data: oversized,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind, ErrorKind::InvalidInput);
+    assert!(err.message.contains("20 MiB"));
+
+    let mid = alice
+        .core()
+        .send_view_once(
+            dm,
+            SendViewOnce {
+                data: data.clone(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    wait_for("view-once message received", 10, || async {
+        bob.core()
+            .messages(dm, None, 20)
+            .await
+            .unwrap()
+            .iter()
+            .any(|m| m.id == mid && matches!(m.body, MessageBody::ViewOnce(v) if v.available))
+            .then_some(())
+    })
+    .await;
+
+    let db = rusqlite::Connection::open(srv.dir.path().join("data/msvd.sqlite")).unwrap();
+    let (id, size): (Vec<u8>, i64) = db
+        .query_row("SELECT id, total_size FROM blobs WHERE kind = 1", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap();
+    let set_reported_size = |size: i64| {
+        db.execute(
+            "UPDATE blobs SET total_size = ? WHERE id = ?",
+            rusqlite::params![size, &id],
+        )
+        .unwrap();
+    };
+    // Lie about the blob size in the download handshake; reject before fetching.
+    set_reported_size(size + (1 << 30));
+    let Err(err) = bob.core().open_view_once(dm, mid).await else {
+        panic!("unexpectedly opened a blob with the wrong reported size");
+    };
+    assert_eq!(err.kind, ErrorKind::InvalidInput);
+    assert_eq!(err.message, "unexpected blob size");
+    set_reported_size(size);
+
+    // A correct handshake size is not sufficient: bound the HTTP body too.
+    let blob = std::fs::OpenOptions::new()
+        .write(true)
+        .open(srv.dir.path().join("data/blobs").join(hex::encode(id)))
+        .unwrap();
+    blob.set_len(size as u64 + (32 << 10)).unwrap();
+    let Err(err) = bob.core().open_view_once(dm, mid).await else {
+        panic!("unexpectedly opened a blob with an oversized HTTP response");
+    };
+    assert_eq!(err.kind, ErrorKind::Network);
+    assert_eq!(err.message, "HTTP response exceeds size limit");
+    blob.set_len(size as u64).unwrap();
+
+    // Neither failure consumed the message.
+    assert_eq!(bob.core().open_view_once(dm, mid).await.unwrap().data, data);
+}
+
+#[tokio::test]
+async fn view_once_open_race_backup_and_linked_history() {
+    use msv_core::{ErrorKind, SendViewOnce};
+
+    let srv = Msvd::start();
+    let (alice, mut bob, _, _, dm) = befriended_pair(&srv, srv.options()).await;
+    let data = b"GIF89a test view-once image".to_vec();
+    let regular = alice
+        .core()
+        .send_text(dm, SendText::plain("ordinary history"))
+        .await
+        .unwrap();
+    let point = alice
+        .core()
+        .send_location(dm, 1.0, 2.0, None, None)
+        .await
+        .unwrap();
+    let live = alice
+        .core()
+        .send_location(
+            dm,
+            1.0,
+            2.0,
+            Some([8; 16]),
+            Some(msv_core::storage::now_ms() + 120_000),
+        )
+        .await
+        .unwrap();
+    let mut view_ids = Vec::new();
+    for _ in 0..2 {
+        view_ids.push(
+            alice
+                .core()
+                .send_view_once(
+                    dm,
+                    SendViewOnce {
+                        data: data.clone(),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap(),
+        );
+    }
+    wait_for("both view-once messages received", 10, || async {
+        let msgs = bob.core().messages(dm, None, 20).await.unwrap();
+        ([regular, point, live]
+            .iter()
+            .all(|id| msgs.iter().any(|m| m.id == *id))
+            && view_ids.iter().all(|id| {
+                msgs.iter().any(|m| {
+                    m.id == *id && matches!(m.body, MessageBody::ViewOnce(v) if v.available)
+                })
+            }))
+        .then_some(())
+    })
+    .await;
+    let first = view_ids[0];
+    assert!(alice.core().open_view_once(dm, first).await.is_err());
+    assert!(bob.core().download_attachment(dm, first).await.is_err());
+    assert!(bob.core().forward_message(dm, first, dm).await.is_err());
+    assert!(
+        bob.core()
+            .conversation_media(dm, MediaFilter::All, 20)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let (a, b) = tokio::join!(
+        bob.core().open_view_once(dm, first),
+        bob.core().open_view_once(dm, first)
+    );
+    let (opened, denied) = match (a, b) {
+        (Ok(x), Err(e)) | (Err(e), Ok(x)) => (x, e),
+        _ => panic!("exactly one open must succeed"),
+    };
+    assert_eq!(opened.data, data);
+    assert_eq!(opened.mime_type, "image/gif");
+    assert_eq!(denied.kind, ErrorKind::NotFound);
+    assert!(!bob.path().join("attachments").exists());
+
+    bob.restart().await;
+    assert!(bob.core().open_view_once(dm, first).await.is_err());
+    let words = bob.core().recovery_key().await.unwrap();
+    let path = bob.path().join("view-once-backup.msvbak");
+    bob.core().export_backup_file(&path).await.unwrap();
+    let key = msv_core::backup::decode_recovery_key(&words).unwrap();
+    let archive = msv_core::backup::open_archive(&std::fs::read(path).unwrap(), &key).unwrap();
+    assert!(archive.messages.iter().any(|m| m.id == regular));
+    assert!(archive.messages.iter().any(|m| m.id == point));
+    assert!(archive.messages.iter().all(|m| m.id != live));
+    assert!(
+        archive
+            .messages
+            .iter()
+            .all(|m| !view_ids.iter().any(|id| m.id == *id))
+    );
+
+    // The newly linked device gets ordinary history, but neither the consumed
+    // placeholder nor the still-openable media is transferred.
+    let mut bob2 = Client::new("bob2", srv.options()).await;
+    link_device(&srv, &mut bob, &mut bob2, DeviceKind::Desktop, false).await;
+    let linked = bob2.core().messages(dm, None, 20).await.unwrap();
+    assert!(linked.iter().any(|m| m.id == regular));
+    assert!(linked.iter().any(|m| m.id == point));
+    assert!(
+        linked
+            .iter()
+            .all(|m| m.id != live && !view_ids.contains(&m.id))
+    );
+}

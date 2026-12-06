@@ -243,6 +243,83 @@ const MIGRATIONS: &[&str] = &[
         DELETE FROM message_edits WHERE conv = old.conv AND target = old.id;
     END;
     "#,
+    // v5: per-account message receipts (F055).
+    r#"
+    CREATE TABLE message_receipts (
+        conv    BLOB NOT NULL,
+        message BLOB NOT NULL,
+        account BLOB NOT NULL,
+        status  INTEGER NOT NULL CHECK(status IN (2, 3)),
+        PRIMARY KEY (conv, message, account),
+        FOREIGN KEY (conv, message) REFERENCES messages(conv, id) ON DELETE CASCADE
+    );
+    "#,
+    // v6: drafts (F052); a self-sync item may arrive before the conversation.
+    r#"
+    CREATE TABLE drafts (
+        conv     BLOB PRIMARY KEY,
+        revision INTEGER NOT NULL CHECK(revision > 0),
+        writer   BLOB NOT NULL,
+        draft    BLOB                           -- NULL is a durable clear tombstone
+    );
+    "#,
+    // F057: remember received IDs even after local removal so a resent key cannot
+    // make the same media openable again. Never transferred in history or backups.
+    r#"
+    CREATE TABLE view_once_received (
+        conv    BLOB NOT NULL,
+        id      BLOB NOT NULL,
+        PRIMARY KEY (conv, id)
+    );
+    CREATE TRIGGER view_once_outbox_ad AFTER DELETE ON messages BEGIN
+        DELETE FROM outbox WHERE group_id = old.conv AND message_id = old.id AND intent = 'view_once';
+    END;
+    CREATE TRIGGER view_once_outbox_au AFTER UPDATE OF deleted ON messages WHEN new.deleted = 1 BEGIN
+        DELETE FROM outbox WHERE group_id = new.conv AND message_id = new.id AND intent = 'view_once';
+    END;
+    "#,
+    crate::webxdc::updates::MIGRATION,
+    // M5: confirmed CRDT state and replay tombstones in the SQLCipher database.
+    r#"
+    CREATE TABLE shared_objects (
+        conv    BLOB NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+        id      BLOB NOT NULL,
+        state   BLOB, -- NULL is a durable tombstone; no retained document data
+        PRIMARY KEY (conv, id)
+    );
+    CREATE TRIGGER shared_objects_card_ad AFTER DELETE ON messages BEGIN
+        UPDATE shared_objects SET state = NULL WHERE conv = old.conv AND id = old.id;
+        DELETE FROM outbox WHERE group_id = old.conv AND message_id = old.id
+            AND intent IN ('shared_object_create', 'shared_object_update');
+    END;
+    CREATE TRIGGER shared_objects_card_au AFTER UPDATE OF deleted ON messages WHEN new.deleted = 1 BEGIN
+        UPDATE shared_objects SET state = NULL WHERE conv = new.conv AND id = new.id;
+        DELETE FROM outbox WHERE group_id = new.conv AND message_id = new.id
+            AND intent IN ('shared_object_create', 'shared_object_update');
+    END;
+    "#,
+    crate::webxdc::updates::CONFIRMED_MIGRATION,
+    // F189: requester-only status, scoped to one outstanding (or last failed) add.
+    r#"
+    CREATE TABLE group_admissions (
+        conv        BLOB PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+        op_seq      INTEGER NOT NULL UNIQUE,
+        outbox_seq  INTEGER UNIQUE,
+        deadline    INTEGER NOT NULL,
+        state       INTEGER NOT NULL CHECK(state BETWEEN 1 AND 5)
+    );
+    "#,
+    // #155: only messages with a known original MLS epoch accept group Delivered receipts.
+    r#"
+    ALTER TABLE messages ADD COLUMN delivered_epoch INTEGER;
+    ALTER TABLE outbox ADD COLUMN delivered_receipt_epoch INTEGER;
+    -- Exact prepared Submit, pinned until Ack or definitive epoch rejection.
+    -- Empty means a pre-upgrade attempt may have been accepted in an unknown epoch.
+    ALTER TABLE outbox ADD COLUMN delivery_submit BLOB;
+    UPDATE outbox SET delivery_submit = X'' WHERE intent = 'message' AND attempts > 0;
+    CREATE INDEX outbox_group_delivered ON outbox(group_id, seq) WHERE intent = 'group_delivered';
+    "#,
+    crate::api::shared_objects::REPAIR_MIGRATION,
 ];
 
 /// The schema version that introduced `messages.plain` (backfilled in Rust).

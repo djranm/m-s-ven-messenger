@@ -28,6 +28,7 @@ class _Conv {
   Uint8List? avatar;
   final Map<AccountId, GroupRole> members;
   final AccountId? peer;
+  GroupAdmission? groupAdmission;
   ChatState state = const ChatState();
   int disappearAfterS;
   final List<MessageView> messages = [];
@@ -68,6 +69,7 @@ class FakeCore implements MsvCore {
     awayMessage: '',
   );
   bool _busy = false;
+  bool _lastSeenSharing = false;
   PresenceState _presence = PresenceState.active;
   Settings _settings = const Settings();
 
@@ -445,6 +447,7 @@ class FakeCore implements MsvCore {
       members: c.members.length,
       myRole: c.members[me] ?? GroupRole.member,
       peer: c.peer,
+      groupAdmission: c.groupAdmission,
     );
   }
 
@@ -527,6 +530,7 @@ class FakeCore implements MsvCore {
     _account = null;
     _profile = const ProfileView(displayName: '');
     _busy = false;
+    _lastSeenSharing = false;
     _settings = const Settings();
     _contacts.clear();
     _names.clear();
@@ -534,6 +538,13 @@ class FakeCore implements MsvCore {
     _convs.clear();
     _edits.clear();
     _lastActive.clear();
+    _drafts.clear();
+    _messagePins.clear();
+    _attachments.clear();
+    _batchFiles.clear();
+    _oneTimeMedia.clear();
+    _webxdcUpdates.clear();
+    _sharedObjects.clear();
     _emit(const ContactsChanged());
     _emit(const ConversationsChanged());
   }
@@ -546,7 +557,19 @@ class FakeCore implements MsvCore {
   // -------------------------------------------------------------------------
 
   @override
-  Future<List<ContactView>> contacts() async => _contacts.values.toList();
+  Future<List<ContactView>> contacts() async => [
+        for (final c in _contacts.values)
+          _copyContact(c, presence: _visiblePresence(c.presence, c.state)),
+      ];
+
+  PresenceView _visiblePresence(PresenceView p, ContactState state) {
+    if (p.lastSeen == null ||
+        (_lastSeenSharing && _connected && state == ContactState.accepted &&
+            p.overall != OverallPresence.active)) {
+      return p;
+    }
+    return PresenceView(overall: p.overall, device: p.device, busy: p.busy);
+  }
 
   @override
   Future<void> requestContact(String email) async {
@@ -712,6 +735,16 @@ class FakeCore implements MsvCore {
   Future<bool> busy() async => _busy;
 
   @override
+  Future<void> setLastSeenSharing(bool enabled) async {
+    if (_lastSeenSharing == enabled) return;
+    _lastSeenSharing = enabled;
+    _emit(const ContactsChanged());
+  }
+
+  @override
+  Future<bool> lastSeenSharing() async => _lastSeenSharing;
+
+  @override
   Future<Settings> settings() async => _settings;
 
   @override
@@ -848,6 +881,220 @@ class FakeCore implements MsvCore {
     _emit(const ConversationsChanged());
     _progress(c, m.id);
     return m.id;
+  }
+
+  final _drafts = <ConversationId, Draft>{};
+  final _webxdcUpdates = <(ConversationId, MessageId), List<String>>{};
+  final _sharedObjects = <(ConversationId, MessageId), Map<String, dynamic>>{};
+
+  @override
+  Future<MessageId> createSharedObject(ConversationId conv, String initJson) async {
+    final body = (jsonDecode(initJson) as Map<String, dynamic>);
+    final entry = body.entries.single;
+    if (entry.key == 'poll') {
+      final poll = entry.value as Map<String, dynamic>;
+      poll['closed'] = false;
+      poll['creator_id'] = me.bytes.toList();
+      poll['ballots'] = poll['hide_results_until_close'] == true ? null : <Object>[];
+    } else if (entry.key == 'reminder') {
+      (entry.value as Map<String, dynamic>)['completed'] = false;
+    }
+    final id = _sendRichContent(conv, const SharedObjectBody());
+    _sharedObjects[(conv, id)] = body;
+    return id;
+  }
+
+  @override
+  Future<void> editSharedObject(ConversationId conv, MessageId messageId, String editJson) async {
+    final document = _sharedObjects[(conv, messageId)];
+    if (document == null) throw const CoreError(CoreErrorKind.notFound, 'Shared object unavailable');
+    final edit = jsonDecode(editJson);
+    final content = document.values.single as Map<String, dynamic>;
+    if (edit == 'close_poll') {
+      content['closed'] = true;
+      content['ballots'] ??= <Object>[];
+    } else if (edit is Map<String, dynamic>) {
+      final entry = edit.entries.single;
+      final args = entry.value as Map<String, dynamic>;
+      switch (entry.key) {
+        case 'rename':
+          content[document.containsKey('poll') ? 'question' : 'title'] = args['title'];
+        case 'note_splice':
+          final text = (content['text'] as String).runes.toList();
+          final start = args['start'] as int;
+          final delete = args['delete'] as int;
+          text.replaceRange(start, start + delete, (args['insert'] as String).runes);
+          content['text'] = String.fromCharCodes(text);
+        case 'checklist_add':
+          (content['items'] as List).add(args['item']);
+        case 'checklist_update':
+        case 'checklist_remove':
+          final items = content['items'] as List;
+          final at = items.indexWhere((item) => jsonEncode(item['id']) == jsonEncode(args['id']));
+          if (at >= 0) {
+            if (entry.key == 'checklist_remove') {
+              items.removeAt(at);
+            } else {
+              final item = items[at] as Map<String, dynamic>;
+              for (final field in ['text', 'checked', 'assignee_id', 'due_at_ms']) {
+                if (args[field] != null) item[field] = args[field];
+              }
+              if (args['clear_due'] == true) item.remove('due_at_ms');
+              if (args['clear_assignee'] == true) item.remove('assignee_id');
+            }
+          }
+        case 'reminder_update':
+          for (final field in ['details', 'due_at_ms', 'completed']) {
+            if (args[field] != null) content[field] = args[field];
+          }
+        case 'vote':
+          if (content['ballots'] case final List ballots) {
+            ballots.removeWhere((ballot) => jsonEncode(ballot['author']) == jsonEncode(me.bytes));
+            if ((args['choices'] as List).isNotEmpty) {
+              ballots.add({'author': me.bytes.toList(), 'choices': args['choices']});
+            }
+          }
+      }
+    }
+    final message = _find(_conv(conv), messageId);
+    if (message != null) _emit(MessageUpdated(conv, message));
+  }
+
+  @override
+  Future<String?> sharedObject(ConversationId conv, MessageId messageId) async {
+    final value = _sharedObjects[(conv, messageId)];
+    return value == null ? null : jsonEncode(value);
+  }
+
+  @override
+  Future<List<String>> webxdcUpdates(ConversationId conv, MessageId attachment) async =>
+      List.of(_webxdcUpdates[(conv, attachment)] ?? []);
+
+  @override
+  Future<void> appendWebxdcUpdate(ConversationId conv, MessageId attachment, String payloadJson) async {
+    _webxdcUpdates.putIfAbsent((conv, attachment), () => []).add(payloadJson);
+  }
+  final _messagePins = <ConversationId, Set<MessageId>>{};
+
+  @override
+  Future<(List<GuardianApproval>, Uuid?)> guardianApprovals({Uuid? afterId}) async =>
+      (<GuardianApproval>[], null);
+
+  @override
+  Future<void> decideGuardianApproval(Uuid approvalId, {required bool approve}) async {
+    throw const CoreError(CoreErrorKind.notFound, 'Approval not found');
+  }
+
+  @override
+  Future<List<MessageId>> pinnedMessages(ConversationId conv) async =>
+      _messagePins[conv]?.toList() ?? [];
+
+  @override
+  Future<void> setMessagePinned(ConversationId conv, MessageId messageId, {required bool pinned}) async {
+    final pins = _messagePins.putIfAbsent(conv, () => {});
+    if (pinned) {
+      pins.add(messageId);
+    } else {
+      pins.remove(messageId);
+    }
+    _emit(const ConversationsChanged());
+  }
+
+  @override
+  Future<Draft?> draft(ConversationId conv) async => _drafts[conv];
+
+  @override
+  Future<void> setDraft(ConversationId conv, Draft? draft) async {
+    if (draft == null) {
+      _drafts.remove(conv);
+    } else {
+      _drafts[conv] = draft;
+    }
+  }
+
+  @override
+  Future<MessageId> forwardMessage(ConversationId source, MessageId messageId,
+      ConversationId destination) async {
+    final original = _find(_conv(source), messageId);
+    if (original == null || original.deleted) {
+      throw const CoreError(CoreErrorKind.notFound, 'Message unavailable');
+    }
+    final body = original.body;
+    if (body is TextBody) {
+      return sendText(destination, SendText(body: body.body, markdown: body.markdown));
+    }
+    if (body is AttachmentBody) {
+      final a = body.attachment;
+      return sendAttachment(destination, SendAttachment(
+        kind: a.kind, fileName: a.fileName, mimeType: a.mimeType,
+        data: await downloadAttachment(source, messageId),
+        thumbnail: a.thumbnail, width: a.width, height: a.height,
+        durationMs: a.durationMs, waveform: a.waveform, caption: a.caption,
+      ));
+    }
+    throw const CoreError(CoreErrorKind.invalidInput, 'This message cannot be forwarded');
+  }
+
+  @override
+  Future<List<MessageReceipt>> messageReceipts(ConversationId conv, MessageId messageId) async => [];
+
+  final _oneTimeMedia = <(ConversationId, MessageId), Uint8List>{};
+
+  @override
+  Future<MessageId> sendViewOnce(ConversationId conv, Uint8List data) async {
+    if (data.isEmpty) throw const CoreError(CoreErrorKind.invalidInput, 'Empty image');
+    final id = _sendRichContent(conv, const ViewOnceBody(AttachmentKind.image, available: true));
+    _oneTimeMedia[(conv, id)] = Uint8List.fromList(data);
+    return id;
+  }
+
+  @override
+  Future<OpenedViewOnce> openViewOnce(ConversationId conv, MessageId messageId) async {
+    final c = _conv(conv);
+    final message = _find(c, messageId);
+    final data = _oneTimeMedia.remove((conv, messageId));
+    if (data == null || message == null || message.deleted) {
+      throw const CoreError(CoreErrorKind.notFound, 'Media unavailable');
+    }
+    _replace(c, message.copyWith(body: const ViewOnceBody(AttachmentKind.image, available: false)));
+    return OpenedViewOnce(data, AttachmentKind.image, 'image/png');
+  }
+
+  @override
+  Future<MessageId> sendGiphyGif(ConversationId conv, String gifId) async =>
+      _sendRichContent(conv, GiphyGifBody(gifId));
+
+  @override
+  Future<MessageId> sendLocation(ConversationId conv, double latitude, double longitude,
+      {Uuid? sessionId, int? expiresAt}) async {
+    if (sessionId == null && expiresAt == null) {
+      return _sendRichContent(conv, LocationBody(latitude, longitude));
+    }
+    final now = _now;
+    if (sessionId == null || expiresAt == null || expiresAt <= now ||
+        expiresAt - now > Duration.millisecondsPerHour) {
+      throw const CoreError(CoreErrorKind.invalidInput,
+          'A live location must expire within one hour');
+    }
+    if (!_connected) {
+      throw const CoreError(CoreErrorKind.network, 'Not connected');
+    }
+    final message = _msg(_conv(conv), me,
+        LocationBody(latitude, longitude, sessionId: sessionId, expiresAt: expiresAt),
+        at: now, status: MessageStatus.sent);
+    _emit(MessageAdded(conv, message));
+    _emit(const ConversationsChanged());
+    return message.id;
+  }
+
+  MessageId _sendRichContent(ConversationId conv, MessageBody body) {
+    final c = _conv(conv);
+    final message = _msg(c, me, body, at: _now,
+        status: simulate ? MessageStatus.queued : MessageStatus.sent);
+    _emit(MessageAdded(conv, message));
+    _emit(const ConversationsChanged());
+    _progress(c, message.id);
+    return message.id;
   }
 
   /// Walk a sent message through the delivery states, maybe auto-reply.
@@ -1117,6 +1364,22 @@ class FakeCore implements MsvCore {
   }
 
   @override
+  Future<void> cancelGroupAdmission(ConversationId conv, String token) async {
+    final c = _conv(conv);
+    final admission = c.groupAdmission;
+    if (admission?.token != token || admission?.state != GroupAdmissionState.waiting) {
+      throw const CoreError(CoreErrorKind.notFound, 'Group admission is no longer waiting');
+    }
+    c.groupAdmission = null;
+    _emit(const ConversationsChanged());
+  }
+
+  void simulateGroupAdmission(ConversationId conv, GroupAdmission? admission) {
+    _conv(conv).groupAdmission = admission;
+    _emit(const ConversationsChanged());
+  }
+
+  @override
   Future<void> removeMember(ConversationId conv, AccountId accountId) async {
     final c = _conv(conv);
     _requireAdmin(c);
@@ -1350,6 +1613,43 @@ class FakeCore implements MsvCore {
     return m.id;
   }
 
+  final _batchFiles = <(ConversationId, MessageId, int), Uint8List>{};
+
+  @override
+  Future<BatchSendResult> sendBatchAttachments(ConversationId conv, List<SendAttachment> files,
+      {MessageId? replyTo, bool urgent = false, bool silent = false,
+        void Function(int index, String stage, String? error)? onProgress}) async {
+    final items = <BatchAttachment>[];
+    final failures = <int, String>{};
+    for (final (index, file) in files.indexed) {
+      onProgress?.call(index, 'Uploading', null);
+      if (file.data.isEmpty) {
+        failures[index] = 'File is empty';
+        onProgress?.call(index, 'Failed', failures[index]);
+        continue;
+      }
+      items.add(BatchAttachment(index, AttachmentView(blobId: Uuid.random(),
+        mimeType: file.mimeType, size: file.data.length, fileName: file.fileName,
+        kind: file.kind, thumbnail: file.thumbnail)));
+      onProgress?.call(index, 'Uploaded', null);
+    }
+    if (items.isEmpty) return BatchSendResult(null, failures);
+    final id = _sendRichContent(conv, BatchAttachmentBody(items));
+    for (final item in items) {
+      _batchFiles[(conv, id, item.index)] = files[item.index].data;
+    }
+    return BatchSendResult(id, failures);
+  }
+
+  @override
+  Future<Uint8List> downloadBatchAttachment(ConversationId conv, MessageId messageId, int index) async {
+    final bytes = _batchFiles[(conv, messageId, index)];
+    if (bytes == null || _find(_conv(conv), messageId)?.deleted != false) {
+      throw const CoreError(CoreErrorKind.notFound, 'Attachment not found');
+    }
+    return bytes;
+  }
+
   @override
   Future<Uint8List> downloadAttachment(ConversationId conv, MessageId messageId) async {
     final data = _attachments[messageId];
@@ -1533,7 +1833,7 @@ class FakeCore implements MsvCore {
     final wasActive = c.presence.overall == OverallPresence.active;
     final last = _lastActive[who] ?? 0;
     _contacts[who] = _copyContact(c, presence: presence);
-    _emit(PresenceChanged(who, presence));
+    _emit(PresenceChanged(who, _visiblePresence(presence, c.state)));
     if (presence.overall == OverallPresence.active) {
       // Real rule: no active device for ≥ 15 min. The fake uses ≥ 15 s so
       // alerts are visible while exploring.

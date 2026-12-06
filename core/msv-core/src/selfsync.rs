@@ -22,7 +22,7 @@ use prost::Message;
 use prost::encoding::{WireType, decode_varint, encode_key, encode_varint};
 use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::api::types::{BuddyGroup, ChatState, Settings};
+use crate::api::types::{BuddyGroup, ChatState, Draft, Settings};
 use crate::error::{CoreError, Result};
 use crate::keys::{ACCOUNT_PUBLIC_KEY_LEN, Id, id_from, new_uuid_v7};
 use crate::messages;
@@ -654,8 +654,8 @@ pub fn send(p: &MlsProvider<'_>, c: &Connection, me: &Id, item: self_sync::Item)
 }
 
 /// Everything a device that just joined our self group needs: the account data
-/// snapshot and every non-default chat state. (The profile key is sent by the
-/// profile key sweep.)
+/// snapshot, non-default chat states, and drafts (including clear tombstones).
+/// The profile key is sent by the profile key sweep.
 pub fn queue_full_state(p: &MlsProvider<'_>, c: &Connection, me: &Id) -> Result<()> {
     send_snapshot(p, c, me)?;
     let mut stmt = c.prepare(
@@ -676,6 +676,24 @@ pub fn queue_full_state(p: &MlsProvider<'_>, c: &Connection, me: &Id) -> Result<
     for cs in rows {
         send(p, c, me, self_sync::Item::ChatState(cs))?;
     }
+    let mut stmt = c.prepare("SELECT conv, revision, writer, draft FROM drafts ORDER BY conv")?;
+    let mut drafts = stmt.query([])?;
+    while let Some(row) = drafts.next()? {
+        let raw: Option<Vec<u8>> = row.get(3)?;
+        send(
+            p,
+            c,
+            me,
+            self_sync::Item::DraftState(self_sync::DraftState {
+                group_id: row.get(0)?,
+                revision: row.get::<_, i64>(1)? as u64,
+                writer: row.get(2)?,
+                draft: raw
+                    .map(|raw| self_sync::Draft::decode(raw.as_slice()))
+                    .transpose()?,
+            }),
+        )?;
+    }
     Ok(())
 }
 
@@ -687,6 +705,122 @@ pub fn chat_state_item(conv: &Id, s: &ChatState) -> self_sync::Item {
         marked_unread: s.marked_unread,
         muted: s.muted,
     })
+}
+
+fn draft_from_wire(d: self_sync::Draft) -> Result<Draft> {
+    if d.body.len() > messages::MAX_TEXT_BYTES || d.mentions.len() > messages::MAX_MENTIONS {
+        return Err(CoreError::invalid("draft exceeds text or mention limit"));
+    }
+    let draft = Draft {
+        mentions: messages::valid_mentions(&d.body, &d.mentions),
+        body: d.body,
+        markdown: d.markdown,
+        reply_to: if d.reply_to.is_empty() {
+            None
+        } else {
+            Some(id_from(&d.reply_to, "draft reply")?)
+        },
+    };
+    if draft.mentions.len() != d.mentions.len() {
+        return Err(CoreError::invalid("invalid draft mentions"));
+    }
+    messages::check_mentions(&draft.body, &draft.mentions)?;
+    Ok(draft)
+}
+
+fn draft_to_wire(d: &Draft) -> Result<self_sync::Draft> {
+    if d.body.len() > messages::MAX_TEXT_BYTES {
+        return Err(CoreError::invalid("draft exceeds text limit"));
+    }
+    messages::check_mentions(&d.body, &d.mentions)?;
+    Ok(self_sync::Draft {
+        body: d.body.clone(),
+        markdown: d.markdown,
+        reply_to: d.reply_to.map(|id| id.to_vec()).unwrap_or_default(),
+        mentions: d
+            .mentions
+            .iter()
+            .map(|m| content::Mention {
+                account_id: m.account_id.to_vec(),
+                start: m.start,
+                length: m.length,
+            })
+            .collect(),
+    })
+}
+
+pub(crate) fn draft(c: &Connection, conv: &Id) -> Result<Option<Draft>> {
+    let raw: Option<Vec<u8>> = c
+        .query_row(
+            "SELECT draft FROM drafts WHERE conv = ?",
+            [conv.as_slice()],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten();
+    raw.map(|raw| draft_from_wire(self_sync::Draft::decode(raw.as_slice())?))
+        .transpose()
+}
+
+/// Merge a draft from the authenticated self group, even if Welcome or history
+/// for its conversation hasn't arrived yet. Tombstones stop stale resurrection.
+pub(crate) fn apply_draft(c: &Connection, state: &self_sync::DraftState) -> Result<bool> {
+    if state.revision == 0
+        || state.revision > i64::MAX as u64
+        || id_from(&state.group_id, "draft group").is_err()
+        || id_from(&state.writer, "draft writer").is_err()
+        || state
+            .draft
+            .as_ref()
+            .is_some_and(|d| draft_from_wire(d.clone()).is_err())
+    {
+        return Ok(false);
+    }
+    Ok(c.execute(
+        "INSERT INTO drafts(conv, revision, writer, draft) VALUES (?, ?, ?, ?)
+         ON CONFLICT(conv) DO UPDATE SET revision = excluded.revision, writer = excluded.writer,
+             draft = excluded.draft
+         WHERE (excluded.revision, excluded.writer) > (drafts.revision, drafts.writer)",
+        params![
+            state.group_id,
+            state.revision as i64,
+            state.writer,
+            state.draft.as_ref().map(Message::encode_to_vec)
+        ],
+    )? > 0)
+}
+
+pub(crate) fn set_draft(
+    c: &Connection,
+    conv: &Id,
+    device: &Id,
+    draft: Option<&Draft>,
+) -> Result<Option<self_sync::DraftState>> {
+    let draft = draft.map(draft_to_wire).transpose()?;
+    let current: Option<(i64, Option<Vec<u8>>)> = c
+        .query_row(
+            "SELECT revision, draft FROM drafts WHERE conv = ?",
+            [conv.as_slice()],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    if let Some((_, raw)) = &current
+        && *raw == draft.as_ref().map(Message::encode_to_vec)
+    {
+        return Ok(None);
+    }
+    let revision = current
+        .map_or(0, |(rev, _)| rev)
+        .checked_add(1)
+        .ok_or_else(|| CoreError::invalid("draft revision exhausted"))?;
+    let state = self_sync::DraftState {
+        group_id: conv.to_vec(),
+        revision: revision as u64,
+        writer: device.to_vec(),
+        draft,
+    };
+    apply_draft(c, &state)?;
+    Ok(Some(state))
 }
 
 /// The account data version (diagnostics/tests).
@@ -715,6 +849,65 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let s = Store::open(&dir.path().join("t.db"), &[5u8; 32]).unwrap();
         (dir, s)
+    }
+
+    #[test]
+    fn draft_conflicts_clear_and_reopen() {
+        let (dir, a) = store();
+        let (_other, b) = store();
+        let conv = [9; 16];
+        let device_a = [1; 16];
+        let device_b = [2; 16];
+        let one = Draft {
+            body: "**hi** @bob".into(),
+            markdown: true,
+            reply_to: Some([3; 16]),
+            mentions: vec![crate::api::types::Mention {
+                account_id: [4; 16],
+                start: 7,
+                length: 4,
+            }],
+        };
+        let two = Draft {
+            body: "other composition".into(),
+            ..Draft::default()
+        };
+        let a1 = set_draft(a.conn(), &conv, &device_a, Some(&one))
+            .unwrap()
+            .unwrap();
+        assert!(
+            set_draft(a.conn(), &conv, &device_a, Some(&one))
+                .unwrap()
+                .is_none()
+        );
+        let b1 = set_draft(b.conn(), &conv, &device_b, Some(&two))
+            .unwrap()
+            .unwrap();
+        // Equal revisions converge in both delivery orders, before any conversation exists.
+        assert!(apply_draft(a.conn(), &b1).unwrap());
+        assert!(!apply_draft(b.conn(), &a1).unwrap());
+        assert_eq!(draft(a.conn(), &conv).unwrap(), Some(two.clone()));
+        assert_eq!(draft(b.conn(), &conv).unwrap(), Some(two));
+        let mut invalid = b1.clone();
+        invalid.revision += 1;
+        invalid.draft.as_mut().unwrap().reply_to = vec![0];
+        assert!(!apply_draft(a.conn(), &invalid).unwrap());
+        let a2 = set_draft(a.conn(), &conv, &device_a, Some(&one))
+            .unwrap()
+            .unwrap();
+        assert!(apply_draft(b.conn(), &a2).unwrap());
+        drop(a);
+        let a = Store::open(&dir.path().join("t.db"), &[5; 32]).unwrap();
+        assert_eq!(draft(a.conn(), &conv).unwrap(), Some(one));
+        let clear = set_draft(b.conn(), &conv, &device_b, None)
+            .unwrap()
+            .unwrap();
+        assert!(apply_draft(a.conn(), &clear).unwrap());
+        drop(a);
+        let a = Store::open(&dir.path().join("t.db"), &[5; 32]).unwrap();
+        assert!(!apply_draft(a.conn(), &a2).unwrap());
+        assert!(!apply_draft(a.conn(), &clear).unwrap());
+        assert_eq!(draft(a.conn(), &conv).unwrap(), None);
     }
 
     #[test]

@@ -11,8 +11,8 @@ use common::{
     register, wait_for,
 };
 use msv_core::{
-    BuddyGroup, ChatState, ContactState, CoreOptions, DeviceKind, ErrorKind, Event, MessageBody,
-    MessageStatus, PresenceState, ProfileInput, SendText, Settings,
+    BuddyGroup, ChatState, ContactState, CoreOptions, DeviceKind, ErrorKind, Event, LastSeen,
+    MessageBody, MessageStatus, PresenceState, ProfileInput, SendText, Settings,
 };
 
 fn now_ms() -> i64 {
@@ -355,6 +355,36 @@ async fn profiles_and_key_rotation_on_block() {
         );
     }
     let _ = c;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn last_seen_requires_reciprocal_sharing_and_clears_on_opt_out() {
+    let srv = Msvd::start();
+    let (alice, mut bob, a, _b, _conv) = befriended_pair(&srv, srv.options()).await;
+    assert!(!alice.core().last_seen_sharing().await.unwrap());
+    assert!(!bob.core().last_seen_sharing().await.unwrap());
+    alice.core().set_last_seen_sharing(true).await.unwrap();
+    let changed = |state, seen| {
+        move |event: &Event| matches!(event, Event::PresenceChanged { account_id, presence }
+            if *account_id == a.account_id && presence.overall == state && presence.last_seen == seen)
+    };
+    for state in [PresenceState::Active, PresenceState::Idle] {
+        alice.core().set_presence(state).await.unwrap();
+        next_event(bob.ev(), "unshared presence", 20, changed(state, None)).await;
+    }
+    bob.core().set_last_seen_sharing(true).await.unwrap();
+    next_event(
+        bob.ev(),
+        "coarse reciprocal last seen",
+        20,
+        changed(PresenceState::Idle, Some(LastSeen::Today)),
+    )
+    .await;
+    bob.core().set_last_seen_sharing(false).await.unwrap();
+    assert!(!bob.core().last_seen_sharing().await.unwrap());
+    let contacts = bob.core().contacts().await.unwrap();
+    assert_eq!(contacts[0].presence.last_seen, None);
+    assert_eq!(contacts[0].presence.overall, PresenceState::Idle);
 }
 
 /// §5.5 / F029: presence views and active alerts with an injected clock.

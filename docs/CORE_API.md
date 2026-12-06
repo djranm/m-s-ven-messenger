@@ -1,9 +1,7 @@
 # msv-core API (contract between the Rust core and the Flutter app)
 
-API contract revision (not a product release): v1.3 for M0–M4. This adds the M4
-notes (attachments, media gallery, link previews, backups/recovery, linking history
-transfer, account deletion, UnifiedPush) to v1.2. The Rust crate `core/msv-core`
-implements every call here. The
+API contract revision (not a product release): v1.4 adds the M5 calls below.
+The Rust crate `core/msv-core` implements this contract. The
 Flutter app consumes it through flutter_rust_bridge, and tests use a Dart fake with
 the same shape. Names are given in Rust; flutter_rust_bridge maps them to Dart
 camelCase.
@@ -298,6 +296,23 @@ SearchHit { conv, message_id, sender, sent_at, snippet: String }
 SafetyNumber { digits: String /* 60 */, qr: Vec<u8> }
 SystemEvent (additions) = AdminChanged{by, who, admin: bool} | AvatarChanged{by}
 ```
+
+## M5: Shared objects & extras
+
+| Rust API | Contract |
+|---|---|
+| `create_shared_object`, `edit_shared_object`, `shared_object` | Create an encrypted conversation card, submit signed Automerge operations, read the local materialized view. An edit updates the card rather than adding a timeline entry. |
+| `webxdc_updates`, `append_webxdc_update` | Read or append bounded JSON payloads for one attachment instance. These calls do not expose chat data. |
+| `guardian_approvals`, `decide_guardian_approval` | Page through metadata-only requests and approve or deny one by ID. Supervision itself is configured by the server operator. |
+| `cancel_group_admission` | Stop waiting for the local group add identified by the current admission token when the core can safely cancel it. Does not withdraw the guardian's request. |
+| `send_location` | WGS84 coordinates; supply both a session ID and an expiry in Unix milliseconds for a live update. Live updates expire, are not queued or retried, and are excluded from history transfer and backups. Success means relay acceptance, not recipient delivery. |
+| `send_view_once`, `open_view_once` | Send supported media to compatible devices; a verified open consumes the local secret. Do not persist the returned plaintext. |
+| `forward_message`, `pinned_messages`, `set_message_pinned` | Forward text or a single attachment without source attribution. Group message pins are shared, encrypted, and admin-managed. |
+| `message_receipts` | Read observed account-level receipts. A missing receipt means delivery or read status is unknown. |
+| `draft`, `set_draft` | Read or update the self-synced draft, including its reply target. `None` clears a draft. |
+| `send_batch_attachments_with_progress`, `download_batch_attachment` | One message contains the successfully uploaded files; individual file indices survive partial failures and identify selective downloads. |
+| `send_giphy_gif` | Only the selected GIPHY ID travels in the conversation. Search and explicit media loads are client-side. |
+| `last_seen_sharing`, `set_last_seen_sharing` | Read or change the reciprocal account-level opt-in; presence exposes only coarse activity, not a timestamp. |
 
 ## Events
 

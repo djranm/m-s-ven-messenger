@@ -34,6 +34,12 @@ pub const CIPHERSUITE: Ciphersuite =
     Ciphersuite::MLS_128_MLKEM768X25519_CHACHA20POLY1305_SHA384_MLDSA44;
 /// GroupContext extension carrying an encrypted-by-MLS `content.GroupMeta`.
 pub const GROUP_META_EXTENSION: u16 = 0xF0A1;
+/// Leaf capability for the F057 view-once wire format and history exclusion.
+pub const VIEW_ONCE_CAPABILITY: u16 = 0xF0A2;
+/// Leaf capability for the M5 shared object card and non-displayed operations.
+pub const SHARED_OBJECT_CAPABILITY: u16 = 0xF0A3;
+/// Leaf capability to recognize and hide current-epoch shared-object repair.
+pub const SHARED_OBJECT_REPAIR_CAPABILITY: u16 = 0xF0A4;
 /// How many past epochs' secrets we keep, so that application messages sent at
 /// `epoch - 1` (which the server accepts) still decrypt after a commit.
 const MAX_PAST_EPOCHS: usize = 3;
@@ -112,14 +118,16 @@ impl<F: Fn(&Id) -> Option<Vec<u8>>> AikResolver for F {
     }
 }
 
-/// Leaf capabilities: only our suite, plus support for the GroupMeta and
-/// last-resort KeyPackage extensions.
+/// Leaf capabilities: our suite, GroupMeta, last-resort KeyPackages and view-once media.
 pub fn capabilities() -> Capabilities {
     Capabilities::builder()
         .ciphersuites(vec![CIPHERSUITE])
         .extensions(vec![
             ExtensionType::Unknown(GROUP_META_EXTENSION),
             ExtensionType::LastResort,
+            ExtensionType::Unknown(VIEW_ONCE_CAPABILITY),
+            ExtensionType::Unknown(SHARED_OBJECT_CAPABILITY),
+            ExtensionType::Unknown(SHARED_OBJECT_REPAIR_CAPABILITY),
         ])
         .credentials(vec![CredentialType::Basic])
         .build()
@@ -330,7 +338,9 @@ pub fn self_update(p: &MlsProvider<'_>, group: &mut MlsGroup, id: &Identity) -> 
         .self_update(
             p,
             &id.device.signature_key_pair(),
-            LeafNodeParameters::default(),
+            LeafNodeParameters::builder()
+                .with_capabilities(capabilities())
+                .build(),
         )
         .map_err(crate::error::mls_err("self update"))?;
     Ok(bundle.commit().tls_serialize_detached()?)
@@ -484,6 +494,7 @@ pub enum Processed {
     Application {
         sender: VerifiedCert,
         plaintext: Vec<u8>,
+        epoch: u64,
     },
     /// A commit from another member was verified, checked and merged.
     Commit {
@@ -708,10 +719,12 @@ pub fn process_with_policy(
         .map(|m| m.signature_key)
         .ok_or_else(|| MlsError::Rejected("unknown sender leaf".into()))?;
     let sender = verify_leaf(&sender_cred, &sender_key, aiks)?;
+    let epoch = processed.epoch().as_u64();
     match processed.into_content() {
         ProcessedMessageContent::ApplicationMessage(m) => Ok(Processed::Application {
             sender,
             plaintext: m.into_bytes(),
+            epoch,
         }),
         ProcessedMessageContent::StagedCommitMessage(sc) => {
             let info = summarize(group, &sc, sender_idx, aiks)?;

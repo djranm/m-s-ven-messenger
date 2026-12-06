@@ -18,6 +18,7 @@ import 'edit_history.dart';
 import 'emoji_picker.dart';
 import 'media_gallery.dart';
 import 'message_bubble.dart';
+import 'personal_reminders.dart';
 import '../../l10n/l10n.dart';
 
 /// Phone route wrapper.
@@ -143,6 +144,20 @@ class _ChatViewState extends State<ChatView> {
       case 'copy':
         await Clipboard.setData(ClipboardData(text: m.text ?? ''));
         _snack((l) => l.copied);
+      case 'forward':
+        await _forward(m);
+      case 'receipts':
+        await _showReceipts(m);
+      case 'personal_reminder':
+        if (mounted) {
+          await editPersonalReminder(
+              context, app.reminders, (conv: conv, messageId: m.id));
+        }
+      case 'toggle_message_pin':
+        final pins = await guard(context, () => core.pinnedMessages(conv));
+        if (mounted && pins != null) {
+          await guard(context, () => core.setMessagePinned(conv, m.id, pinned: !pins.contains(m.id)));
+        }
       case 'link':
         final url = await core.permalink(conv, m.id);
         await Clipboard.setData(ClipboardData(text: url));
@@ -166,6 +181,48 @@ class _ChatViewState extends State<ChatView> {
           if (mounted) await guard(context, () => core.deleteForEveryone(conv, m.id));
         }
     }
+  }
+
+  Future<void> _forward(MessageView m) async {
+    final targets = await guard(context, () => app.core.conversationsFiltered(includeArchived: true));
+    if (!mounted || targets == null) return;
+    final destination = await showDialog<ConversationId>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: const Text('Forward to'),
+        children: [
+          for (final target in targets)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(ctx, target.id),
+              child: Text(target.title),
+            ),
+        ],
+      ),
+    );
+    if (!mounted || destination == null) return;
+    await guard(context, () => app.core.forwardMessage(m.conv, m.id, destination), success: 'Message forwarded');
+  }
+
+  Future<void> _showReceipts(MessageView m) async {
+    final receipts = await guard(context, () => app.core.messageReceipts(m.conv, m.id));
+    if (!mounted || receipts == null) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delivery and read details'),
+        content: receipts.isEmpty
+            ? const Text('No receipts received yet.')
+            : SingleChildScrollView(child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final receipt in receipts)
+                    ListTile(title: Text(app.nameOf(receipt.accountId)),
+                        trailing: Text(receipt.read ? 'Read' : 'Delivered')),
+                ],
+              )),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: Text(ctx.l10n.ok))],
+      ),
+    );
   }
 
   void _snack(String Function(AppLocalizations l) text) {
@@ -198,6 +255,28 @@ class _ChatViewState extends State<ChatView> {
     }
   }
 
+  Future<void> _showPinned(ConversationView c) async {
+    final pins = await guard(context, () => app.core.pinnedMessages(c.id));
+    if (!mounted || pins == null) return;
+    final messageId = await showDialog<MessageId>(context: context, builder: (ctx) => SimpleDialog(
+      title: const Text('Pinned messages'),
+      children: [
+        if (pins.isEmpty) const Padding(padding: EdgeInsets.all(16), child: Text('No pinned messages.')),
+        for (final id in pins) ListTile(
+          title: Text(chat.messages.where((msg) => msg.id == id && !msg.deleted)
+              .map((msg) => messagePreview(context.l10n, msg, app.nameOf)).firstOrNull ?? id.toString()),
+          onTap: () => Navigator.pop(ctx, id),
+          trailing: c.myRole == GroupRole.admin ? IconButton(icon: const Icon(Icons.push_pin_outlined),
+              tooltip: 'Unpin message', onPressed: () async {
+            await guard(ctx, () => app.core.setMessagePinned(c.id, id, pinned: false));
+            if (ctx.mounted) Navigator.pop(ctx);
+          }) : null,
+        ),
+      ],
+    ));
+    if (mounted && messageId != null) await guard(context, () => chat.jumpToMessage(messageId));
+  }
+
   Future<void> _jumpToDate() async {
     final now = DateTime.now();
     final d = await showDatePicker(
@@ -222,6 +301,8 @@ class _ChatViewState extends State<ChatView> {
         await AppNav.push(context, ConversationInfoScreen(conv: c.id), name: '/info');
       case 'media':
         await AppNav.push(context, MediaGalleryScreen(conv: c.id), name: '/media');
+      case 'pinned_messages':
+        await _showPinned(c);
       case 'date':
         await _jumpToDate();
       case 'search':
@@ -352,6 +433,8 @@ class _ChatViewState extends State<ChatView> {
                       ? context.l10n.groupInfo
                       : context.l10n.chatInfo)),
               const PopupMenuItem(value: 'media', child: Text('Media & files')),
+              if (c.kind == ConversationKind.group)
+                const PopupMenuItem(value: 'pinned_messages', child: Text('Pinned messages')),
               PopupMenuItem(value: 'date', child: Text(context.l10n.jumpToDateMenu)),
               PopupMenuItem(value: 'mute', child: Text(c.state.muted ? context.l10n.unmute : context.l10n.mute)),
               PopupMenuItem(value: 'pin', child: Text(c.state.pinned ? context.l10n.unpin : context.l10n.pin)),
@@ -400,6 +483,20 @@ class _ChatViewState extends State<ChatView> {
                 ),
               ],
             ),
+          if (c.groupAdmission case final admission?)
+            MaterialBanner(
+              leading: const Icon(Icons.shield_outlined),
+              content: Text(switch (admission.state) {
+                GroupAdmissionState.waiting => context.l10n.groupAdmissionWaiting,
+                GroupAdmissionState.checking => context.l10n.groupAdmissionChecking,
+                GroupAdmissionState.denied => context.l10n.groupAdmissionDenied,
+                GroupAdmissionState.expired => context.l10n.groupAdmissionExpired,
+                GroupAdmissionState.failed => context.l10n.groupAdmissionFailed,
+              }),
+              actions: [
+                TextButton(onPressed: () => _menu('info', c), child: Text(context.l10n.groupInfo)),
+              ],
+            ),
           if (_searching) _searchBar(c),
           Expanded(
             child: Stack(
@@ -435,7 +532,8 @@ class _ChatViewState extends State<ChatView> {
                 ),
               ),
             ),
-          Composer(key: _composerKey, chat: chat, conv: c),
+          Composer(key: _composerKey, chat: chat, conv: c,
+              sendGiphyGif: (gifId) async { await appW.core.sendGiphyGif(c.id, gifId); }),
         ],
       ),
     );
@@ -530,7 +628,12 @@ class _ChatViewState extends State<ChatView> {
       return const Center(child: CircularProgressIndicator());
     }
     if (chat.error != null) return Center(child: Text(chat.error!));
-    final msgs = chat.messages;
+    final liveSessions = <(AccountId, Uuid)>{};
+    final msgs = chat.messages.reversed.where((message) {
+      final body = message.body;
+      final session = body is LocationBody ? body.sessionId : null;
+      return message.deleted || session == null || liveSessions.add((message.sender, session));
+    }).toList().reversed.toList(growable: false);
     if (msgs.isEmpty) {
       return Center(
         child: Text(
@@ -596,6 +699,7 @@ class _ChatViewState extends State<ChatView> {
               MessageTile(
                 message: m,
                 isGroup: isGroup,
+                canPinMessages: isGroup && c.myRole == GroupRole.admin,
                 showSender: showSender,
                 highlighted: chat.highlight == m.id,
                 onAction: _onAction,

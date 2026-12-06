@@ -146,7 +146,7 @@ pub enum Kind {
     Nudge,
     /// Typing indicator (event only).
     Typing(bool),
-    /// Read receipt (updates our outgoing messages).
+    /// Read or delivery receipt (updates our outgoing messages).
     Receipt(content::Receipt),
     /// A profile key (from a contact in a DM, or from our own device).
     ProfileKey(content::ProfileKey),
@@ -156,6 +156,12 @@ pub enum Kind {
     Reaction(content::Reaction),
     /// A group picture (shown if GroupMeta names its hash).
     GroupAvatar(content::GroupAvatar),
+    /// Shared object creation is displayed only after authenticating genesis.
+    SharedObjectCreate,
+    /// An edit inside the shared object card; not a timeline entry.
+    SharedObjectUpdate,
+    /// A hidden repair of an existing shared object card.
+    SharedObjectRepair,
     /// The sender edits one of their messages (F047).
     Edit(content::Edit),
     /// The sender deletes one of their messages for everyone (F048).
@@ -166,7 +172,10 @@ pub enum Kind {
 
 pub fn classify(c: &Content) -> Kind {
     match &c.body {
-        Some(CBody::Text(_)) | Some(CBody::Attachment(_)) | None => Kind::Displayed,
+        Some(CBody::Text(_) | CBody::Attachment(_) | CBody::BatchAttachments(_)) | None => {
+            Kind::Displayed
+        }
+        Some(CBody::GiphyGif(_) | CBody::SharedLocation(_) | CBody::ViewOnce(_)) => Kind::Displayed,
         Some(CBody::Nudge(_)) => Kind::Nudge,
         Some(CBody::Typing(t)) => Kind::Typing(t.started),
         Some(CBody::Receipt(r)) => Kind::Receipt(r.clone()),
@@ -174,6 +183,9 @@ pub fn classify(c: &Content) -> Kind {
         Some(CBody::SelfSync(s)) => Kind::SelfSync(s.clone()),
         Some(CBody::Reaction(r)) => Kind::Reaction(r.clone()),
         Some(CBody::GroupAvatar(a)) => Kind::GroupAvatar(a.clone()),
+        Some(CBody::SharedObjectCreate(_)) => Kind::SharedObjectCreate,
+        Some(CBody::SharedObjectUpdate(_)) => Kind::SharedObjectUpdate,
+        Some(CBody::SharedObjectRepair(_)) => Kind::SharedObjectRepair,
         Some(CBody::Edit(e)) => Kind::Edit(e.clone()),
         Some(CBody::Delete(d)) => Kind::Delete(d.clone()),
         // A bare AccountData body is the pre-SelfSync form of the same snapshot.
@@ -208,38 +220,51 @@ pub fn body_of(c: &Content) -> MessageBody {
             }),
         },
         Some(CBody::Attachment(a)) => {
-            let Ok(blob_id) = id_from(&a.blob_id, "blob id") else {
-                return MessageBody::Unsupported;
-            };
-            let clean_name = crate::blobs::sanitize_filename(&a.file_name);
-            let kind = match content::attachment::Kind::try_from(a.kind)
-                .unwrap_or(content::attachment::Kind::File)
-            {
-                content::attachment::Kind::Image => AttachmentKind::Image,
-                content::attachment::Kind::VoiceNote => AttachmentKind::VoiceNote,
-                content::attachment::Kind::VideoNote => AttachmentKind::VideoNote,
-                content::attachment::Kind::Video => AttachmentKind::Video,
-                content::attachment::Kind::File => AttachmentKind::File,
-            };
-            MessageBody::Attachment(AttachmentView {
-                blob_id,
-                mime_type: a.mime_type.clone(),
-                size: a.size,
-                dangerous: crate::blobs::is_dangerous_filename(&clean_name),
-                file_name: clean_name,
-                thumbnail: (!a.thumbnail.is_empty()).then(|| a.thumbnail.clone()),
-                width: a.width,
-                height: a.height,
-                kind,
-                duration_ms: a.duration_ms,
-                waveform: a.waveform.iter().map(|&v| v.min(255) as u8).collect(),
-                caption: a.caption.clone(),
-            })
+            attachment_view(a).map_or(MessageBody::Unsupported, MessageBody::Attachment)
+        }
+        Some(CBody::BatchAttachments(batch)) => crate::api::batch_attachments::view(batch)
+            .map_or(MessageBody::Unsupported, MessageBody::BatchAttachments),
+        Some(CBody::GiphyGif(gif)) if crate::api::rich_content::valid_gif_id(&gif.id) => {
+            MessageBody::GiphyGif(gif.id.clone())
+        }
+        Some(CBody::SharedLocation(location)) => crate::api::rich_content::location_view(location)
+            .map_or(MessageBody::Unsupported, MessageBody::Location),
+        Some(CBody::ViewOnce(v)) => {
+            crate::view_once::view(v).map_or(MessageBody::Unsupported, MessageBody::ViewOnce)
         }
         Some(CBody::Nudge(_)) => MessageBody::Nudge,
+        Some(CBody::SharedObjectCreate(_)) => MessageBody::SharedObject,
         // Unknown oneof case (newer client) or not yet supported here (F235).
         _ => MessageBody::Unsupported,
     }
+}
+
+pub(crate) fn attachment_view(a: &content::Attachment) -> Option<AttachmentView> {
+    let blob_id = id_from(&a.blob_id, "blob id").ok()?;
+    let clean_name = crate::blobs::sanitize_filename(&a.file_name);
+    let kind = match content::attachment::Kind::try_from(a.kind)
+        .unwrap_or(content::attachment::Kind::File)
+    {
+        content::attachment::Kind::Image => AttachmentKind::Image,
+        content::attachment::Kind::VoiceNote => AttachmentKind::VoiceNote,
+        content::attachment::Kind::VideoNote => AttachmentKind::VideoNote,
+        content::attachment::Kind::Video => AttachmentKind::Video,
+        content::attachment::Kind::File => AttachmentKind::File,
+    };
+    Some(AttachmentView {
+        blob_id,
+        mime_type: a.mime_type.clone(),
+        size: a.size,
+        dangerous: crate::blobs::is_dangerous_filename(&clean_name),
+        file_name: clean_name,
+        thumbnail: (!a.thumbnail.is_empty()).then(|| a.thumbnail.clone()),
+        width: a.width,
+        height: a.height,
+        kind,
+        duration_ms: a.duration_ms,
+        waveform: a.waveform.iter().map(|&v| v.min(255) as u8).collect(),
+        caption: a.caption.clone(),
+    })
 }
 
 /// A one-line preview (notifications, quotes): markdown stripped, spoilers hidden.
@@ -252,21 +277,32 @@ pub fn preview(body: &MessageBody) -> String {
                 body.chars().take(200).collect()
             }
         }
-        MessageBody::Attachment(a) => {
-            if !a.caption.is_empty() {
-                return a.caption.chars().take(200).collect();
-            }
-            match a.kind {
-                AttachmentKind::Image => format!("Photo: {}", a.file_name),
-                AttachmentKind::VoiceNote => format!("Voice note ({}s)", a.duration_ms / 1000),
-                AttachmentKind::VideoNote => format!("Video note ({}s)", a.duration_ms / 1000),
-                AttachmentKind::Video => format!("Video: {}", a.file_name),
-                AttachmentKind::File => format!("File: {}", a.file_name),
-            }
+        MessageBody::Attachment(a) => preview_attachment(a),
+        MessageBody::BatchAttachments(files) if files.len() == 1 => {
+            preview_attachment(&files[0].attachment)
         }
+        MessageBody::BatchAttachments(files) => format!("{} attachments", files.len()),
+        MessageBody::ViewOnce(_) => "View-once media".into(),
+        MessageBody::SharedObject => "Shared object".into(),
+        MessageBody::GiphyGif(_) => "GIF".into(),
+        MessageBody::Location(location) if location.session_id.is_some() => "Live location".into(),
+        MessageBody::Location(_) => "Location".into(),
         MessageBody::Nudge => "Nudge!".into(),
         MessageBody::System(_) => String::new(),
         MessageBody::Unsupported => "This message needs a newer version of the app.".into(),
+    }
+}
+
+fn preview_attachment(a: &AttachmentView) -> String {
+    if !a.caption.is_empty() {
+        return a.caption.chars().take(200).collect();
+    }
+    match a.kind {
+        AttachmentKind::Image => format!("Photo: {}", a.file_name),
+        AttachmentKind::VoiceNote => format!("Voice note ({}s)", a.duration_ms / 1000),
+        AttachmentKind::VideoNote => format!("Video note ({}s)", a.duration_ms / 1000),
+        AttachmentKind::Video => format!("Video: {}", a.file_name),
+        AttachmentKind::File => format!("File: {}", a.file_name),
     }
 }
 
@@ -487,9 +523,16 @@ pub fn disappear_start(sent_at: i64, received_at: i64) -> i64 {
 }
 
 fn expiry_of(c: &Content, sent_at: i64, received_at: i64) -> Option<i64> {
-    (c.disappear_after_s > 0).then(|| {
+    let timer = (c.disappear_after_s > 0).then(|| {
         disappear_start(sent_at, received_at).saturating_add(i64::from(c.disappear_after_s) * 1000)
-    })
+    });
+    let live = match &c.body {
+        Some(CBody::SharedLocation(location)) => {
+            crate::api::rich_content::live_expiry(location, sent_at, received_at)
+        }
+        _ => None,
+    };
+    timer.into_iter().chain(live).min()
 }
 
 /// Deletes every message whose timer ran out by `now`; returns (conv, id) of each.
@@ -599,6 +642,8 @@ pub const STATE_ACTIVE: i64 = 1;
 pub const STATE_LEFT: i64 = 2;
 /// Our removal proposal is pending (we can't send any more).
 pub const STATE_LEAVING: i64 = 3;
+/// The guardian denied DM creation; do not recreate it until a fresh contact acceptance.
+pub const STATE_DM_DENIED: i64 = 4;
 
 /// Cached group facts for conversation lists (refreshed after every change).
 pub struct GroupCache<'a> {
@@ -841,6 +886,11 @@ pub fn list_conversations_filtered(
             },
             read_up_to: read_up_to.and_then(|r| id_from(&r, "read position").ok()),
             peer,
+            group_admission: if group && cstate == STATE_ACTIVE {
+                crate::api::guardians::admission(c, &id)?
+            } else {
+                None
+            },
         });
     }
     Ok(out)
@@ -930,6 +980,9 @@ fn current_body(
             link_preview: None,
         };
         return Ok((body, false, vec![]));
+    }
+    if crate::view_once::is_body(content) {
+        return Ok((body_of(content), false, vec![]));
     }
     let (conv, id) = (id_from(&row.conv, "conv")?, id_from(&row.id, "message id")?);
     if let Some(e) = latest_edit(c, &conv, &id)?
@@ -1058,6 +1111,33 @@ pub fn set_status(
     Ok(())
 }
 
+/// Records a server-observed delivery per account for groups. DM status keeps
+/// its existing aggregate semantics.
+pub(crate) fn apply_delivery_notice(
+    c: &Connection,
+    conv: &Id,
+    group_seq: u64,
+    account: &Id,
+) -> Result<Option<Id>> {
+    if conversation_kind(c, conv)? != Some(CONV_GROUP) {
+        return mark_delivered(c, conv, group_seq);
+    }
+    let raw: Option<Vec<u8>> = c
+        .query_row(
+            "SELECT id FROM messages WHERE conv = ? AND group_seq = ? AND outgoing = 1",
+            params![conv.as_slice(), group_seq as i64],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(raw) = raw else { return Ok(None) };
+    let id = id_from(&raw, "delivery target")?;
+    if record_member_receipt(c, conv, &id, account, MessageStatus::Delivered)? {
+        Ok(Some(id))
+    } else {
+        Ok(None)
+    }
+}
+
 /// Marks an outgoing message Delivered by (group, group_seq); returns its id.
 pub fn mark_delivered(c: &Connection, conv: &Id, group_seq: u64) -> Result<Option<Id>> {
     let id: Option<Vec<u8>> = c
@@ -1088,6 +1168,57 @@ pub fn attachment_proto(c: &Connection, conv: &Id, id: &Id) -> Result<Option<con
         Some(CBody::Attachment(a)) => Ok(Some(a)),
         _ => Ok(None),
     }
+}
+
+/// Resolves a stable batch index only inside the requested, still-visible message.
+pub(crate) fn batch_attachment_proto(
+    c: &Connection,
+    conv: &Id,
+    id: &Id,
+    index: u32,
+    now: i64,
+) -> Result<content::Attachment> {
+    let Some(row) = find_row(c, conv, id)?
+        .filter(|r| !r.deleted && r.system.is_none() && r.expires_at.is_none_or(|at| at > now))
+    else {
+        return Err(CoreError::not_found("batch attachment not found"));
+    };
+    let Content {
+        body: Some(CBody::BatchAttachments(batch)),
+        ..
+    } = Content::decode(row.content.as_slice())?
+    else {
+        return Err(CoreError::not_found("batch attachment not found"));
+    };
+    crate::api::batch_attachments::validate(&batch)?;
+    batch
+        .entries
+        .into_iter()
+        .find(|file| file.index == index)
+        .and_then(|file| file.attachment)
+        .ok_or_else(|| CoreError::not_found("batch attachment not found"))
+}
+
+/// Snapshot only the current body, excluding references to the source conversation.
+pub(crate) fn forward_body(c: &Connection, conv: &Id, id: &Id) -> Result<MessageBody> {
+    let row = find_row(c, conv, id)?
+        .filter(|r| !r.deleted && r.system.is_none() && r.expires_at.is_none_or(|at| at > now_ms()))
+        .ok_or_else(|| CoreError::not_found("no such forwardable message"))?;
+    let content = Content::decode(row.content.as_slice())?;
+    Ok(current_body(c, &row, &content)?.0)
+}
+
+/// Only persistent, acknowledged messages may be newly pinned.
+pub(crate) fn can_pin(c: &Connection, conv: &Id, id: &Id) -> Result<bool> {
+    let raw: Option<Vec<u8>> = c
+        .query_row(
+            "SELECT content FROM messages WHERE conv = ? AND id = ? AND deleted = 0
+           AND system IS NULL AND expires_at IS NULL AND group_seq IS NOT NULL",
+            params![conv.as_slice(), id.as_slice()],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(raw.is_some_and(|raw| matches!(crate::view_once::has_view_once_tag(&raw), Ok(false))))
 }
 
 /// F127: per-conversation media and files gallery from local storage (newest first).
@@ -1364,11 +1495,16 @@ pub fn apply_delete(
         tracing::debug!("delete after the delete window; ignored");
         return Ok(None);
     }
-    let tombstone = Content {
+    let tombstone = if let Some(row) = find_row(c, conv, &tid)? {
+        crate::view_once::placeholder(&Content::decode(row.content.as_slice())?)
+    } else {
+        None
+    }
+    .unwrap_or_else(|| Content {
         id: tid.to_vec(),
         sent_at_ms: t.sent_at,
         ..Default::default()
-    }
+    })
     .encode_to_vec();
     c.execute(
         "UPDATE messages SET deleted = 1, plain = NULL, unread = 0, content = ? WHERE conv = ? AND id = ?",
@@ -1376,6 +1512,10 @@ pub fn apply_delete(
     )?;
     c.execute(
         "DELETE FROM reactions WHERE conv = ? AND target = ?",
+        params![conv.as_slice(), tid.as_slice()],
+    )?;
+    c.execute(
+        "DELETE FROM message_receipts WHERE conv = ? AND message = ?",
         params![conv.as_slice(), tid.as_slice()],
     )?;
     c.execute(
@@ -1724,6 +1864,192 @@ pub fn receipt_target(c: &Connection, conv: &Id, seq: i64) -> Result<Option<(Id,
         .transpose()
 }
 
+/// Explicit group receipts avoid guessing what a member saw before joining or
+/// from a different device's local ordering. Bound the IDs in each encrypted item.
+pub(crate) const MAX_GROUP_RECEIPT_IDS: usize = 128;
+
+pub(crate) fn group_receipt_targets(c: &Connection, conv: &Id, seq: i64) -> Result<Vec<(Id, i64)>> {
+    c.prepare_cached(
+        "SELECT m.id, m.seq FROM messages m JOIN conversations v ON v.id = m.conv
+         WHERE m.conv = ? AND m.seq <= ? AND m.seq > v.receipt_seq AND m.outgoing = 0
+           AND m.system IS NULL AND m.deleted = 0 AND m.group_seq IS NOT NULL
+         ORDER BY m.seq LIMIT ?",
+    )?
+    .query_map(
+        params![conv.as_slice(), seq, MAX_GROUP_RECEIPT_IDS as i64],
+        |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get(1)?)),
+    )?
+    .map(|row| {
+        let (id, s) = row?;
+        Ok((id_from(&id, "message id")?, s))
+    })
+    .collect()
+}
+
+/// Account-level receipts are monotonic; multiple devices of an account coalesce.
+fn record_member_receipt(
+    c: &Connection,
+    conv: &Id,
+    message: &Id,
+    account: &Id,
+    status: MessageStatus,
+) -> Result<bool> {
+    let n = c.execute(
+        "INSERT INTO message_receipts(conv, message, account, status)
+         SELECT conv, id, ?, ? FROM messages
+         WHERE conv = ? AND id = ? AND outgoing = 1 AND status IN (1, 2, 3)
+           AND deleted = 0 AND system IS NULL AND group_seq IS NOT NULL
+           AND sender_account != ?
+         ON CONFLICT(conv, message, account) DO UPDATE SET status = excluded.status
+         WHERE message_receipts.status < excluded.status",
+        params![
+            account.as_slice(),
+            status.to_db(),
+            conv.as_slice(),
+            message.as_slice(),
+            account.as_slice()
+        ],
+    )?;
+    if n > 0 {
+        c.execute(
+            "UPDATE messages SET status = ? WHERE conv = ? AND id = ? AND status < ?",
+            params![
+                status.to_db(),
+                conv.as_slice(),
+                message.as_slice(),
+                status.to_db()
+            ],
+        )?;
+    }
+    Ok(n > 0)
+}
+
+pub(crate) fn apply_group_read_receipt(
+    c: &Connection,
+    conv: &Id,
+    from: &Id,
+    ids: &[Vec<u8>],
+    receipt_seq: u64,
+) -> Result<Vec<MessageView>> {
+    if ids.len() > MAX_GROUP_RECEIPT_IDS {
+        return Ok(vec![]);
+    }
+    let mut out = vec![];
+    for id in ids
+        .iter()
+        .filter_map(|id| id_from(id, "receipt target").ok())
+    {
+        let earlier: bool = c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM messages WHERE conv = ? AND id = ? AND group_seq < ?)",
+            params![conv.as_slice(), id.as_slice(), receipt_seq as i64],
+            |r| r.get(0),
+        )?;
+        if earlier
+            && record_member_receipt(c, conv, &id, from, MessageStatus::Read)?
+            && let Some(view) = get_message(c, conv, &id)?
+        {
+            out.push(view);
+        }
+    }
+    Ok(out)
+}
+
+pub(crate) const MAX_GROUP_DELIVERED_IDS: usize = 32;
+
+/// Restrict automatic group receipts to supported, durable timeline bodies.
+/// In particular, an unknown oneof can render as a placeholder but isn't an acceptance.
+pub(crate) fn supports_group_delivered(content: &Content) -> bool {
+    matches!(
+        content.body,
+        Some(
+            CBody::Text(_)
+                | CBody::Attachment(_)
+                | CBody::BatchAttachments(_)
+                | CBody::GiphyGif(_)
+                | CBody::SharedLocation(_)
+        )
+    ) && !crate::api::rich_content::is_live_location(content)
+        && !matches!(body_of(content), MessageBody::Unsupported)
+}
+
+pub(crate) fn record_delivery_epoch(c: &Connection, conv: &Id, id: &Id, epoch: u64) -> Result<()> {
+    c.execute(
+        "UPDATE messages SET delivered_epoch = ? WHERE conv = ? AND id = ?
+         AND outgoing = 1 AND delivered_epoch IS NULL",
+        params![epoch as i64, conv.as_slice(), id.as_slice()],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn apply_group_delivered_receipt(
+    c: &Connection,
+    conv: &Id,
+    from: &Id,
+    targets: &[content::receipt::DeliveredTarget],
+    receipt_seq: u64,
+    receipt_epoch: u64,
+    now: i64,
+) -> Result<Vec<MessageView>> {
+    if targets.len() > MAX_GROUP_DELIVERED_IDS {
+        return Ok(vec![]);
+    }
+    let mut views = vec![];
+    let mut eligible = c.prepare_cached(
+        "SELECT EXISTS(SELECT 1 FROM messages WHERE conv = ? AND id = ? AND group_seq = ?
+                       AND delivered_epoch = ? AND (expires_at IS NULL OR expires_at > ?))",
+    )?;
+    for target in targets {
+        if target.group_seq == 0 || target.group_seq >= receipt_seq {
+            continue;
+        }
+        let Ok(id) = id_from(&target.message_id, "receipt target") else {
+            continue;
+        };
+        // Do not infer the original epoch from a server ack, receipt payload, or history.
+        let same_epoch: bool = eligible.query_row(
+            params![
+                conv.as_slice(),
+                id.as_slice(),
+                target.group_seq as i64,
+                receipt_epoch as i64,
+                now
+            ],
+            |r| r.get(0),
+        )?;
+        if same_epoch
+            && record_member_receipt(c, conv, &id, from, MessageStatus::Delivered)?
+            && let Some(view) = get_message(c, conv, &id)?
+        {
+            views.push(view);
+        }
+    }
+    Ok(views)
+}
+
+pub(crate) fn message_receipts(c: &Connection, conv: &Id, id: &Id) -> Result<Vec<MessageReceipt>> {
+    c.prepare_cached(
+        "SELECT r.account, r.status FROM message_receipts r
+         JOIN messages m ON m.conv = r.conv AND m.id = r.message
+         WHERE r.conv = ? AND r.message = ? AND m.deleted = 0
+           AND (m.expires_at IS NULL OR m.expires_at > ?) ORDER BY r.account",
+    )?
+    .query_map(params![conv.as_slice(), id.as_slice(), now_ms()], |r| {
+        Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, i64>(1)?))
+    })?
+    .map(|row| {
+        let (account, status) = row?;
+        Ok(MessageReceipt {
+            account_id: id_from(&account, "receipt account")?,
+            status: if status == MessageStatus::Read.to_db() {
+                ReceiptStatus::Read
+            } else {
+                ReceiptStatus::Delivered
+            },
+        })
+    })
+    .collect()
+}
+
 pub fn set_receipt_seq(c: &Connection, conv: &Id, seq: i64) -> Result<()> {
     c.execute(
         "UPDATE conversations SET receipt_seq = max(receipt_seq, ?) WHERE id = ?",
@@ -2038,6 +2364,141 @@ mod tests {
             MessageBody::Text { body, .. } => body,
             b => panic!("{b:?}"),
         }
+    }
+
+    #[test]
+    fn delivered_receipts_require_exact_outgoing_epoch_and_target() {
+        let (_d, s) = db();
+        let c = s.conn();
+        insert_conversation(c, &CONV, CONV_GROUP, None, "group", STATE_ACTIVE).unwrap();
+        let mid = put(c, &ALICE, &text("delivered"));
+        set_status(c, &CONV, &mid, MessageStatus::Sent, Some(5)).unwrap();
+        let target = |group_seq| content::receipt::DeliveredTarget {
+            message_id: mid.to_vec(),
+            group_seq,
+        };
+        let apply = |epoch, receipt_seq, targets: &[content::receipt::DeliveredTarget]| {
+            apply_group_delivered_receipt(c, &CONV, &BOB, targets, receipt_seq, epoch, now_ms())
+                .unwrap()
+        };
+        assert!(apply(4, 6, &[target(5)]).is_empty()); // No epoch on imported or pre-upgrade history.
+        record_delivery_epoch(c, &CONV, &mid, 4).unwrap();
+        record_delivery_epoch(c, &CONV, &mid, 5).unwrap(); // Original epoch cannot be overwritten.
+        assert!(apply(5, 6, &[target(5)]).is_empty()); // A reporter in a newer epoch cannot claim this.
+        assert!(apply(4, 6, &[target(3)]).is_empty());
+        assert!(apply(4, 5, &[target(5)]).is_empty());
+        assert!(apply(4, 6, &vec![target(5); MAX_GROUP_DELIVERED_IDS + 1]).is_empty());
+        assert_eq!(apply(4, 6, &[target(5), target(5)]).len(), 1);
+        assert!(apply(4, 7, &[target(5)]).is_empty());
+        assert_eq!(
+            message_receipts(c, &CONV, &mid).unwrap(),
+            vec![MessageReceipt {
+                account_id: BOB,
+                status: ReceiptStatus::Delivered,
+            }]
+        );
+        assert_eq!(
+            apply_group_read_receipt(c, &CONV, &BOB, &[mid.to_vec()], 8)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(apply(4, 9, &[target(5)]).is_empty());
+        assert_eq!(
+            message_receipts(c, &CONV, &mid).unwrap()[0].status,
+            ReceiptStatus::Read
+        );
+    }
+
+    #[test]
+    fn explicit_group_read_receipts_are_account_scoped_and_bounded() {
+        let (_d, s) = db();
+        let c = s.conn();
+        let carol = [0xd; 16];
+        insert_conversation(c, &CONV, CONV_GROUP, None, "group", STATE_ACTIVE).unwrap();
+        let earlier = put(c, &ALICE, &text("earlier"));
+        let target = put(c, &ALICE, &text("read this"));
+        let later = put(c, &ALICE, &text("later"));
+        let incoming = put(c, &BOB, &text("incoming"));
+        for (id, seq) in [(earlier, 1), (target, 4), (later, 7), (incoming, 3)] {
+            set_status(c, &CONV, &id, MessageStatus::Delivered, Some(seq)).unwrap();
+        }
+        assert!(
+            group_receipt_targets(c, &CONV, i64::MAX)
+                .unwrap()
+                .iter()
+                .any(|(id, _)| *id == incoming)
+        );
+        let ids = [
+            target.to_vec(),
+            target.to_vec(),
+            later.to_vec(),
+            incoming.to_vec(),
+            vec![0],
+        ];
+        assert_eq!(
+            apply_delivery_notice(c, &CONV, 4, &BOB).unwrap(),
+            Some(target)
+        );
+        assert_eq!(apply_delivery_notice(c, &CONV, 4, &BOB).unwrap(), None);
+        assert_eq!(
+            message_receipts(c, &CONV, &target).unwrap(),
+            vec![MessageReceipt {
+                account_id: BOB,
+                status: ReceiptStatus::Delivered
+            },]
+        );
+        assert_eq!(
+            apply_group_read_receipt(c, &CONV, &BOB, &ids, 6)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(
+            apply_group_read_receipt(c, &CONV, &ALICE, &ids, 6)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            apply_group_read_receipt(
+                c,
+                &CONV,
+                &carol,
+                &vec![target.to_vec(); MAX_GROUP_RECEIPT_IDS + 1],
+                6
+            )
+            .unwrap()
+            .is_empty()
+        );
+        assert_eq!(
+            apply_group_read_receipt(c, &CONV, &carol, &ids, 6)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            message_receipts(c, &CONV, &target).unwrap(),
+            vec![
+                MessageReceipt {
+                    account_id: BOB,
+                    status: ReceiptStatus::Read
+                },
+                MessageReceipt {
+                    account_id: carol,
+                    status: ReceiptStatus::Read
+                },
+            ]
+        );
+        for id in [earlier, later, incoming] {
+            assert!(message_receipts(c, &CONV, &id).unwrap().is_empty());
+        }
+        assert!(!record_member_receipt(c, &CONV, &target, &BOB, MessageStatus::Delivered).unwrap());
+        assert_eq!(
+            get_message(c, &CONV, &target).unwrap().unwrap().status,
+            MessageStatus::Read
+        );
+        delete_messages(c, &CONV, &[target]).unwrap();
+        assert!(message_receipts(c, &CONV, &target).unwrap().is_empty());
     }
 
     #[test]

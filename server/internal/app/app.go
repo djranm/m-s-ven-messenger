@@ -151,7 +151,7 @@ func New(ctx context.Context, o Options) (*App, error) {
 		return nil, err
 	}
 	h := hub.New()
-	pres := presence.New(db, h)
+	pres := presence.New(db, h, o.Now)
 	con := &contacts.Service{DB: db, Hub: h, Now: o.Now, MaxContacts: o.MaxContacts, OnLink: pres.Linked}
 	acc := &accounts.Service{DB: db, Now: o.Now, Log: o.Log, Contacts: con, Hub: h,
 		AllowEmailReuse: o.AllowEmailReuse,
@@ -237,6 +237,9 @@ func (a *App) Run(ctx context.Context) {
 				}
 				if err := a.Push.Sweep(ctx); err != nil {
 					a.log.Error("push sweep failed", "err", err)
+				}
+				if err := a.Presence.RefreshRecency(ctx); err != nil {
+					a.log.Error("presence recency refresh failed", "err", err)
 				}
 			}
 		}

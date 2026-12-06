@@ -9,8 +9,18 @@ String deviceLabel(AppLocalizations l, DeviceKind k) => switch (k) {
       DeviceKind.bot => l.deviceBot,
     };
 
-/// "Active on desktop", "Idle · phone", "Busy · desktop", "Offline".
+/// "Active on desktop", "Idle · phone", "Offline — Last seen today".
 String presenceLabel(AppLocalizations l, PresenceView p) {
+  final label = _livePresenceLabel(l, p);
+  if (p.overall == OverallPresence.active) return label;
+  return switch (p.lastSeen) {
+    LastSeen.today => l.presenceWithLastSeen(label, l.lastSeenToday),
+    LastSeen.thisWeek => l.presenceWithLastSeen(label, l.lastSeenThisWeek),
+    null => label,
+  };
+}
+
+String _livePresenceLabel(AppLocalizations l, PresenceView p) {
   if (p.device == DeviceKind.bot) return l.presenceBot;
   final d = p.device == null ? '' : deviceLabel(l, p.device!);
   switch (p.overall) {
@@ -108,6 +118,11 @@ String messagePreview(AppLocalizations l, MessageView m, String Function(Account
             AttachmentKind.video => 'Video: ${attachment.fileName}',
             AttachmentKind.file => 'File: ${attachment.fileName}',
           },
+    SharedObjectBody() => 'Shared object',
+    BatchAttachmentBody(:final files) => '${files.length} attachments',
+    ViewOnceBody() => 'View-once media',
+    GiphyGifBody() => 'GIF',
+    LocationBody(:final sessionId) => sessionId == null ? 'Location' : 'Live location',
     NudgeBody() => l.previewNudge(name(m.sender)),
     SystemBody(:final event) => systemEventText(l, event, name),
     UnsupportedBody() => l.previewUnsupported,

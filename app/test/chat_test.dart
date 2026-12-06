@@ -1,7 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:msv/app/chat_controller.dart';
 import 'package:msv/app/services.dart';
 import 'package:msv/core/core_api.dart';
+import 'package:msv/features/chat/composer.dart';
 
 import 'helpers.dart';
 
@@ -52,6 +54,123 @@ void main() {
     expect(last.text, 'hello there **friend**');
     expect(last.status, MessageStatus.sent);
     expect(find.byTooltip('Sent'), findsWidgets);
+  });
+
+  testWidgets('restores a saved draft without sending it', (tester) async {
+    final t = await pumpApp(tester);
+    await t.core.setDraft(t.core.samDm, const Draft('saved on another device'));
+    await openBuddy(tester, 'Sam Rivera');
+    await tester.pumpAndSettle();
+    final editor = tester.widget<TextField>(find.byKey(const ValueKey('composer')));
+    expect(editor.controller!.text, 'saved on another device');
+    expect((await t.core.messages(t.core.samDm)).any((m) => m.text == 'saved on another device'), isFalse);
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pumpAndSettle();
+    expect((await t.core.messages(t.core.samDm)).last.text, 'saved on another device');
+    expect(await t.core.draft(t.core.samDm), isNull);
+  });
+
+  testWidgets('a synced reply draft resolves its target outside the loaded page', (tester) async {
+    final t = await pumpApp(tester);
+    final conv = t.core.samDm;
+    final target = (await t.core.messages(conv)).first;
+    for (var i = 0; i < ChatController.pageSize; i++) {
+      await t.core.sendText(conv, SendText(body: 'Newer message $i'));
+    }
+    await tester.pumpAndSettle();
+    await openBuddy(tester, 'Sam Rivera');
+    final chat = tester.widget<Composer>(find.byType(Composer)).chat;
+    final loaded = chat.messages.map((m) => m.id).toList();
+    expect(loaded, isNot(contains(target.id)));
+
+    await t.core.setDraft(conv, Draft('reply from another device', replyTo: target.id));
+    chat.refreshDraft(); // A synced draft change while the conversation is open.
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Replying to Sam Rivera'), findsOneWidget);
+    expect(chat.messages.map((m) => m.id), orderedEquals(loaded));
+    expect(chat.atLatest, isTrue);
+
+    await tester.enterText(find.byKey(const ValueKey('composer')), 'updated synced reply');
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+    final saved = await t.core.draft(conv);
+    expect(saved?.text, 'updated synced reply');
+    expect(saved?.replyTo, target.id);
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pumpAndSettle();
+    final sent = (await t.core.messages(conv)).last;
+    expect(sent.text, 'updated synced reply');
+    expect(sent.replyTo?.messageId, target.id);
+    expect(await t.core.draft(conv), isNull);
+  });
+
+  testWidgets('an unavailable reply draft is not sent without explicitly cancelling the reply',
+      (tester) async {
+    final t = await pumpApp(tester);
+    final conv = t.core.samDm;
+    final otherChatTarget = (await t.core.messages(t.core.mumDm)).first.id;
+    const text = 'reply with a missing target';
+    await t.core.setDraft(conv, Draft(text, replyTo: otherChatTarget));
+    await openBuddy(tester, 'Sam Rivera');
+
+    expect(find.text('Message unavailable'), findsOneWidget);
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect((await t.core.messages(conv)).any((m) => m.text == text), isFalse);
+    expect((await t.core.draft(conv))?.replyTo, otherChatTarget);
+    final editor = tester.widget<TextField>(find.byKey(const ValueKey('composer')));
+    expect(editor.controller!.text, text);
+
+    await tester.tap(find.byTooltip('Cancel'));
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+    expect((await t.core.draft(conv))?.text, text);
+    expect((await t.core.draft(conv))?.replyTo, isNull);
+    // Let the failed-send snackbar clear the send button before retrying.
+    final notice = tester.widget<SnackBar>(find.byType(SnackBar));
+    await tester.pump(notice.duration);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pumpAndSettle();
+    final sent = (await t.core.messages(conv)).last;
+    expect(sent.text, text);
+    expect(sent.replyTo, isNull);
+    expect(await t.core.draft(conv), isNull);
+  });
+
+  testWidgets('deleting a reply target outside the loaded page preserves the draft', (tester) async {
+    final t = await pumpApp(tester);
+    final conv = t.core.samDm;
+    final target = (await t.core.messages(conv)).firstWhere((m) => m.sender == t.core.me);
+    for (var i = 0; i < ChatController.pageSize; i++) {
+      await t.core.sendText(conv, SendText(body: 'Newer message $i'));
+    }
+    const text = 'reply to a deleted target';
+    await t.core.setDraft(conv, Draft(text, replyTo: target.id));
+    await tester.pumpAndSettle();
+    await openBuddy(tester, 'Sam Rivera');
+    final chat = tester.widget<Composer>(find.byType(Composer)).chat;
+    expect(chat.replyTo?.id, target.id);
+    expect(chat.messages.any((m) => m.id == target.id), isFalse);
+
+    await t.core.deleteForEveryone(conv, target.id);
+    await tester.pumpAndSettle();
+    expect(find.text('This message was deleted'), findsOneWidget);
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pumpAndSettle();
+    expect((await t.core.messages(conv)).any((m) => m.text == text), isFalse);
+    await tester.pump(const Duration(milliseconds: 350));
+    final saved = await t.core.draft(conv);
+    expect(saved?.text, text);
+    expect(saved?.replyTo, target.id);
+
+    await t.core.deleteForMe(conv, [target.id]);
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+    expect(find.text('Message unavailable'), findsOneWidget);
+    expect(chat.replyToId, target.id);
+    expect((await t.core.draft(conv))?.replyTo, target.id);
   });
 
   testWidgets('edit own message shows "edited"', (tester) async {

@@ -95,11 +95,18 @@ pub enum PresenceState {
     Offline,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LastSeen {
+    Today,
+    ThisWeek,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PresenceView {
     pub overall: PresenceState,
     pub device: Option<DeviceKind>,
     pub busy: bool,
+    pub last_seen: Option<LastSeen>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -164,6 +171,21 @@ pub struct ChatState {
     pub muted: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GroupAdmissionState {
+    Waiting,
+    Checking,
+    Denied,
+    Expired,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupAdmission {
+    pub token: String,
+    pub state: GroupAdmissionState,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConversationView {
     pub id: Vec<u8>,
@@ -179,6 +201,7 @@ pub struct ConversationView {
     /// The other account of a DM.
     pub peer: Option<Vec<u8>>,
     pub read_up_to: Option<Vec<u8>>,
+    pub group_admission: Option<GroupAdmission>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -224,6 +247,39 @@ pub struct LinkPreviewView {
     pub thumbnail: Option<Vec<u8>>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenedViewOnce {
+    pub data: Vec<u8>,
+    pub kind: AttachmentKind,
+    pub mime_type: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuardianApproval {
+    pub id: Vec<u8>,
+    pub supervised_account_id: Vec<u8>,
+    pub requester_account_id: Vec<u8>,
+    pub kind: String,
+    pub state: String,
+    pub contact_account_id: Option<Vec<u8>>,
+    pub group_id: Option<Vec<u8>>,
+    pub group_account_ids: Vec<Vec<u8>>,
+    pub added_account_ids: Vec<Vec<u8>>,
+    pub expires_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuardianApprovalsPage {
+    pub approvals: Vec<GuardianApproval>,
+    pub next_after_id: Option<Vec<u8>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageReceipt {
+    pub account_id: Vec<u8>,
+    pub read: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MessageBodyKind {
     Text,
@@ -231,9 +287,20 @@ pub enum MessageBodyKind {
     Nudge,
     System,
     Unsupported,
+    GiphyGif,
+    Location,
+    ViewOnce,
+    BatchAttachments,
+    SharedObject,
 }
 
-/// `Text { body, markdown, link_preview } | Attachment | Nudge | System | Unsupported`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocationView {
+    pub latitude_e7: i32,
+    pub longitude_e7: i32,
+    pub session_id: Option<Vec<u8>>,
+    pub expires_at: Option<i64>,
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MessageBody {
     pub kind: MessageBodyKind,
@@ -243,6 +310,37 @@ pub struct MessageBody {
     pub link_preview: Option<LinkPreviewView>,
     pub attachment: Option<AttachmentView>,
     pub system: Option<SystemEvent>,
+    pub gif_id: Option<String>,
+    pub location: Option<LocationView>,
+    pub view_once_kind: Option<AttachmentKind>,
+    pub view_once_available: bool,
+    pub batch_attachments: Vec<BatchAttachmentView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BatchAttachmentView {
+    pub index: u32,
+    pub attachment: AttachmentView,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BatchAttachmentFailure {
+    pub index: u32,
+    pub error: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SendBatchAttachmentsResult {
+    pub message_id: Option<Vec<u8>>,
+    pub failures: Vec<BatchAttachmentFailure>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BatchAttachmentProgress {
+    pub index: u32,
+    pub stage: String,
+    pub error: Option<String>,
+    pub result: Option<SendBatchAttachmentsResult>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -299,6 +397,13 @@ pub struct EditView {
 pub struct ReactionView {
     pub emoji: String,
     pub by: Vec<Vec<u8>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Draft {
+    pub text: String,
+    pub reply_to: Option<Vec<u8>>,
+    pub mentions: Vec<Mention>,
 }
 
 /// UTF-8 byte offsets into the body.

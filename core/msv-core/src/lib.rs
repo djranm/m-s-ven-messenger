@@ -32,10 +32,14 @@ pub mod presence;
 pub mod profile;
 pub mod safety;
 pub mod selfsync;
+pub mod shared_objects;
 pub mod storage;
 pub(crate) mod sync;
 pub mod transport;
+mod view_once;
+pub mod webxdc;
 
-pub use api::{Core, EventStream, types::*};
+pub use api::{Core, EventStream, guardians::*, types::*};
+pub use shared_objects::{SharedObjectEdit, SharedObjectInit, SharedObjectView};
 pub use error::{CoreError, ErrorKind, Result};
 pub use storage::{InMemoryKeyStore, KeyStore};

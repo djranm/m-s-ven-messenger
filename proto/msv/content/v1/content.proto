@@ -34,11 +34,20 @@ message Content {
     GroupAvatar group_avatar = 23;
     // M1-M3, self group only
     SelfSync self_sync = 24;
-    // M5
+    GiphyGif giphy_gif = 25;
+    SharedLocation shared_location = 26;
+    // M6
     CallSignal call = 22;
     // L1 (reserved)
     Edit edit = 16;
     Delete delete = 17;
+    BatchAttachments batch_attachments = 37; // M5 (F262)
+    // M5 (F057): never sent as a normal Attachment.
+    ViewOnce view_once = 40;
+    SharedObjectCreate shared_object_create = 41; // one displayed card; its id is Content.id
+    SharedObjectUpdate shared_object_update = 42; // hidden; never a history snapshot
+    SharedObjectRepair shared_object_repair = 46; // hidden current-epoch origin replay
+    WebxdcUpdate webxdc_update = 44; // M5: attachment-scoped mini-app document update
   }
 
   bytes reply_to = 30;            // M3: referenced Content.id
@@ -46,6 +55,12 @@ message Content {
   bool silent = 32;               // M3 (F051): never notify
   repeated Mention mentions = 33; // M3 (F045)
   uint32 disappear_after_s = 34;  // M3 (F056): copied from the group setting at send time; 0 = keep
+}
+
+message WebxdcUpdate {
+  bytes attachment_id = 1;        // Content.id of the attachment in this MLS group
+  bytes attachment_sha256 = 2;    // hash of that attachment's ciphertext, not a key
+  string payload_json = 3;        // application document data only, never chat text
 }
 
 message Mention {
@@ -102,19 +117,78 @@ message Attachment {
   }
 }
 
+// One displayed message. Each entry has its own fresh blob, key and hash;
+// indices are strictly increasing and may have gaps if some uploads failed.
+message BatchAttachments {
+  message Entry {
+    uint32 index = 1; // zero-based position in the sender's original selection
+    Attachment attachment = 2;
+  }
+  repeated Entry entries = 1; // 1–10 entries, <= 100 MiB aggregate plaintext
+}
+
+// View-once media. The key and locator are removed from the local copy when
+// opened; a local placeholder retains only the kind and is not sent on the wire.
+message ViewOnce {
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    KIND_IMAGE = 1;
+    KIND_VIDEO = 2;
+  }
+  Kind kind = 1;
+  bytes blob_id = 2;
+  bytes key = 3;
+  bytes sha256 = 4;
+  string mime_type = 5;
+  uint64 size = 6;
+}
+
 message Nudge {}
+
+message SharedObjectCreate {
+  bytes change = 1; // account-signed genesis, bound to the conversation and MLS epoch
+}
+
+message SharedObjectUpdate {
+  bytes object_id = 1;
+  bytes change = 2; // one account-signed operation sealed under the object's genesis-derived key
+}
+
+message SharedObjectRepair {
+  bytes object_id = 1;
+  bytes sealed_edits = 2; // genesis-key protected; only this device's own current-epoch edits
+}
 
 message Typing {
   bool started = 1;
+}
+
+message GiphyGif {
+  string id = 1;
+}
+
+message SharedLocation {
+  sint32 latitude_e7 = 1;
+  sint32 longitude_e7 = 2;
+  bytes session_id = 3;
+  int64 expires_at_ms = 4;
 }
 
 message Receipt {
   enum Type {
     TYPE_UNSPECIFIED = 0;
     TYPE_READ = 1;
+    TYPE_DELIVERED = 2;
   }
   Type type = 1;
   bytes up_to_id = 2;
+  repeated bytes read_message_ids = 3; // F055 group only: explicit targets, at most 128
+  repeated DeliveredTarget delivered_targets = 4; // Group only, at most 32 in the original MLS epoch
+
+  message DeliveredTarget {
+    bytes message_id = 1;
+    uint64 group_seq = 2; // Original message sequence, not the receipt sequence
+  }
 }
 
 message ProfileKey {
@@ -252,6 +326,7 @@ message GroupMeta {
     KIND_DM = 1;
     KIND_SELF = 2;                // only the account's own devices
   }
+  repeated bytes pinned_message_ids = 7; // F090: up to 32 distinct Content IDs, group only
 }
 
 message GroupAvatar {
@@ -265,6 +340,7 @@ message SelfSync {
     ReadMarker read_marker = 2;
     DeleteForMe delete_for_me = 3;
     ChatState chat_state = 4;
+    DraftState draft_state = 5;  // F052: text composition or a clear tombstone
   }
   message ReadMarker {
     bytes group_id = 1;
@@ -281,6 +357,18 @@ message SelfSync {
     bool pinned = 3;
     bool marked_unread = 4;
     bool muted = 5;
+  }
+  message DraftState {
+    bytes group_id = 1;
+    uint64 revision = 2;         // logical counter; higher (revision, writer) wins
+    bytes writer = 3;            // original device ID; retained when replaying full state
+    Draft draft = 4;             // absent = cleared
+  }
+  message Draft {
+    string body = 1;
+    bool markdown = 2;
+    bytes reply_to = 3;
+    repeated Mention mentions = 4;
   }
 }
 
@@ -382,6 +470,7 @@ message BackupArchive {
     bool urgent = 11;
     int64 expires_at = 12;
     int64 group_seq = 13;
+    bytes shared_object_state = 14; // accepted history for this card; never part of live MLS
   }
 
   message BackupReaction {

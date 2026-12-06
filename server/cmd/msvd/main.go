@@ -24,6 +24,7 @@ import (
 	"golang.org/x/crypto/acme/autocert"
 
 	"github.com/djranm/m-s-ven-messenger/server/internal/app"
+	"github.com/djranm/m-s-ven-messenger/server/internal/guardians"
 	"github.com/djranm/m-s-ven-messenger/server/internal/pq"
 )
 
@@ -39,8 +40,8 @@ type Config struct {
 	} `json:"tls"`
 	// BehindProxy serves plaintext HTTP for a TLS-terminating reverse proxy. Channel
 	// binding is then unavailable (degraded; see ARCHITECTURE §8.1).
-	BehindProxy  bool   `json:"behind_proxy"`
-	SourceURL    string `json:"source_url"`
+	BehindProxy     bool   `json:"behind_proxy"`
+	SourceURL       string `json:"source_url"`
 	QueueTTLDays    int    `json:"queue_ttl_days"`
 	MaxBlobBytes    uint64 `json:"max_blob_bytes"`
 	AllowEmailReuse bool   `json:"allow_email_reuse"`
@@ -68,8 +69,9 @@ func main() {
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
 	cfgPath := fs.String("config", "msvd.json", "path to JSON config")
 	ttl := fs.Duration("ttl", 7*24*time.Hour, "invite validity (invite only)")
-	emailFlag := fs.String("email", "", "account email (users disable/enable/delete)")
-	idFlag := fs.String("id", "", "account UUID (users disable/enable/delete)")
+	emailFlag := fs.String("email", "", "account email (users)")
+	idFlag := fs.String("id", "", "account UUID (users)")
+	guardianFlag := fs.String("guardian", "", "guardian account UUID (users supervise)")
 	allowReuse := fs.Bool("allow-reuse", false, "allow deleted email to be registered again (users delete)")
 	outFlag := fs.String("out", "", "output SQLite backup file path (backup only)")
 	fs.Parse(args)
@@ -111,7 +113,7 @@ func main() {
 			fmt.Println(code)
 		}
 	case "users":
-		err = runUsers(ctx, a, sub, *emailFlag, *idFlag, *allowReuse || cfg.AllowEmailReuse)
+		err = runUsers(ctx, a, sub, *emailFlag, *idFlag, *guardianFlag, *allowReuse || cfg.AllowEmailReuse)
 	case "backup":
 		if *outFlag == "" {
 			fatal(errors.New("backup requires -out <path>"))
@@ -128,7 +130,7 @@ func main() {
 	}
 }
 
-func runUsers(ctx context.Context, a *app.App, sub, email, idStr string, allowReuse bool) error {
+func runUsers(ctx context.Context, a *app.App, sub, email, idStr, guardian string, allowReuse bool) error {
 	switch sub {
 	case "list":
 		users, err := a.Accounts.ListUsers(ctx)
@@ -147,7 +149,7 @@ func runUsers(ctx context.Context, a *app.App, sub, email, idStr string, allowRe
 				time.UnixMilli(u.CreatedAt).UTC().Format(time.RFC3339))
 		}
 		return tw.Flush()
-	case "disable", "enable", "delete":
+	case "disable", "enable", "delete", "supervise", "unsupervise":
 		var rawID []byte
 		if idStr != "" {
 			u, err := uuid.Parse(idStr)
@@ -175,6 +177,15 @@ func runUsers(ctx context.Context, a *app.App, sub, email, idStr string, allowRe
 			}
 			fmt.Printf("enabled %s\n", uuid.UUID(acct).String())
 			return nil
+		case "supervise":
+			u, err := uuid.Parse(guardian)
+			if err != nil {
+				return fmt.Errorf("invalid -guardian UUID: %w", err)
+			}
+			g := [16]byte(u)
+			return guardians.Set(ctx, a.DB, acct, &g)
+		case "unsupervise":
+			return guardians.Set(ctx, a.DB, acct, nil)
 		case "delete":
 			blobs, err := a.Accounts.HardDelete(ctx, acct, allowReuse)
 			if err != nil {
@@ -261,7 +272,7 @@ func loadConfig(path string) (*Config, error) {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: msvd <serve|invite|users <list|disable|enable|delete>|backup> [-config msvd.json] [flags]")
+	fmt.Fprintln(os.Stderr, "usage: msvd <serve|invite|users <list|disable|enable|delete|supervise|unsupervise>|backup> [-config msvd.json] [flags]")
 	os.Exit(2)
 }
 

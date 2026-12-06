@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleState;
 
 import '../core/core_api.dart';
+import '../features/chat/personal_reminders.dart';
 import '../l10n/l10n.dart';
 import 'android_bridge.dart';
 import 'chat_controller.dart';
@@ -16,12 +17,14 @@ import 'services.dart';
 /// local data ([AppController.wipeLocalData]) leads on (to onboarding).
 enum AppPhase { loading, onboarding, ready, revoked }
 
-/// An in-app toast (active alerts, key changes).
+/// An in-app toast (active alerts, key changes, personal reminders).
 class AppToast {
-  const AppToast(this.title, {this.body, this.conv, this.accountId, this.warning = false});
+  const AppToast(this.title,
+      {this.body, this.conv, this.messageId, this.accountId, this.warning = false});
   final String title;
   final String? body;
   final ConversationId? conv;
+  final MessageId? messageId;
   final AccountId? accountId;
   final bool warning;
 }
@@ -78,14 +81,22 @@ class AppController extends ChangeNotifier {
     required this.core,
     required this.services,
     required this.prefs,
+    PersonalReminderStore? reminderStore,
     this.idleAfter = const Duration(minutes: 5),
     this.idlePoll = const Duration(seconds: 15),
     this.trackIdle = true,
-  });
+  }) : _reminderStore = reminderStore ?? MemoryPersonalReminderStore();
 
   final MsvCore core;
   final AppServices services;
   final UiPrefs prefs;
+  final PersonalReminderStore _reminderStore;
+  late final reminders = PersonalReminders(
+    store: _reminderStore,
+    isAvailable: _reminderMessageExists,
+    onDue: _showDueReminders,
+  );
+
   /// Active while the user's last input (OS-wide where the platform reports
   /// it, else in this window) is less than [idleAfter] ago (ARCHITECTURE §5.5).
   final Duration idleAfter;
@@ -96,6 +107,8 @@ class AppController extends ChangeNotifier {
   AccountSummary? account;
   ProfileView profile = const ProfileView(displayName: '');
   bool busy = false;
+  bool lastSeenSharing = false;
+  bool changingLastSeenSharing = false;
   PresenceState presence = PresenceState.active;
   Settings settings = const Settings();
   List<ContactView> contacts = [];
@@ -154,6 +167,36 @@ class AppController extends ChangeNotifier {
   // Startup
   // -------------------------------------------------------------------------
 
+  // HomeHost calls this after subscribing to toasts, including on a cold start.
+  void activatePersonalReminders() {
+    final who = account;
+    if (_disposed || phase != AppPhase.ready || who == null) return;
+    reminders.setScope((accountId: who.accountId, deviceId: who.deviceId));
+  }
+
+  Future<bool> _reminderMessageExists(ReminderTarget target) async {
+    try {
+      final messages = await core.messagesAround(target.conv,
+          messageId: target.messageId, limit: 1);
+      final now = DateTime.now().millisecondsSinceEpoch;
+      return messages.any((m) => m.id == target.messageId && !m.deleted &&
+          (m.expiresAt == null || m.expiresAt! > now));
+    } on CoreError catch (e) {
+      if (e.kind == CoreErrorKind.notFound || e.kind == CoreErrorKind.forbidden) {
+        return false;
+      }
+      rethrow;
+    }
+  }
+
+  void _showDueReminders(List<ReminderTarget> targets) {
+    for (final target in targets) {
+      _toasts.add(AppToast(personalReminderTitle, body: personalReminderAlert,
+          conv: target.conv, messageId: target.messageId));
+    }
+    unawaited(services.notifier.showAlert(personalReminderTitle, personalReminderAlert));
+  }
+
   Future<void> start() async {
     _sub = core.events().listen(_onEvent);
     await services.notifier.init(_onNotificationAction);
@@ -170,6 +213,7 @@ class AppController extends ChangeNotifier {
     account = await core.account();
     profile = await core.myProfile();
     busy = await core.busy();
+    lastSeenSharing = await core.lastSeenSharing();
     settings = await core.settings();
     await _reloadContacts();
     await _reloadConversations();
@@ -278,6 +322,7 @@ class AppController extends ChangeNotifier {
   void _onRevoked() {
     if (phase == AppPhase.revoked || phase == AppPhase.onboarding) return;
     phase = AppPhase.revoked;
+    reminders.setScope(null);
     _idleTimer?.cancel();
     _idleTimer = null;
     _notify();
@@ -286,7 +331,21 @@ class AppController extends ChangeNotifier {
   /// Deletes this device's local data (after it was revoked) and returns to
   /// onboarding.
   Future<void> wipeLocalData() async {
-    await core.wipeLocalData();
+    final who = account;
+    reminders.setScope(null);
+    try {
+      await core.wipeLocalData();
+    } catch (_) {
+      activatePersonalReminders();
+      rethrow;
+    }
+    if (who != null) {
+      try {
+        await reminders.clearScope((accountId: who.accountId, deviceId: who.deviceId));
+      } catch (error) {
+        debugPrint('Could not wipe message reminders (${error.runtimeType})');
+      }
+    }
     _idleTimer?.cancel();
     _idleTimer = null;
     for (final t in _typingTimers.values) {
@@ -336,6 +395,7 @@ class AppController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    reminders.dispose();
     _sub?.cancel();
     _idleTimer?.cancel();
     for (final t in _typingTimers.values) {
@@ -429,6 +489,7 @@ class AppController extends ChangeNotifier {
         _updateTray();
         _notify();
       case ContactsChanged():
+        lastSeenSharing = await core.lastSeenSharing();
         await _reloadContacts();
         _notify();
       case PresenceChanged():
@@ -443,6 +504,9 @@ class AppController extends ChangeNotifier {
         if (!windowFocused) unawaited(services.notifier.showAlert(title, c.profile?.personalMessage ?? ''));
       case ConversationsChanged():
         await _reloadConversations();
+        for (final chat in _chats.values) {
+          chat.refreshDraft();
+        }
         _notify();
       case MessageAdded(:final conv, :final message):
         _chats[conv]?.onAdded(message);
@@ -607,6 +671,7 @@ class AppController extends ChangeNotifier {
       _setPresence(windowFocused ? PresenceState.active : PresenceState.idle);
     }
     if (windowFocused) {
+      unawaited(reminders.sweep());
       final v = visibleConv;
       if (v != null) _chats[v]?.markReadLatest();
     }
@@ -641,6 +706,19 @@ class AppController extends ChangeNotifier {
     busy = v;
     _updateTray();
     _notify();
+  }
+
+  Future<void> setLastSeenSharing(bool enabled) async {
+    changingLastSeenSharing = true;
+    _notify();
+    try {
+      await core.setLastSeenSharing(enabled);
+      lastSeenSharing = await core.lastSeenSharing();
+      await _reloadContacts();
+    } finally {
+      changingLastSeenSharing = false;
+      _notify();
+    }
   }
 
   Future<void> saveProfile({

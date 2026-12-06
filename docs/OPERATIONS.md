@@ -54,8 +54,18 @@ msvd users list -config msvd.json
 msvd users disable -config msvd.json -email alice@example.org
 msvd users enable  -config msvd.json -email alice@example.org
 msvd users delete  -config msvd.json -email alice@example.org        # hard delete; email blocked from reuse unless -allow-reuse or allow_email_reuse:true
+msvd users supervise -config msvd.json -email supervised@example.org -guardian <guardian-account-uuid>
+msvd users unsupervise -config msvd.json -email supervised@example.org
 msvd backup -config msvd.json -out /var/backups/msvd/msvd.sqlite
 ```
+
+Supervision gates new contact acceptances and group admissions. Guardians decide
+requests in **Settings → Guardian approvals** without access to chat messages or
+keys. Deleting the guardian does not lift supervision; assign a new guardian or
+explicitly remove supervision as an operator. Existing memberships are unchanged.
+A group add awaiting approval can hold the requester's outgoing group messages.
+The requester can choose **Stop waiting** to cancel the local add and unblock the
+queue; this does not withdraw the guardian's request.
 
 ## 4. Online backups (F250)
 

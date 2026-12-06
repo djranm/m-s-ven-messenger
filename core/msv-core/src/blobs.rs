@@ -51,9 +51,10 @@ pub fn encrypt_blob_with_key(plaintext: &[u8], key: &[u8; 32]) -> Result<(Vec<u8
     let tail = &plaintext[tail_start..];
 
     // Calculate total size before padding so the final chunk absorbs the bucket padding.
+    let target_total = checked_ciphertext_size(plaintext.len())
+        .ok_or_else(|| CoreError::invalid("blob ciphertext exceeds platform size limit"))?;
     let non_final_bytes = full_chunks * (CHUNK_SIZE + TAG_LEN);
     let min_total = HEADER_LEN + non_final_bytes + 4 + tail.len() + TAG_LEN;
-    let target_total = pad_bucket(min_total);
     let pad_len = target_total - min_total;
 
     let mut out = Vec::with_capacity(target_total);
@@ -179,12 +180,20 @@ pub fn decrypt_blob(ciphertext: &[u8], key: &[u8; 32], expected_sha256: &[u8]) -
     Ok(out)
 }
 
-fn pad_bucket(need: usize) -> usize {
-    BLOB_BUCKETS
-        .iter()
-        .copied()
-        .find(|&b| b >= need)
-        .unwrap_or_else(|| need.div_ceil(BLOB_BUCKET_STEP) * BLOB_BUCKET_STEP)
+/// Padded ciphertext size expected for a known bounded plaintext size.
+pub(crate) fn ciphertext_size(plaintext: usize) -> usize {
+    checked_ciphertext_size(plaintext).expect("bounded blob plaintext size")
+}
+
+pub(crate) fn checked_ciphertext_size(plaintext: usize) -> Option<usize> {
+    let chunks = plaintext.saturating_sub(1) / CHUNK_SIZE + 1;
+    let need = (HEADER_LEN + 4)
+        .checked_add(plaintext)?
+        .checked_add(chunks.checked_mul(TAG_LEN)?)?;
+    BLOB_BUCKETS.into_iter().find(|&b| b >= need).or_else(|| {
+        need.div_ceil(BLOB_BUCKET_STEP)
+            .checked_mul(BLOB_BUCKET_STEP)
+    })
 }
 
 fn chunk_nonce(base: &[u8; 16], idx: u32, flags: u32) -> [u8; 24] {
@@ -465,12 +474,31 @@ pub fn write_cache(data_dir: &Path, blob_id: &Id, ciphertext: &[u8]) -> Result<(
 }
 
 pub fn read_cache(data_dir: &Path, blob_id: &Id) -> Result<Option<Vec<u8>>> {
-    let p = cache_path(data_dir, blob_id);
-    match std::fs::read(p) {
-        Ok(b) => Ok(Some(b)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e.into()),
+    read_cache_bounded(data_dir, blob_id, None)
+}
+
+pub(crate) fn read_cache_bounded(
+    data_dir: &Path,
+    blob_id: &Id,
+    expected_size: Option<usize>,
+) -> Result<Option<Vec<u8>>> {
+    use std::io::Read;
+
+    let mut file = match std::fs::File::open(cache_path(data_dir, blob_id)) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    let mut b = Vec::new();
+    if let Some(expected_size) = expected_size {
+        file.take(expected_size as u64 + 1).read_to_end(&mut b)?;
+        if b.len() != expected_size {
+            return Err(CoreError::invalid("unexpected cached webxdc blob size"));
+        }
+    } else {
+        file.read_to_end(&mut b)?;
     }
+    Ok(Some(b))
 }
 
 // ---------------------------------------------------------------------------
@@ -552,6 +580,17 @@ pub async fn download_blob(
     blob_id: &Id,
     expected_sha256: &[u8],
 ) -> Result<Vec<u8>> {
+    download_blob_bounded(conn, tls, server_url, blob_id, expected_sha256, None).await
+}
+
+pub(crate) async fn download_blob_bounded(
+    conn: &Connection,
+    tls: &Arc<ClientConfig>,
+    server_url: &str,
+    blob_id: &Id,
+    expected_sha256: &[u8],
+    expected_size: Option<usize>,
+) -> Result<Vec<u8>> {
     let resp = conn
         .request(Body::BlobInitDownload(wire::BlobInitDownload {
             blob_id: blob_id.to_vec(),
@@ -560,13 +599,19 @@ pub async fn download_blob(
     let Body::BlobDownloadReady(ready) = resp else {
         return Err(CoreError::network("expected blob_download_ready"));
     };
-    download_blob_with_token(
+    let ready_size = usize::try_from(ready.size)
+        .map_err(|_| CoreError::network("blob size exceeds platform limit"))?;
+    if expected_size.is_some_and(|size| size != ready_size) {
+        return Err(CoreError::invalid("unexpected blob size"));
+    }
+    download_blob_with_token_bounded(
         tls,
         server_url,
         blob_id,
         &ready.token,
-        ready.size as usize,
+        ready_size,
         expected_sha256,
+        expected_size.is_some(),
     )
     .await
 }
@@ -579,36 +624,62 @@ pub async fn download_blob_with_token(
     expected_size: usize,
     expected_sha256: &[u8],
 ) -> Result<Vec<u8>> {
+    download_blob_with_token_bounded(
+        tls,
+        server_url,
+        blob_id,
+        token,
+        expected_size,
+        expected_sha256,
+        false,
+    )
+    .await
+}
+
+async fn download_blob_with_token_bounded(
+    tls: &Arc<ClientConfig>,
+    server_url: &str,
+    blob_id: &Id,
+    token: &str,
+    expected_size: usize,
+    expected_sha256: &[u8],
+    bounded: bool,
+) -> Result<Vec<u8>> {
     let path = format!("/v1/blobs/{}", hex::encode(blob_id));
     let mut out = Vec::with_capacity(expected_size);
     let auth = format!("Bearer {token}");
 
     for _attempt in 0..4 {
         let resp = if out.is_empty() {
-            transport::http_request(
+            transport::http_request_bounded(
                 server_url,
                 tls,
                 "GET",
                 &path,
                 &[("Authorization", &auth)],
                 &[],
+                bounded.then_some(expected_size),
             )
             .await?
         } else {
             let range = format!("bytes={}-", out.len());
-            transport::http_request(
+            transport::http_request_bounded(
                 server_url,
                 tls,
                 "GET",
                 &path,
                 &[("Authorization", &auth), ("Range", &range)],
                 &[],
+                bounded.then_some(expected_size),
             )
             .await?
         };
         if resp.status == 200 {
             out = resp.body;
         } else if resp.status == 206 {
+            if bounded && resp.body.len() > expected_size.saturating_sub(out.len()) {
+                return Err(CoreError::network("blob range exceeds size limit"));
+            }
             out.extend_from_slice(&resp.body);
         } else {
             return Err(CoreError::network(format!(
@@ -635,6 +706,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn ciphertext_size_checks_arithmetic() {
+        // First overflow in overhead, then one where only the padding overflows.
+        assert_eq!(checked_ciphertext_size(usize::MAX), None);
+        let largest_bucket = usize::MAX & !(BLOB_BUCKET_STEP - 1);
+        let chunks = largest_bucket / (CHUNK_SIZE + TAG_LEN) + 1;
+        assert_eq!(checked_ciphertext_size(chunks * CHUNK_SIZE), None);
+    }
+
+    #[test]
     fn blob_encrypt_decrypt_roundtrip_and_padding() {
         for len in [
             0usize,
@@ -646,6 +726,7 @@ mod tests {
         ] {
             let plain: Vec<u8> = (0..len).map(|i| (i * 31) as u8).collect();
             let (ct, key, sum) = encrypt_blob(&plain).unwrap();
+            assert_eq!(checked_ciphertext_size(len), Some(ct.len()));
             assert!(
                 BLOB_BUCKETS.contains(&ct.len()) || ct.len() % BLOB_BUCKET_STEP == 0,
                 "unpadded len {}",
